@@ -177,7 +177,7 @@ function Monitors({ e, matter, setMsg }: { e: Engine; matter: string; setMsg: (m
       </ul>
       <div className="flex items-center gap-2 mb-1">
         <p className="text-parchment text-sm mr-auto">Alerts</p>
-        {unread > 0 && <button className="text-xs text-antique hover:text-accent" onClick={async () => { await e.call('POST', '/api/monitors/alerts/read', { ids: alerts.filter((a) => !a.read).map((a) => a.id) }); load() }}>mark all read</button>}
+        {unread > 0 && <button className="icon-hit text-xs" onClick={async () => { await e.call('POST', '/api/monitors/alerts/read', { ids: alerts.filter((a) => !a.read).map((a) => a.id) }); load() }}>mark all read</button>}
       </div>
       <ul className="space-y-2 max-h-96 overflow-auto">
         {alerts.map((a) => (
@@ -186,7 +186,7 @@ function Monitors({ e, matter, setMsg }: { e: Engine; matter: string; setMsg: (m
             <div className="text-xs text-antique">{a.date || a.at.slice(0, 10)} · {a.monitor}{a.relevance != null ? ` · relevance ${Math.round(a.relevance * 100)}%` : ''}</div>
             {a.summary && <div className="text-xs text-cream mt-1">{a.summary}</div>}
             {a.text && !a.summary && <div className="text-xs text-antique mt-1 line-clamp-2">{a.text}</div>}
-            <button className="text-xs text-antique hover:text-accent mt-1 inline-flex items-center gap-1" onClick={async () => { try { const r = await e.call('POST', '/api/monitors/alerts/file', { id: a.id }); await e.call('POST', '/api/monitors/alerts/read', { ids: [a.id] }); setMsg(`Filed: ${r.file}`); load() } catch (err: any) { setMsg(err.message) } }}><FileDown size={12} /> File into the matter</button>
+            <button className="icon-hit text-xs mt-1 inline-flex items-center gap-1" onClick={async () => { try { const r = await e.call('POST', '/api/monitors/alerts/file', { id: a.id }); await e.call('POST', '/api/monitors/alerts/read', { ids: [a.id] }); setMsg(`Filed: ${r.file}`); load() } catch (err: any) { setMsg(err.message) } }}><FileDown size={12} /> File into the matter</button>
           </li>
         ))}
         {!alerts.length && <li className="text-xs text-antique">No alerts yet.</li>}

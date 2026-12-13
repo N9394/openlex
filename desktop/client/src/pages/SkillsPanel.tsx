@@ -47,11 +47,11 @@ export function SkillsPanel({ e, activeMatter, docs }: { e: Engine; activeMatter
       <ul className="text-sm space-y-1 mb-3">
         {skills.map((s) => (
           <li key={s.name} className="flex items-start gap-2">
-            <button className="text-left flex-1 hover:text-accent" onClick={() => open(s.name)}>
+            <button className="text-left flex-1 min-h-6 py-1 px-1 -mx-1 rounded hover:text-accent" onClick={() => open(s.name)}>
               <span className="text-cream">/{s.name}</span> <span className="text-antique">— {s.error ? <span className="text-amber-400">{s.error}</span> : s.description}</span>
             </button>
             <span className="text-xs text-antique shrink-0">{s.source}{s.overrides ? ' (overrides bundled)' : ''}</span>
-            {s.source === 'firm' && <button className="text-xs text-antique hover:text-accent" onClick={() => remove(s.name)}>delete</button>}
+            {s.source === 'firm' && <button className="icon-hit text-xs" onClick={() => remove(s.name)}>delete</button>}
           </li>
         ))}
       </ul>

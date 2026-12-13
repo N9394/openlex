@@ -180,7 +180,7 @@ h4 { font-size: 0.78rem; margin: 0.6rem 0 0.2rem; }
 @keyframes glimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .act-earlier { color: var(--text-faint); font-size: 0.68rem; padding-left: 1.3rem; }
 .act-took { margin-left: auto; color: var(--text-faint); font-size: 0.66rem; white-space: nowrap; }
-.act-summary { background: none; border: none; color: var(--text-faint); font: inherit; font-size: 0.72rem; cursor: pointer; padding: 0.1rem 0; text-align: left; }
+.act-summary { background: none; border: none; color: var(--text-faint); font: inherit; font-size: 0.72rem; cursor: pointer; padding: 0.25rem 0; min-height: 24px; text-align: left; }
 .act-summary:hover { color: var(--text); text-decoration: underline; }
 .act-all { border-left: 2px solid var(--hairline); padding-left: 0.5rem; margin-top: 0.25rem; }
 .act-notes summary { cursor: pointer; color: var(--text-faint); margin-top: 0.3rem; }
@@ -237,7 +237,7 @@ h4 { font-size: 0.78rem; margin: 0.6rem 0 0.2rem; }
 .diff-new b { font-weight: 600; text-decoration: underline; text-decoration-color: var(--ok); text-underline-offset: 2px; }
 .diff .muted { font-size: 0.66rem; letter-spacing: 0.04em; margin-right: 0.25rem; }
 .sugbar { display: flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0 0.5rem; flex-wrap: wrap; }
-.sug-filter { font: inherit; font-size: 0.72rem; color: var(--text-dim); cursor: pointer; padding: 0.2rem 0.55rem; border-radius: 999px; border: 1px solid var(--hairline); background: none; }
+.sug-filter { font: inherit; font-size: 0.72rem; color: var(--text-dim); cursor: pointer; padding: 0.2rem 0.55rem; min-height: 24px; border-radius: 999px; border: 1px solid var(--hairline); background: none; }
 .sug-filter.active { background: var(--glass-strong); color: var(--text); border-color: var(--hairline-strong); font-weight: 700; }
 
 /* ── permission card ───────────────────────────────────────────────────── */
@@ -355,7 +355,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brass); width:
 .lib-folders { display: flex; flex-direction: column; gap: 0.25rem; margin: 0.3rem 0; font-size: 0.75rem; }
 .lib-folder { display: flex; align-items: center; gap: 0.4rem; }
 .lib-folder .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-.lib-folder button { background: none; border: none; color: var(--text-dim); cursor: pointer; padding: 0.2rem; }
+.lib-folder button { background: none; border: none; color: var(--text-dim); cursor: pointer; padding: 0.2rem; min-width: 24px; min-height: 24px; }
 .wf-box { margin: 0.4rem 0; }
 .wf-head { font-weight: 700; font-size: 0.82rem; }
 .wf-more summary { cursor: pointer; font-size: 0.76rem; color: var(--text-dim); margin-top: 0.5rem; }

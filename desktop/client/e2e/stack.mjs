@@ -82,7 +82,17 @@ export async function startStack(opts = {}) {
     res.writeHead(200, { 'Content-Type': type }); fs.createReadStream(f).pipe(res)
   })
   await new Promise((r) => web.listen(WEB_PORT, '127.0.0.1', r))
-  const stop = () => { try { engine.kill() } catch { /* gone */ } model.close(); web.close(); try { fs.rmSync(DATA, { recursive: true, force: true }) } catch { /* busy */ } }
+  // Awaitable: harnesses that start a fresh stack per pass (screens.mjs,
+  // ui-audit.mjs) must not race the next listen() on the same ports.
+  // Callers that ignore the promise keep working (fire-and-forget close).
+  const stop = async () => {
+    try { engine.kill() } catch { /* gone */ }
+    await Promise.allSettled([
+      new Promise((r) => { try { model.close(() => r()) } catch { r() } }),
+      new Promise((r) => { try { web.close(() => r()) } catch { r() } }),
+    ])
+    try { fs.rmSync(DATA, { recursive: true, force: true }) } catch { /* busy */ }
+  }
   return { DATA, ids, stop, seen }
 }
 

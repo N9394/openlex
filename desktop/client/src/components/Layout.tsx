@@ -156,7 +156,7 @@ export default function Layout() {
                   state={item.command ? { command: item.command } : undefined}
                   onClick={() => setOverlayOpen(false)}
                   className={({ isActive }) =>
-                    `flex items-center gap-3 px-3 ${short ? 'py-2' : 'py-3'} rounded-button transition-all duration-200 focus:outline-none
+                    `flex items-center gap-3 px-3 ${short ? 'py-2' : 'py-3'} rounded-button transition-all duration-200
                     ${collapsed ? 'justify-center' : ''}
                     ${(isActive && !item.command) || item.also?.some((p) => location.pathname.startsWith(p))
                       ? 'bg-accent/10 text-accent'
@@ -183,7 +183,7 @@ export default function Layout() {
                   to={item.to}
                   onClick={() => setOverlayOpen(false)}
                   className={({ isActive }) =>
-                    `flex items-center gap-3 px-3 py-2 rounded-button transition-all duration-200 focus:outline-none
+                    `flex items-center gap-3 px-3 py-2 rounded-button transition-all duration-200
                     ${collapsed ? 'justify-center' : ''}
                     ${isActive
                       ? 'bg-accent/10 text-accent'
