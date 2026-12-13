@@ -319,8 +319,8 @@ function focusMain() {
   mainWindow.focus()
 }
 
-// Engine API paths the renderer may use (via IPC, never directly).
-// Engine API paths the renderer may use: ENGINE_PATHS in main/engine-paths.js,
+// Engine API paths the renderer may use (via IPC, never directly):
+// ENGINE_PATHS in main/engine-paths.js,
 // enforced by main/engine-ipc.js before any hub call.
 
 async function startEngine() {
@@ -493,7 +493,9 @@ function registerIpc(license) {
   // basename-sanitised and the bytes size-capped before the dialog.
   ipcMain.handle('lexvault:saveFile', createSaveFileHandler({
     dialog,
-    downloadsDir: app.getPath('downloads'),
+    // Getter, not a captured value: the Downloads folder can be relocated
+    // in OS settings while the app runs (pre-extraction semantics).
+    downloadsDir: () => app.getPath('downloads'),
     getWindow: () => mainWindow || BrowserWindow.getFocusedWindow(),
   }))
 

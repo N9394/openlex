@@ -38,11 +38,17 @@ const FALLBACK_NAME = 'openlex-export'
 function sanitizeSuggestedName(suggestedName) {
   let name = String(suggestedName || FALLBACK_NAME)
   name = name.replace(/[\u0000-\u001f\u007f]/g, '')
+  // Windows-illegal filename characters (incl. ':' drive/ADS separators):
+  // the dialog runs on the host OS, and no legitimate export name needs them.
+  name = name.replace(/[<>:"|?*]/g, '')
   name = name.replace(/\\/g, '/')
   const parts = name.split('/').filter(Boolean)
   name = parts.length ? parts[parts.length - 1] : ''
   name = name.trim().replace(/^\.+/, '').replace(/[. ]+$/, '')
   if (!name) return FALLBACK_NAME
+  // Windows reserved device names cannot be files there; suffix past them.
+  const stem = name.split('.')[0]
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) name = `_${name}`
   if (name.length > 200) {
     const dot = name.lastIndexOf('.')
     const ext = dot > 0 && name.length - dot <= 11 ? name.slice(dot) : ''
@@ -53,9 +59,11 @@ function sanitizeSuggestedName(suggestedName) {
 
 /**
  * Convert an IPC bytes payload to a Buffer, refusing anything over
- * MAX_SAVE_BYTES. The size is read from the payload itself before any
- * conversion copy, so an oversize payload is rejected without allocating
- * a second copy. Throws a named error the handler surfaces to the caller.
+ * MAX_SAVE_BYTES. For ArrayBuffer/view/array payloads the size is read
+ * from the payload itself before any conversion. Views are converted
+ * byte-accurately from (buffer, byteOffset, byteLength) — Buffer.from(view)
+ * would be element-wise for typed arrays and empty for a DataView. Throws
+ * a named error the handler surfaces to the caller.
  */
 function toSaveBuffer(bytes) {
   let size = null
@@ -66,6 +74,7 @@ function toSaveBuffer(bytes) {
     if (size > MAX_SAVE_BYTES) {
       throw new Error(`saveFile: file too large (${size} bytes, max ${MAX_SAVE_BYTES})`)
     }
+    if (ArrayBuffer.isView(bytes)) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     return Buffer.from(bytes)
   }
   const buf = Buffer.from(bytes)
@@ -75,8 +84,13 @@ function toSaveBuffer(bytes) {
   return buf
 }
 
-/** Build the save-file IPC handler from its Electron dependencies. */
+/**
+ * Build the save-file IPC handler from its Electron dependencies.
+ * downloadsDir may be a string or a getter (the OS Downloads folder can
+ * be relocated while the app runs; main.js passes a getter).
+ */
 function createSaveFileHandler({ dialog, downloadsDir, getWindow, writeFileSync = fs.writeFileSync, log = console }) {
+  const downloads = () => (typeof downloadsDir === 'function' ? downloadsDir() : downloadsDir)
   return async (_e, { suggestedName, bytes } = {}) => {
     try {
       // Cap first: an oversize (or missing) payload never shows a dialog.
@@ -94,7 +108,7 @@ function createSaveFileHandler({ dialog, downloadsDir, getWindow, writeFileSync 
       const filters = filterMap[ext] ? [filterMap[ext], { name: 'All', extensions: ['*'] }]
         : [{ name: 'All', extensions: ['*'] }]
       const res = await dialog.showSaveDialog(getWindow(), {
-        defaultPath: path.join(downloadsDir, fname),
+        defaultPath: path.join(downloads(), fname),
         filters,
       })
       if (res.canceled || !res.filePath) return { ok: false, cancelled: true }
