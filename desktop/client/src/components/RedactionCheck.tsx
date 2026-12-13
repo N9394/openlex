@@ -135,6 +135,22 @@ export default function RedactionCheck({ review, onDone }: { review: CheckReview
     onDone(null)
   }
 
+  // Escape closes the check (cancels), like every other dialog; not while sending.
+  // Capture phase + stopPropagation (the PermissionDialog pattern) so no
+  // other dialog handler also acts on the same keypress. But if the Cmd-K
+  // palette is open above this dialog, let its Escape close the palette
+  // first (topmost-first) and cancel only on the next Escape.
+  useEffect(() => {
+    if (busy) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (document.querySelector('[data-testid=palette]')) return
+      e.preventDefault(); e.stopPropagation(); void cancel()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [busy, cancel])
+
   // Placeholder words for the preview (the engine numbers them; the kind is what matters here).
   const PH: Record<string, string> = { PERSON: 'PERSON', PARTY: 'NAME', ORG: 'ORG', ADDRESS: 'ADDRESS', EMAIL: 'EMAIL', PHONE: 'PHONE', IBAN: 'IBAN', BIC: 'BIC', CARD: 'CARD', ID: 'ID', TAXID: 'TAXID', REGNO: 'REGNO', CASENO: 'CASENO', DATE: 'DATE', OTHER: 'OTHER' }
   const renderText = () => {
@@ -183,7 +199,7 @@ export default function RedactionCheck({ review, onDone }: { review: CheckReview
                     : t('redaction.basic', 'Basic detection: patterns, your matter\'s list, titles and company forms. The optional name finder (Settings) also finds names without a title.')}</p>
               : <p className="text-xs text-antique mt-1" data-testid="redaction-with-model">{t('redaction.withModel', 'With name finder: names, organisations and addresses without a title or company form were looked for too (on this computer).')}</p>}
           </div>
-          <button type="button" onClick={cancel} className="text-antique hover:text-cream" aria-label={t('common.close', 'Close')}><X size={18} /></button>
+          <button type="button" onClick={cancel} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
         </div>
 
         <div className="flex-1 min-h-0 grid md:grid-cols-[minmax(240px,320px)_1fr]">
@@ -204,8 +220,8 @@ export default function RedactionCheck({ review, onDone }: { review: CheckReview
                   <ul className="space-y-0.5">
                     {list.map((x) => (
                       <li key={x.key} className="group flex items-center gap-2 text-sm">
-                        <input type="checkbox" checked={!!on[x.key]} onChange={(ev) => setOn((c) => ({ ...c, [x.key]: ev.target.checked }))} aria-label={`${t('redaction.hide', 'Hide')} ${x.text}`} />
-                        <button type="button" onClick={() => jump(x)} className={`flex-1 min-w-0 text-left truncate ${on[x.key] ? 'text-parchment' : 'text-antique line-through decoration-antique/60'}`} title={`${x.label} · ${t('redaction.jump', 'show where')}`}>
+                        <input type="checkbox" className="!w-6 !h-6 shrink-0" checked={!!on[x.key]} onChange={(ev) => setOn((c) => ({ ...c, [x.key]: ev.target.checked }))} aria-label={`${t('redaction.hide', 'Hide')} ${x.text}`} />
+                        <button type="button" onClick={() => jump(x)} className={`flex-1 min-w-0 text-left truncate py-1 ${on[x.key] ? 'text-parchment' : 'text-antique line-through decoration-antique/60'}`} title={`${x.label} · ${t('redaction.jump', 'show where')}`}>
                           {x.text}
                         </button>
                         {x.count > 1 && <span className="text-[11px] text-antique">×{x.count}</span>}
@@ -215,7 +231,7 @@ export default function RedactionCheck({ review, onDone }: { review: CheckReview
                     ))}
                     {g === 'other' && added.map((a) => (
                       <li key={a.key} className="flex items-center gap-2 text-sm">
-                        <input type="checkbox" checked onChange={() => setAdded((l) => l.filter((y) => y.key !== a.key))} aria-label={`${t('redaction.hide', 'Hide')} ${a.text}`} />
+                        <input type="checkbox" className="!w-6 !h-6 shrink-0" checked onChange={() => setAdded((l) => l.filter((y) => y.key !== a.key))} aria-label={`${t('redaction.hide', 'Hide')} ${a.text}`} />
                         <span className="flex-1 truncate text-parchment">{a.text}</span>
                         <span className="text-[11px] text-antique">{t('redaction.addedByYou', 'Added by you')}</span>
                       </li>
@@ -234,12 +250,12 @@ export default function RedactionCheck({ review, onDone }: { review: CheckReview
                     {review.items.map((it) => <option key={it.id} value={it.id}>{it.name} ({it.findings.filter((f) => isOn(f.key)).length})</option>)}
                   </select>
                 : <span className="text-cream truncate">{cur?.name}</span>}
-              <button type="button" onClick={() => setPreview((p) => !p)} className="inline-flex items-center gap-1 text-antique hover:text-cream" aria-pressed={preview} data-testid="redaction-preview">
+              <button type="button" onClick={() => setPreview((p) => !p)} className="inline-flex items-center gap-1 min-h-6 py-1 px-1 -my-0.5 rounded text-antique hover:text-cream" aria-pressed={preview} data-testid="redaction-preview">
                 {preview ? <EyeOff size={14} /> : <Eye size={14} />} {preview ? t('redaction.showText', 'Show my text') : t('redaction.preview', 'What the AI will see')}
               </button>
               {long && <span className="text-antique">{t('redaction.longDoc', 'Long document: showing the part around the chosen place')}
-                <button type="button" className="ml-1 align-middle hover:text-cream" aria-label={t('redaction.earlier', 'Earlier part')} onClick={() => setFocus({ start: Math.max(0, from - WINDOW / 2), end: Math.max(0, from - WINDOW / 2) })}><ChevronLeft size={14} /></button>
-                <button type="button" className="align-middle hover:text-cream" aria-label={t('redaction.later', 'Later part')} onClick={() => setFocus({ start: to + WINDOW / 3, end: to + WINDOW / 3 })}><ChevronRight size={14} /></button>
+                <button type="button" className="icon-hit ml-1 align-middle" aria-label={t('redaction.earlier', 'Earlier part')} onClick={() => setFocus({ start: Math.max(0, from - WINDOW / 2), end: Math.max(0, from - WINDOW / 2) })}><ChevronLeft size={14} /></button>
+                <button type="button" className="icon-hit align-middle" aria-label={t('redaction.later', 'Later part')} onClick={() => setFocus({ start: to + WINDOW / 3, end: to + WINDOW / 3 })}><ChevronRight size={14} /></button>
               </span>}
               {cur?.truncated && <span className="text-antique">{t('redaction.truncated', 'Only the beginning is shown here; the rest is checked by the same rules.')}</span>}
               {sel && !preview && <button type="button" onClick={addSel} className="ml-auto btn-secondary !px-2 !py-1 text-xs inline-flex items-center gap-1" data-testid="redaction-add"><Plus size={12} /> {t('redaction.alsoHide', 'Also hide “{{text}}”', { text: sel.length > 40 ? `${sel.slice(0, 39)}…` : sel })}</button>}

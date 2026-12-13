@@ -86,7 +86,7 @@ export function MatterList({ matters, active, onChoose, autoFocus = true, showNo
             else if (e.key === 'Enter' && shown[pick]) { e.preventDefault(); onChoose(shown[pick]) }
           }}
           placeholder={t('matters.search', 'Search by name, number or client')}
-          className="flex-1 min-w-0 bg-transparent outline-none text-sm text-cream placeholder:text-antique"
+          className="flex-1 min-w-0 bg-transparent text-sm text-cream placeholder:text-antique min-h-6 py-1"
           aria-label={t('matters.search', 'Search by name, number or client')}
           data-testid="matter-search"
         />
@@ -179,9 +179,9 @@ export function SmallDialog({ title, onClose, children, wide = false }: { title:
       <div role="dialog" aria-modal="true" aria-label={title} className={`relative w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in`}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-tobacco">
           <h2 className="font-serif text-lg text-parchment">{title}</h2>
-          <button type="button" onClick={onClose} className="p-1 text-antique hover:text-cream" aria-label={t('common.close', 'Close')}><X size={18} /></button>
+          <button type="button" onClick={onClose} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
         </div>
-        <div className="max-h-[78vh] overflow-y-auto p-4 text-sm">{children}</div>
+        <div className="max-h-[calc(100dvh-16vh)] overflow-y-auto p-4 pb-7 text-sm scroll-fade-b">{children}</div>
       </div>
     </div>,
     document.body,

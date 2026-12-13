@@ -184,9 +184,9 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
       <div ref={box} role="dialog" aria-modal="true" aria-label={title} className="relative w-full max-w-lg rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in">
         <div className="flex items-center justify-between px-4 py-3 border-b border-tobacco">
           <h2 className="font-serif text-lg text-parchment">{title}</h2>
-          <button type="button" onClick={onClose} className="text-antique hover:text-cream" aria-label={t('common.close', 'Close')}><X size={18} /></button>
+          <button type="button" onClick={onClose} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
         </div>
-        <div className="max-h-[65vh] overflow-y-auto p-4 text-sm">{children}</div>
+        <div className="max-h-[65vh] overflow-y-auto p-4 pb-7 text-sm scroll-fade-b">{children}</div>
       </div>
     </div>,
     document.body,
@@ -421,7 +421,7 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
                 return (
                   <li key={p.id} className={`rounded ${isActive ? 'bg-accent/10' : ''}`}>
                     <div className="flex items-start gap-2 px-2 py-1.5">
-                      <button type="button" onClick={() => choose(p)} className="flex-1 flex items-start gap-2 text-left outline-none focus:underline">
+                      <button type="button" onClick={() => choose(p)} className="flex-1 flex items-start gap-2 text-left focus:underline">
                         {p.local ? <Cpu size={15} className="text-forest mt-0.5 shrink-0" /> : <Cloud size={15} className="text-antique mt-0.5 shrink-0" />}
                         <span className="flex-1">
                           <span className="text-cream">{nameOf(p)}</span>
@@ -435,7 +435,7 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
                         </span>
                       </button>
                       {p.kind !== 'local' && (
-                        <button type="button" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id} className="text-antique hover:text-cream p-1" title={t('modelPicker.setup', 'Key and settings')} aria-label={t('modelPicker.setupFor', 'Key and settings for {{name}}', { name: nameOf(p) })}>
+                        <button type="button" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id} className="icon-hit shrink-0" title={t('modelPicker.setup', 'Key and settings')} aria-label={t('modelPicker.setupFor', 'Key and settings for {{name}}', { name: nameOf(p) })}>
                           <Settings2 size={14} />
                         </button>
                       )}
@@ -744,7 +744,7 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
           <button type="button" onClick={stopPull} className="underline text-antique hover:text-cream">{t('modelPicker.stop', 'Stop')}</button>
         </div>
       ) : (
-        <button type="button" disabled={!!busy} onClick={() => { setShowDownload(!showDownload); if (!showDownload) load() }} aria-expanded={showDownload} className="inline-flex items-center gap-1.5 text-xs text-accent hover:text-cream">
+        <button type="button" disabled={!!busy} onClick={() => { setShowDownload(!showDownload); if (!showDownload) load() }} aria-expanded={showDownload} className="inline-flex items-center gap-1.5 min-h-6 py-1 px-1 -mx-1 rounded text-xs text-accent hover:text-cream">
           <Download size={13} /> {t('modelPicker.downloadLocal', 'Download a local model')}
         </button>
       )}

@@ -391,9 +391,9 @@ function CommandDialog({ dialog, commands, onClose, onRun, onSaveOnce, say, quic
       <div ref={boxRef} role="dialog" aria-modal="true" aria-label={titles[dialog.kind]} className={`relative w-full ${dialog.kind === 'model' || dialog.kind === 'agent' ? 'max-w-2xl' : 'max-w-lg'} rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in`}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-tobacco">
           <h2 className="font-serif text-lg text-parchment">{titles[dialog.kind]}</h2>
-          <button type="button" onClick={onClose} className="text-antique hover:text-cream" aria-label={t('common.close', 'Close')}><X size={18} /></button>
+          <button type="button" onClick={onClose} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
         </div>
-        <div className={`${dialog.kind === 'model' || dialog.kind === 'agent' ? 'max-h-[72vh]' : 'max-h-[60vh]'} overflow-y-auto p-4 text-sm`}>
+        <div className="max-h-[calc(100dvh-20vh)] overflow-y-auto p-4 pb-7 text-sm scroll-fade-b">
           {dialog.kind === 'help' && <HelpList commands={commands} onRun={onRun} />}
           {dialog.kind === 'model' && <ModelPicker pick={dialog.pick} onDone={(text) => { say(text); onClose() }} />}
           {dialog.kind === 'matter' && <MatterChoice onDone={(text) => { say(text); onClose() }} />}
@@ -437,7 +437,7 @@ function HelpList({ commands, onRun }: { commands: ChatCommand[]; onRun: (name: 
       <ul className="space-y-0.5">
         {commands.map((c) => (
           <li key={c.name}>
-            <button type="button" onClick={() => onRun(c.name)} className="w-full flex items-baseline gap-3 rounded px-2 py-1.5 text-left hover:bg-leather/40 focus:bg-leather/40 outline-none">
+            <button type="button" onClick={() => onRun(c.name)} className="w-full flex items-baseline gap-3 rounded px-2 py-1.5 text-left hover:bg-leather/40 focus:bg-leather/40">
               <span className="font-mono text-accent w-24 shrink-0">/{c.name}</span>
               <span className="text-parchment">{c.help}</span>
             </button>
@@ -489,7 +489,7 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
       <ul className="space-y-0.5">
         {data.entries.map((x, i) => (
           <li key={i}>
-            <button type="button" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} className="w-full flex items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-leather/40 focus:bg-leather/40 outline-none">
+            <button type="button" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} className="w-full flex items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-leather/40 focus:bg-leather/40">
               <span className={x.outcome === 'failed' ? 'text-red-400' : x.left ? 'text-amber-400' : 'text-forest'}>{x.outcome === 'failed' ? '✗' : x.left ? '!' : '✓'}</span>
               <span className="text-antique tabular-nums shrink-0">{new Date(x.at).toLocaleString(i18n.language || undefined, { dateStyle: 'short', timeStyle: 'short' })}</span>
               <span className="text-cream truncate">{x.title}{x.window ? <span className="text-antique"> ({x.window})</span> : null}</span>
@@ -551,7 +551,7 @@ function AgentChoice({ quickAgent, setQuickAgent, onDone, onRun }: { quickAgent?
     <div className="space-y-1">
       <p className="mb-2 text-antique">{t('commands.asHelp', 'Stays chosen for this matter until you change it — in every window.')}</p>
       {list.map((a) => (
-        <button key={a.name} type="button" onClick={async () => { try { onDone(await chooseAgent(a, setQuickAgent)) } catch (err) { setError(friendly(err)) } }} className="w-full flex items-start gap-3 rounded px-2 py-2 text-left hover:bg-leather/40 focus:bg-leather/40 outline-none">
+        <button key={a.name} type="button" onClick={async () => { try { onDone(await chooseAgent(a, setQuickAgent)) } catch (err) { setError(friendly(err)) } }} className="w-full flex items-start gap-3 rounded px-2 py-2 text-left hover:bg-leather/40 focus:bg-leather/40">
           <span className="flex-1">
             <span className="text-cream">{agentTitle(a, t)}</span>
             {agentDescription(a) && <span className="block text-xs text-antique">{agentDescription(a)}</span>}
@@ -651,7 +651,7 @@ function SourcesList({ items }: { items: Basis[] }) {
       <ul className="space-y-0.5">
         {items.map((it) => (
           <li key={it.n}>
-            <button type="button" onClick={() => show(it)} className="w-full flex items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-leather/40 focus:bg-leather/40 outline-none">
+            <button type="button" onClick={() => show(it)} className="w-full flex items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-leather/40 focus:bg-leather/40">
               <span className="text-accent tabular-nums">[{it.n}]</span>
               <span className="flex-1"><span className="text-cream">{it.label}</span>{it.detail && <span className="block text-xs text-antique truncate">{it.detail}</span>}</span>
             </button>

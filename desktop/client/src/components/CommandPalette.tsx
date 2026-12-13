@@ -136,7 +136,7 @@ export default function CommandPalette() {
             <Search size={20} className="text-antique flex-shrink-0" />
             <input ref={inputRef} type="text" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKeyDown}
               placeholder={t('palette.placeholder', 'Search matters, conversations, saved items, documents, commands')}
-              className="flex-1 bg-transparent text-cream outline-none text-base placeholder:text-antique" data-testid="palette-input" />
+              className="flex-1 bg-transparent text-cream text-base placeholder:text-antique" data-testid="palette-input" />
             {searching && <div className="w-5 h-5 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />}
           </div>
           <div ref={listRef} className="max-h-96 overflow-y-auto py-2">

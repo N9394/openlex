@@ -128,7 +128,7 @@ export default function Hub() {
             <li key={f.path} className="flex items-center gap-2">
               <span className="truncate flex-1" title={f.path}>{f.path}</span>
               <span className="text-xs text-antique">{f.matterId ? (matters.find((m) => m.id === f.matterId)?.title || 'matter') : t('hub.firmWide', 'firm-wide')}</span>
-              <button className="text-antique hover:text-accent text-xs" onClick={async () => { await e.call('POST', '/api/library/folders/remove', { path: f.path }); refresh() }}>{t('hub.remove', 'remove')}</button>
+              <button className="icon-hit text-xs" onClick={async () => { await e.call('POST', '/api/library/folders/remove', { path: f.path }); refresh() }}>{t('hub.remove', 'remove')}</button>
             </li>
           ))}
         </ul>
