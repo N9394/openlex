@@ -94,6 +94,9 @@ const PATHS = {
 // navigation stays on the App's pages, openExternal only for http(s)/mailto,
 // and every IPC handler registered below answers only the App's own page.
 const security = require('./security')
+// Renderer-safe identity (main/identity.js): the licence token never
+// crosses to the renderer; only account/edition fields do.
+const { rendererIdentity } = require('./identity')
 security.install({ app, ipcMain, shell, clientDir: PATHS.client, devFrontend: DEV_FRONTEND })
 
 // User pref for desktop notifications. Default ON. Persisted via IPC handler.
@@ -465,31 +468,23 @@ async function createWindow() {
 // --- IPC bridge for the renderer --------------------------------------------
 
 function registerIpc(license) {
-  ipcMain.handle('lexvault:identity', () => {
-    let activation_token = ''
-    try {
-      if (fs.existsSync(PATHS.token)) activation_token = fs.readFileSync(PATHS.token, 'utf8').trim()
-    } catch {}
-    return {
-      account_id: license.account_id,
-      email: license.email,
-      tier: license.tier,
-      language_pref: license.language_pref || 'auto',
-      entitlements: (license.entitlements || []).map(e => e.code).filter(Boolean),
-      activation_token,
-      community: !!license.community,
-      // Token activation is offered only when the build has a licence server.
-      canActivate: !!LICENSE_SERVER,
-      backendUrl,
-      isDev,
-    }
-  })
+  ipcMain.handle('lexvault:identity', () => rendererIdentity(license, {
+    backendUrl,
+    isDev,
+    canActivate: !!LICENSE_SERVER,
+    hasActivationToken: fs.existsSync(PATHS.token),
+  }))
   // Only web and mail addresses open outside the app (never file: or app schemes).
   ipcMain.handle('lexvault:openExternal', (_e, url) => {
     if (!require('./web-guard').externalUrlAllowed(url)) throw new Error('only http(s) and mailto addresses can be opened')
     return shell.openExternal(String(url))
   })
-  ipcMain.handle('lexvault:reloadEntitlements', async () => readLicense() || COMMUNITY_LICENSE)
+  ipcMain.handle('lexvault:reloadEntitlements', async () => rendererIdentity(readLicense() || COMMUNITY_LICENSE, {
+    backendUrl,
+    isDev,
+    canActivate: !!LICENSE_SERVER,
+    hasActivationToken: fs.existsSync(PATHS.token),
+  }))
 
   // Opt-in activation from Settings → License. On success the App relaunches
   // so the licence (downloads, pack sync, updates) applies from boot.
