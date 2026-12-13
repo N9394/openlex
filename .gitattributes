@@ -1,0 +1,4 @@
+# Shell scripts run under bash on every platform (Git Bash on Windows CI):
+# LF endings on checkout, whatever the checkout machine's core.autocrlf is,
+# or bash fails on the CR characters.
+*.sh text eol=lf

@@ -37,7 +37,11 @@ for d in onnxruntime-node onnxruntime-common onnxruntime-web @huggingface/tokeni
   [ ! -e "$ROOT/sidecar/node_modules/$d" ] || fail "sidecar/node_modules/$d in the tarball (the ONNX runtime is for the desktop app only)"
 done
 echo "ok   no ONNX runtime, no tokenizer"
-st=$(cd "$TMP" && LEXVAULT_DATA_DIR="$TMP/data" HOME="$TMP/home" node -e "const s=require('$ROOT/sidecar/src/pii_ner').status(); console.log(JSON.stringify({ available: s.available, reason: s.runtime.reason }))")
+# Windows (Git Bash): Node needs a Windows path (C:/...), not the MSYS
+# /tmp/... one, when it requires a file by absolute path.
+ROOT_NODE="$ROOT"
+if command -v cygpath >/dev/null 2>&1; then ROOT_NODE=$(cygpath -m "$ROOT"); fi
+st=$(cd "$TMP" && LEXVAULT_DATA_DIR="$TMP/data" HOME="$TMP/home" node -e "const s=require('$ROOT_NODE/sidecar/src/pii_ner').status(); console.log(JSON.stringify({ available: s.available, reason: s.runtime.reason }))")
 [ "$st" = '{"available":false,"reason":"not-bundled"}' ] || fail "name finder status in the tarball: $st (expected not available, not bundled)"
 echo "ok   name finder: not available here (needs the desktop app)"
 

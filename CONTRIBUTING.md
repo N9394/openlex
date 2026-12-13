@@ -24,7 +24,7 @@ bash scripts/package-cli.sh && bash scripts/check-cli-tarball.sh   # build and c
 
 On Windows run these in Git Bash, or use Node 22+ (which expands the `*.test.js` pattern itself). A few tests only run where the platform has the feature (the macOS/Linux shell sandbox, on-device OCR) and are skipped elsewhere; tests that need the real network run only with `OPENLEX_TEST_NETWORK=1`.
 
-CI runs the tests on Linux, macOS and Windows with Node 20 and 22 for every pull request, and builds the CLI tarball twice to check that it is reproducible. A pull request needs a green CI run.
+CI runs the tests on Linux, macOS and Windows with Node 20 and 22 for every pull request. It also builds and checks the CLI tarball on all three systems (twice on Linux, to check that it is reproducible), builds the unsigned desktop installers for Linux, macOS and Windows, and smoke-tests the packaged apps. What CI cannot prove — signing, and a GUI launch on a real machine — is listed in [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md). A pull request needs a green CI run.
 
 Never run tests against real client data, real API keys or production services.
 
@@ -71,4 +71,4 @@ This repository is the complete open-source OpenLex: the engine and CLI, the Wor
 
 ## Releases
 
-Maintainers release by pushing a tag `vX.Y.Z` that matches `sidecar/package.json`. The [release workflow](.github/workflows/release.yml) builds, signs and attests everything on GitHub and drafts the release; see [docs/VERIFY.md](docs/VERIFY.md) for how anyone can check the result.
+Maintainers release by pushing a tag `vX.Y.Z` that matches `sidecar/package.json`. The [release workflow](.github/workflows/release.yml) builds, signs and attests everything on GitHub and drafts the release; see [docs/VERIFY.md](docs/VERIFY.md) for how anyone can check the result. Before publishing the draft, work through the manual steps in [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md) (GUI launch and first-open on real machines, signing state).
