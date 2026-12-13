@@ -186,7 +186,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
           <h2 className="font-serif text-lg text-parchment">{title}</h2>
           <button type="button" onClick={onClose} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
         </div>
-        <div className="max-h-[65vh] overflow-y-auto p-4 text-sm">{children}</div>
+        <div className="max-h-[65vh] overflow-y-auto p-4 pb-7 text-sm scroll-fade-b">{children}</div>
       </div>
     </div>,
     document.body,

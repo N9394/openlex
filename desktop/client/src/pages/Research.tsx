@@ -138,9 +138,15 @@ export default function Research() {
   const [panelSetup, setPanelSetup] = useState(false)
   useEffect(() => {
     if (!panelSetup) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setPanelSetup(false) } }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    // Capture phase like PermissionDialog; if the Cmd-K palette is open
+    // above this dialog, its Escape closes the palette first.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (document.querySelector('[data-testid=palette]')) return
+      e.preventDefault(); e.stopPropagation(); setPanelSetup(false)
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
   }, [panelSetup])
   const panelAgents = usePanelAgents()
   const panelRef = useRef<(arg: string) => void>(() => {})

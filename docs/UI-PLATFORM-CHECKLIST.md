@@ -3,9 +3,11 @@
 The gated audit (`desktop/client/e2e/ui-audit.mjs`, quick mode in CI on
 `macos-latest` and `windows-latest`) emulates the renderer's platform
 branches in headless Chromium: it pins `navigator.platform` and the
-user-agent, then asserts the `⌘K`/`Ctrl+K` hints (Help, chat commands,
-Word pane) and the Windows `-webkit-app-region: drag` strip in
-`Layout.tsx`. That covers the branches that read `navigator.platform`.
+user-agent, then asserts the `⌘K`/`Ctrl+K` hint on the chat page, the
+Help page and in the Word pane (all read `navigator.platform` in
+`ChatCommands.tsx` / `Help.tsx` / `add-in/taskpane.js`), and the Windows
+`-webkit-app-region: drag` strip in `Layout.tsx`. That covers the
+branches that read `navigator.platform`.
 
 It cannot cover the packaged Electron shell or a real Office host.
 Run these by hand on a packaged build (synthetic matters/documents only;

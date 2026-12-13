@@ -1,8 +1,9 @@
 // Shared helpers for the UI audit harnesses (screens.mjs, ui-audit.mjs,
 // layout-check.mjs): platform emulation for the renderer's darwin/win32
-// branches, the tiny-target / clipping check, and the answer-step helper
-// (dismiss the redaction dialog first, then wait — with a short, clear
-// timeout — for the answer table).
+// branches, the tiny-target / clipping check, page-error collection, and
+// the chat reset used between steps. (Each harness dismisses the
+// redaction dialog itself before waiting for the answer: screens.mjs
+// screenshots it first, ui-audit.mjs asserts Escape on it.)
 //
 // Platform branches in the renderer (measured in the source, 2026-12-13):
 //   - isMac hints: Help.tsx, ChatCommands.tsx, Dashboard.tsx and the Word
@@ -74,11 +75,11 @@ export const CHECK_JS = `(() => {
     if (dx > 4 && cs.overflowX === 'hidden') clipped.push({ label: tag + ':"' + labelOf(el) + '"', dx, dy: 0 })
     else if (dy > 4 && cs.overflowY === 'hidden' && ['button', 'a', 'label', 'h1', 'h2', 'h3', 'h4', 'input', 'select'].includes(tag)) clipped.push({ label: tag + ':"' + labelOf(el) + '"', dx: 0, dy })
   }
-  const seen = new Set()
+  const seenTiny = new Set(), seenClip = new Set()
   return {
     hScroll: document.documentElement.scrollWidth > innerWidth + 1,
-    tiny: tiny.filter((t) => { const k = t.label + t.w + 'x' + t.h + t.kind; if (seen.has(k)) return false; seen.add(k); return true }),
-    clipped: clipped.filter((t) => { const k = t.label + t.dx + ',' + t.dy; if (seen.has(k)) return false; seen.add(k); return true }),
+    tiny: tiny.filter((t) => { const k = t.label + t.w + 'x' + t.h + t.kind; if (seenTiny.has(k)) return false; seenTiny.add(k); return true }),
+    clipped: clipped.filter((t) => { const k = t.label + t.dx + ',' + t.dy; if (seenClip.has(k)) return false; seenClip.add(k); return true }),
   }
 })()`
 
@@ -96,24 +97,6 @@ export function collectPageErrors(page, sink) {
     if (url.includes('/api/matters/overview?id=__probe__')) return
     sink.push(`console: ${m.text()}`)
   })
-}
-
-/** Answer step: sending shows the redaction dialog first (cloud model). Dismiss
- *  it ("Send with these hidden"), then wait for the answer table. The wait is
- *  short and the failure names the timeout, so a broken answer step fails in
- *  seconds instead of burning 60 s per pass. */
-export async function dismissRedactionAndWaitForAnswer(page, { answerTimeoutMs = 15000 } = {}) {
-  const dialog = page.locator('[data-testid=redaction-check]')
-  const appeared = await dialog.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false)
-  if (appeared) {
-    await page.click('[data-testid=redaction-send]', { timeout: 5000 })
-  }
-  try {
-    await page.waitForSelector('.prose-custom table', { timeout: answerTimeoutMs })
-  } catch {
-    throw new Error(`answer table did not appear within ${answerTimeoutMs}ms${appeared ? ' after dismissing the redaction dialog' : ' (no redaction dialog appeared either)'}`)
-  }
-  await page.waitForTimeout(800)
 }
 
 /** Reset the chat page (fresh navigation) so a failed step cannot leak its

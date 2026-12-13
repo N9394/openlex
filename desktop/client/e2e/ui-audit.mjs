@@ -54,17 +54,18 @@ const mkdirShots = (dir) => { if (shotsDir) fs.mkdirSync(path.join(shotsDir, dir
 
 async function openPalette(page) {
   await page.keyboard.press('Meta+k')
-  const visible = await page.locator('[data-testid=palette]').waitFor({ state: 'visible', timeout: 1500 }).then(() => true).catch(() => false)
+  const visible = await page.locator('[data-testid=palette]').waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false)
   if (!visible) await page.keyboard.press('Control+k')
   await page.waitForSelector('[data-testid=palette]', { timeout: 5000 })
 }
 
 async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
   mkdirShots(tag)
-  const st = await startStack()
   const errors = []
   let ctx
+  let st = null
   try {
+    st = await startStack()
     ctx = await browser.newContext({ viewport: { width: sizes[0][0], height: sizes[0][1] } })
     await ctx.addInitScript(BRIDGE(st.ids.a))
     await ctx.addInitScript(`try { localStorage.setItem('lexvault-ui-lang', '${lang}'); localStorage.setItem('theme', '${theme}') } catch {}`)
@@ -138,6 +139,8 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       await page.keyboard.press('Enter')
       const again = await redaction.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)
       if (again) await page.click('[data-testid=redaction-send]', { timeout: 5000 })
+    } else {
+      fail(`${tag}/redaction`, 'redaction dialog did not appear within 5s (the fake cloud-model stack should show it)')
     }
     try {
       await page.waitForSelector('.prose-custom table', { timeout: ANSWER_TIMEOUT_MS })
@@ -170,7 +173,7 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
         await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(300)
         await resetChat(page, WEB_PORT).catch(() => fail(where, 'resetChat failed'))
         await page.fill('[data-testid=question]', cmd); await page.keyboard.press('Enter')
-        await page.waitForSelector(`[data-testid=${testid}]`, { timeout: 15000 }).catch(() => fail(where, `${cmd} dialog did not open`))
+        const opened = await page.waitForSelector(`[data-testid=${testid}]`, { timeout: 15000 }).then(() => true).catch(() => { fail(where, `${cmd} dialog did not open`); return false })
         await page.waitForTimeout(600)
         await checkAt(page, where)
         if (w === dialogSizes[0][0] || w === 800) await shot(page, tag, `${name}`)
@@ -186,9 +189,11 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
           })
           if (tail.scrollable && !tail.lastInside) fail(where, `data dialog last line clipped at the edge: "${tail.lastText}"`)
         }
-        await page.keyboard.press('Escape')
-        const gone = await page.locator('[data-testid=data-rule], [data-testid=law-sections]').waitFor({ state: 'hidden', timeout: 5000 }).then(() => true).catch(() => false)
-        if (!gone) fail(where, `Escape did not close the ${cmd} dialog`)
+        if (opened) {
+          await page.keyboard.press('Escape')
+          const gone = await page.locator('[data-testid=data-rule], [data-testid=law-sections]').waitFor({ state: 'hidden', timeout: 5000 }).then(() => true).catch(() => false)
+          if (!gone) fail(where, `Escape did not close the ${cmd} dialog`)
+        }
       }
     }
 
@@ -226,7 +231,7 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
     fail(tag, `pass crashed: ${String(e.message).split('\n')[0]}`)
   } finally {
     if (ctx) await ctx.close().catch(() => {})
-    await st.stop().catch(() => {})
+    if (st) await st.stop().catch(() => {})
   }
 }
 
@@ -248,12 +253,14 @@ async function runPlatformPass(browser, st, platformId) {
     const plat = await page.evaluate(() => navigator.platform || '')
     const expectMac = PLATFORMS[platformId].platform.startsWith('Mac')
     if (expectMac ? !/Mac/i.test(plat) : !new RegExp(platformId === 'win32' ? 'Win' : 'Linux').test(plat)) fail(tag, `navigator.platform is "${plat}", emulation did not pin it`)
+    const chatText = await page.evaluate(() => document.body.innerText)
+    if (expectMac ? !chatText.includes('⌘K') : !chatText.includes('Ctrl+K')) fail(tag, `chat hint does not show ${expectMac ? '⌘K' : 'Ctrl+K'} for ${platformId}`)
+    else ok(tag, `chat ⌘/Ctrl hint follows platform (${plat})`)
     await page.evaluate(() => { history.pushState({}, '', '/help'); dispatchEvent(new PopStateEvent('popstate')) })
     await page.waitForTimeout(700)
     const text = await page.evaluate(() => document.body.innerText)
     if (expectMac ? !text.includes('⌘K') : !text.includes('Ctrl+K')) fail(tag, `help hint does not show ${expectMac ? '⌘K' : 'Ctrl+K'} for ${platformId}`)
     else ok(tag, `⌘/Ctrl hint follows platform (${plat})`)
-    const drag = await page.evaluate(() => [...document.querySelectorAll('*')].some((e) => (e.style && e.style.webkitAppRegion === 'drag') || /webkit-app-region:\s*drag/.test(e.getAttribute('style') || '')))
     await page.evaluate(() => { history.pushState({}, '', '/research'); dispatchEvent(new PopStateEvent('popstate')) })
     await page.waitForSelector('[data-testid=question]', { timeout: 15000 })
     await page.waitForTimeout(500)
@@ -282,20 +289,25 @@ window.Office = { HostType: { Word: 'Word' }, EventType: { DocumentSelectionChan
 window.Word = { run: async (fn) => fn({ document: { body: { text: 'SERVICE AGREEMENT', load() {}, paragraphs: { items: [{ text: 'SERVICE AGREEMENT', styleBuiltIn: 'Title', load() {} }], load() {} } } }, sync: async () => {} }) }`
 
 async function runWordPass(browser) {
-  const st = await startStack()
+  let st = null
   const errors = []
   try {
+    st = await startStack()
     for (const [tag, theme, widths] of [['word-light', 'light', QUICK ? [350] : [320, 350, 500]], ['word-dark', 'dark', [350]]]) {
       mkdirShots(tag)
       let ctx
       try {
         ctx = await browser.newContext({ viewport: { width: widths[0], height: 800 }, ...platformContextOptions(process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux') })
         await ctx.route('**/office.js', (r) => r.fulfill({ contentType: 'text/javascript', body: OFFICE }))
+        await ctx.addInitScript(platformInitScript(process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux'))
         await ctx.addInitScript(`try { localStorage.setItem('openlex-theme', '${theme}') } catch {}`)
         const page = await ctx.newPage()
         collectPageErrors(page, errors)
         await page.goto(`http://127.0.0.1:${ENGINE_PORT}/taskpane.html`)
         await page.waitForTimeout(2500)
+        const cmdHint = await page.evaluate(() => document.querySelector('#cmdHint')?.textContent || '')
+        const wantHint = process.platform === 'darwin' ? '⌘K' : 'Ctrl+K'
+        if (!cmdHint.includes(wantHint)) fail(`${tag}/platform`, `Word pane cmd hint "${cmdHint}" does not show ${wantHint} on ${process.platform}`)
         await page.fill('#input', 'Is a two-year non-compete enforceable?')
         await page.click('#send')
         const sendBtn = page.getByRole('button', { name: /Send with these hidden|Mit diesen Verdeckungen senden/ })
@@ -327,8 +339,10 @@ async function runWordPass(browser) {
       }
     }
     if (errors.length) fail('word', `page/console errors: ${errors.slice(0, 3).join(' | ')}`)
+  } catch (e) {
+    fail('word', `stack start failed: ${String(e.message).split('\n')[0]}`)
   } finally {
-    await st.stop().catch(() => {})
+    if (st) await st.stop().catch(() => {})
   }
 }
 
@@ -347,15 +361,17 @@ try {
         { tag: 'app-en-dark', lang: 'en', theme: 'dark', sizes: ALL, dialogSizes: [[1366, 768], [800, 900]] },
         { tag: 'app-de-dark', lang: 'de', theme: 'dark', sizes: ALL, dialogSizes: [[1366, 768], [800, 900]] },
       ]
-  let platformStack = null
   for (const pass of passes) {
     await runAppPass(browser, pass)
-    // Platform branches ride on the first pass's stack shape but each app
-    // pass stopped its stack; run them on a dedicated short-lived stack.
+    // Platform branches get their own fresh stack each, after the first
+    // app pass, so a stack failure cannot skip the remaining passes.
     if (pass === passes[0]) {
-      platformStack = await startStack()
-      for (const pid of ['darwin', 'win32']) await runPlatformPass(browser, platformStack, pid)
-      await platformStack.stop().catch(() => {}); platformStack = null
+      for (const pid of ['darwin', 'win32']) {
+        let pst = null
+        try { pst = await startStack(); await runPlatformPass(browser, pst, pid) }
+        catch (e) { fail(`platform-${pid}`, `stack start failed: ${String(e.message).split('\n')[0]}`) }
+        finally { if (pst) await pst.stop().catch(() => {}) }
+      }
     }
   }
   await runWordPass(browser)

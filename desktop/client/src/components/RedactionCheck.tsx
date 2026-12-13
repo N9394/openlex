@@ -136,12 +136,20 @@ export default function RedactionCheck({ review, onDone }: { review: CheckReview
   }
 
   // Escape closes the check (cancels), like every other dialog; not while sending.
+  // Capture phase + stopPropagation (the PermissionDialog pattern) so no
+  // other dialog handler also acts on the same keypress. But if the Cmd-K
+  // palette is open above this dialog, let its Escape close the palette
+  // first (topmost-first) and cancel only on the next Escape.
   useEffect(() => {
     if (busy) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); void cancel() } }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [busy]) // cancel is stable for the lifetime of the check (review.id never changes)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (document.querySelector('[data-testid=palette]')) return
+      e.preventDefault(); e.stopPropagation(); void cancel()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [busy, cancel])
 
   // Placeholder words for the preview (the engine numbers them; the kind is what matters here).
   const PH: Record<string, string> = { PERSON: 'PERSON', PARTY: 'NAME', ORG: 'ORG', ADDRESS: 'ADDRESS', EMAIL: 'EMAIL', PHONE: 'PHONE', IBAN: 'IBAN', BIC: 'BIC', CARD: 'CARD', ID: 'ID', TAXID: 'TAXID', REGNO: 'REGNO', CASENO: 'CASENO', DATE: 'DATE', OTHER: 'OTHER' }

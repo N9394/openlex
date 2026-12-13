@@ -66,10 +66,11 @@ try {
       ]
   for (const [tag, lang, theme, sizes] of passes) {
     const dir = path.join(OUT, tag); fs.mkdirSync(dir, { recursive: true })
-    const st = await startStack()
     const errors = []
     let ctx
+    let st = null
     try {
+      st = await startStack()
       ctx = await browser.newContext({ viewport: { width: sizes[0][0], height: sizes[0][1] }, ...(PLATFORM ? platformContextOptions(PLATFORM) : {}) })
       if (PLATFORM) await ctx.addInitScript(platformInitScript(PLATFORM))
       await ctx.addInitScript(BRIDGE(st.ids.a))
@@ -125,8 +126,8 @@ try {
       await step('palette', async () => {
         await resetChat(page, WEB_PORT).catch(() => {})
         await page.keyboard.press('Meta+k')
-        if (!(await page.locator('[data-testid=palette]').waitFor({ state: 'visible', timeout: 1500 }).then(() => true).catch(() => false))) await page.keyboard.press('Control+k')
-        await page.waitForSelector('[data-testid=palette]'); await page.fill('[data-testid=palette-input]', '/'); await page.waitForTimeout(800); await snap('03-cmd-k'); await page.keyboard.press('Escape')
+        if (!(await page.locator('[data-testid=palette]').waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false))) await page.keyboard.press('Control+k')
+        await page.waitForSelector('[data-testid=palette]', { timeout: 5000 }); await page.fill('[data-testid=palette-input]', '/'); await page.waitForTimeout(800); await snap('03-cmd-k'); await page.keyboard.press('Escape')
       })
       await step('matter', async () => {
         await resetChat(page, WEB_PORT).catch(() => {})
@@ -160,7 +161,7 @@ try {
       report[`${tag}/__errors`] = errors
       if (errors.length) failures.push(`${tag}: page/console errors: ${errors.slice(0, 3).join(' | ')}`)
       if (ctx) await ctx.close().catch(() => {})
-      await st.stop().catch(() => {})
+      if (st) await st.stop().catch(() => {})
     }
   }
 
@@ -170,10 +171,11 @@ try {
     ? [['word-light', 'light', [350]], ['word-dark', 'dark', [350]]]
     : [['word-light', 'light', [320, 350, 500]], ['word-dark', 'dark', [350]]]) {
     const dir = path.join(OUT, tag); fs.mkdirSync(dir, { recursive: true })
-    const st = await startStack()
     const errors = []
     let ctx
+    let st = null
     try {
+      st = await startStack()
       ctx = await browser.newContext({ viewport: { width: widths[0], height: 800 }, ...(PLATFORM ? platformContextOptions(PLATFORM) : {}) })
       if (PLATFORM) await ctx.addInitScript(platformInitScript(PLATFORM))
       await ctx.route('**/office.js', (r) => r.fulfill({ contentType: 'text/javascript', body: OFFICE }))
@@ -205,7 +207,7 @@ try {
       report[`${tag}/__errors`] = errors
       if (errors.length) failures.push(`${tag}: page/console errors: ${errors.slice(0, 3).join(' | ')}`)
       if (ctx) await ctx.close().catch(() => {})
-      await st.stop().catch(() => {})
+      if (st) await st.stop().catch(() => {})
     }
   }
 } finally {
