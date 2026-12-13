@@ -5,9 +5,14 @@
 // suggestion chip shows a focus-visible ring when tabbed to, and the
 // darwin/win32 renderer branches (⌘K vs Ctrl+K hint, Windows drag strip)
 // follow navigator.platform. Page errors and console errors fail the run.
+// Accessibility (docs/DESIGN-SYSTEM.md): axe-core scans the chat (empty +
+// answer), palette, settings, hub, matters and grid screens — critical and
+// serious violations fail; moderate/minor are recorded in the JSON report.
+// The palette's Tab/Shift-Tab focus trap and the composer's Shift+Enter
+// newline are asserted as keyboard paths.
 //
 //   node e2e/ui-audit.mjs [--quick] [--shots DIR] [--out FILE]
-// --quick (CI): EN light at 1366+800, DE light at 1366, EN dark at 1366,
+// --quick (CI): EN light at 1366+1920+800, DE light at 1366, EN dark at 1366,
 // darwin+win32 platform branches at 1366, Word light at 350 px.
 // Full: EN/DE in light and dark at all four widths (dialogs at
 // 1366/800, plus 1920 in light), Word at
@@ -30,9 +35,13 @@ if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true })
 
 const require = createRequire(path.join(ROOT, 'sidecar', 'package.json'))
 const { chromium } = require('playwright-core')
+// axe-core is a dev-only dependency of the client (approved 2026-12-13);
+// the gate fails on critical/serious violations (docs/DESIGN-SYSTEM.md).
+const clientRequire = createRequire(path.join(ROOT, 'desktop', 'client', 'package.json'))
+const { AxeBuilder } = clientRequire('@axe-core/playwright')
 
 const failures = []
-const report = { quick: QUICK, answerTimeoutMs: ANSWER_TIMEOUT_MS, passes: {}, failures }
+const report = { quick: QUICK, answerTimeoutMs: ANSWER_TIMEOUT_MS, passes: {}, axe: {}, failures }
 const fail = (where, what) => { failures.push(`${where}: ${what}`); console.log(`✗ ${where}: ${what}`) }
 const ok = (where, what) => console.log(`✓ ${where}: ${what}`)
 
@@ -43,6 +52,19 @@ async function checkAt(page, where) {
   for (const t of r.tiny.filter((x) => x.kind === 'primary')) fail(where, `primary target under 24px: ${t.label} ${t.w}×${t.h}`)
   for (const c of r.clipped) fail(where, `clipped text: ${c.label} dx=${c.dx} dy=${c.dy}`)
   return r
+}
+
+// axe accessibility scan: critical/serious violations fail the gate;
+// moderate/minor are recorded in the report as non-blocking debt.
+async function axeCheck(page, where) {
+  try {
+    const res = await new AxeBuilder({ page }).analyze()
+    const summary = res.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }))
+    report.axe[where] = summary
+    const blocking = summary.filter((v) => v.impact === 'critical' || v.impact === 'serious')
+    for (const v of blocking) fail(where, `axe ${v.impact} ${v.id} x${v.nodes}`)
+    if (!blocking.length) ok(where, `axe clean at critical/serious (${summary.length} lower-impact rule(s) recorded)`)
+  } catch (e) { fail(where, `axe run failed: ${String(e.message).split('\n')[0]}`) }
 }
 
 async function shot(page, dir, name) {
@@ -80,6 +102,23 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(350)
       await checkAt(page, `${tag}/empty ${w}x${h}`)
       if (w === sizes[0][0]) await shot(page, tag, '01-chat-empty')
+    }
+
+    // axe on the empty chat (1366) — the design-system gate's a11y baseline.
+    await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(300)
+    await axeCheck(page, `${tag}/axe-empty`)
+
+    // Reduced motion: the global override must collapse transition
+    // durations when the OS asks for it (docs/DESIGN-SYSTEM.md).
+    {
+      const where = `${tag}/reduced-motion`
+      try {
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        const dur = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid=question]')).transitionDuration)
+        if (!/e-05|0\.01ms|^0s/.test(dur)) fail(where, `transition-duration under reduced motion = ${dur}, expected ~0.01ms`)
+        else ok(where, 'prefers-reduced-motion collapses transitions')
+      } catch (e) { fail(where, `reduced-motion check failed: ${String(e.message).split('\n')[0]}`) }
+      await page.emulateMedia({ reducedMotion: 'no-preference' }).catch(() => {})
     }
 
     // Focus-visible: tab to the first suggestion chip, read its indicator.
@@ -121,6 +160,21 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       else ok(`${tag}/focus`, `nav link focus indicator: outline=${navStyle.outline}`)
     }
 
+    // Composer keyboard contract: Shift+Enter inserts a newline (no send),
+    // plain Enter is the send path exercised below.
+    {
+      const where = `${tag}/composer`
+      await resetChat(page, WEB_PORT).catch(() => fail(where, 'resetChat failed'))
+      await page.click('[data-testid=question]')
+      await page.keyboard.type('line1')
+      await page.keyboard.press('Shift+Enter')
+      await page.keyboard.type('line2')
+      const val = await page.inputValue('[data-testid=question]').catch(() => '')
+      if (!val.includes('line1\nline2')) fail(where, `Shift+Enter did not insert a newline (value=${JSON.stringify(val.slice(0, 40))})`)
+      else ok(where, 'Shift+Enter inserts a newline instead of sending')
+      await page.fill('[data-testid=question]', '')
+    }
+
     // Answer + redaction dialog: Escape cancels, second send goes through.
     await page.setViewportSize({ width: 1366, height: 768 })
     await resetChat(page, WEB_PORT).catch(() => {})
@@ -146,6 +200,7 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       await page.waitForSelector('.prose-custom table', { timeout: ANSWER_TIMEOUT_MS })
       await page.waitForTimeout(600)
       await checkAt(page, `${tag}/answer`)
+      await axeCheck(page, `${tag}/axe-answer`)
       await shot(page, tag, '04-chat-answer')
     } catch {
       fail(`${tag}/answer`, `answer table did not appear within ${ANSWER_TIMEOUT_MS}ms`)
@@ -156,13 +211,50 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       const where = `${tag}/palette ${w}x${h}`
       await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(300)
       await resetChat(page, WEB_PORT).catch(() => fail(where, 'resetChat failed'))
+      // Focus the composer first so the restore half of the modal contract
+      // has a known invoking element to return to.
+      if (w === dialogSizes[0][0]) await page.focus('[data-testid=question]').catch(() => {})
       await openPalette(page)
       await page.waitForTimeout(500)
       await checkAt(page, where)
-      if (w === dialogSizes[0][0]) await shot(page, tag, '03-cmd-k')
+      if (w === dialogSizes[0][0]) {
+        await axeCheck(page, `${tag}/axe-palette`)
+        // Focus trap: Tab must cycle inside the modal palette and wrap
+        // back to its first focusable within (count + 2) presses — with
+        // the trap deleted, focus leaves and never wraps in that budget.
+        const firstId = await page.evaluate(() => {
+          const root = document.querySelector('[data-testid=palette]')
+          const f = [...root.querySelectorAll('button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null)
+          f.forEach((el, i) => el.setAttribute('data-trap-probe', String(i)))
+          return { count: f.length, first: f[0]?.getAttribute('data-trap-probe') }
+        }).catch(() => ({ count: 0, first: null }))
+        let trapped = firstId.count > 0
+        let wrapped = false
+        for (let i = 0; i < firstId.count + 2 && trapped; i++) {
+          await page.keyboard.press('Tab')
+          const state = await page.evaluate(() => {
+            const root = document.querySelector('[data-testid=palette]')
+            return { inside: !!root?.contains(document.activeElement), probe: document.activeElement?.getAttribute('data-trap-probe') }
+          })
+          trapped = state.inside
+          if (state.probe === firstId.first) wrapped = true
+        }
+        for (let i = 0; i < 3 && trapped; i++) {
+          await page.keyboard.press('Shift+Tab')
+          trapped = await page.evaluate(() => !!document.querySelector('[data-testid=palette]')?.contains(document.activeElement))
+        }
+        if (!trapped || !wrapped) fail(where, `palette trap missing (wrapped=${wrapped}, count=${firstId.count})`)
+        else ok(where, `Tab cycles through all ${firstId.count} palette focusables and wraps; Shift+Tab stays inside`)
+        await shot(page, tag, '03-cmd-k')
+      }
       await page.keyboard.press('Escape')
       const gone = await page.locator('[data-testid=palette]').waitFor({ state: 'hidden', timeout: 5000 }).then(() => true).catch(() => false)
       if (!gone) fail(where, 'Escape did not close the palette')
+      if (w === dialogSizes[0][0]) {
+        const restored = await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))
+        if (restored !== 'question') fail(where, `focus not restored to the composer after Esc (active=${restored})`)
+        else ok(where, 'Escape restores focus to the invoking element')
+      }
     }
 
     // /data and /law dialogs + Escape; data dialog must scroll its last
@@ -215,15 +307,26 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       } catch (e) { fail(where, `matter picker step failed: ${String(e.message).split('\n')[0]}`) }
     }
 
-    // Settings / More / Help must not scroll sideways (first size only here;
-    // layout-check.mjs covers every size).
-    for (const route of ['/settings', '/more', '/help']) {
+    // Five-screen routes (design-system gate): settings/data policy, matter
+    // home (/hub, /matters) and the review grid — full layout checks at 1366
+    // and 800, axe scans at 1366. Chat/analyse states are covered above and
+    // by redaction-check.mjs; layout-check.mjs covers every size on Linux.
+    const goRoute = async (route) => {
       await page.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')) }, route)
-      await page.waitForTimeout(600)
-      const r = await page.evaluate(CHECK_JS)
-      report.passes[`${tag}${route}`] = r
-      if (r.hScroll) fail(`${tag}${route}`, 'page scrolls sideways')
-      for (const t of r.tiny.filter((x) => x.kind === 'primary')) fail(`${tag}${route}`, `primary target under 24px: ${t.label} ${t.w}×${t.h}`)
+      await page.waitForTimeout(700)
+    }
+    await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(300)
+    for (const route of ['/settings', '/hub', '/matters', '/grid', '/more', '/help']) {
+      await goRoute(route)
+      await checkAt(page, `${tag}${route} 1366x768`)
+      if (['/settings', '/hub', '/matters', '/grid'].includes(route)) await axeCheck(page, `${tag}/axe${route}`)
+      if (route === '/hub') await shot(page, tag, '50-hub')
+      if (route === '/grid') await shot(page, tag, '51-grid')
+    }
+    await page.setViewportSize({ width: 800, height: 900 }); await page.waitForTimeout(300)
+    for (const route of ['/hub', '/matters', '/grid']) {
+      await goRoute(route)
+      await checkAt(page, `${tag}${route} 800x900`)
     }
     if (errors.length) fail(tag, `page/console errors: ${errors.slice(0, 3).join(' | ')}`)
     report.passes[`${tag}/__errors`] = errors
@@ -351,7 +454,7 @@ try {
   const ALL = [[1366, 768], [1024, 768], [800, 900], [1920, 1080]]
   const passes = QUICK
     ? [
-        { tag: 'app-en-light', lang: 'en', theme: 'light', sizes: [[1366, 768], [800, 900]], dialogSizes: [[1366, 768], [800, 900]] },
+        { tag: 'app-en-light', lang: 'en', theme: 'light', sizes: [[1366, 768], [1920, 1080], [800, 900]], dialogSizes: [[1366, 768], [800, 900]] },
         { tag: 'app-de-light', lang: 'de', theme: 'light', sizes: [[1366, 768]], dialogSizes: [[800, 900]] },
         { tag: 'app-en-dark', lang: 'en', theme: 'dark', sizes: [[1366, 768]], dialogSizes: [[1366, 768]] },
       ]

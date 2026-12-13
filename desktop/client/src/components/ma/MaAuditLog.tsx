@@ -99,7 +99,7 @@ export default function MaAuditLog({ dealId }: Props) {
           <div className="space-y-0.5 max-h-[600px] overflow-y-auto">
             {events.map(event => (
               <div key={event.id} className="flex items-center gap-2 sm:gap-3 py-1.5 px-2 text-sm hover:bg-leather/50 rounded group">
-                <span className="text-antique/50 text-xs w-16 sm:w-20 flex-shrink-0 truncate">
+                <span className="text-antique text-xs w-16 sm:w-20 flex-shrink-0 truncate">
                   {new Date(event.createdAt).toLocaleTimeString()}
                 </span>
                 <span className={`text-xs px-1.5 py-0.5 rounded text-center flex-shrink-0 w-20 sm:w-24 ${stageColor(event.stage)}`}>
@@ -107,7 +107,7 @@ export default function MaAuditLog({ dealId }: Props) {
                 </span>
                 <span className="text-cream flex-1 truncate">{event.eventType}</span>
                 {(event.inputTokens > 0 || event.outputTokens > 0) && (
-                  <span className="text-antique/50 text-xs hidden group-hover:inline">
+                  <span className="text-antique text-xs hidden group-hover:inline">
                     {event.inputTokens}+{event.outputTokens} tok
                   </span>
                 )}

@@ -187,7 +187,7 @@ export default function MaDealSetup() {
               <option key={s} value={s} />
             ))}
           </datalist>
-          <p className="text-antique/60 text-xs mt-1">
+          <p className="text-antique text-xs mt-1">
             {t('ma.industryHint')}
           </p>
         </div>

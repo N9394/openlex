@@ -91,15 +91,14 @@ export function MatterList({ matters, active, onChoose, autoFocus = true, showNo
           data-testid="matter-search"
         />
       </label>
-      <ul ref={listRef} className="max-h-[50vh] overflow-y-auto space-y-0.5" role="listbox" aria-label={t('matters.title', 'Matters')}>
+      <ul ref={listRef} className="max-h-[50vh] overflow-y-auto space-y-0.5">
         {!matters.length && <li className="px-2 py-2 text-sm text-antique">{t('matters.none', 'No matters yet. Start one with “New matter”.')}</li>}
         {matters.length > 0 && !shown.length && <li className="px-2 py-2 text-sm text-antique">{t('matters.nothing', 'No matter matches “{{q}}”.', { q })}</li>}
         {shown.map((m, i) => (
           <li key={m.id}>
             <button
               type="button"
-              role="option"
-              aria-selected={m.id === active}
+              aria-current={m.id === active ? 'true' : undefined}
               data-i={i}
               onClick={() => onChoose(m)}
               onMouseMove={() => setPick(i)}
@@ -168,15 +167,24 @@ export function NewMatterForm({ onDone, onCancel }: { onDone: (m: Matter) => voi
 /** A small dialog box (the picker, the new-matter form). */
 export function SmallDialog({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   const { t } = useTranslation()
+  const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose() } }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
+  // Modal contract (same as the palette): Tab/Shift-Tab cycle inside.
+  const onTrapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !ref.current) return
+    const f = [...ref.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null)
+    if (!f.length) return
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus() }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus() }
+  }
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[8vh]">
       <div className="fixed inset-0 bg-ink/70" onClick={onClose} />
-      <div role="dialog" aria-modal="true" aria-label={title} className={`relative w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in`}>
+      <div ref={ref} onKeyDown={onTrapTab} role="dialog" aria-modal="true" aria-label={title} className={`relative w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in`}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-tobacco">
           <h2 className="font-serif text-lg text-parchment">{title}</h2>
           <button type="button" onClick={onClose} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
@@ -198,7 +206,7 @@ export default function MatterPicker() {
   const current = matters.find((m) => m.id === active)
   return (
     <div className="px-3 py-2 border-b border-tobacco text-xs" data-testid="matter-picker">
-      <div className="text-[11px] uppercase tracking-wide text-antique/80 mb-1">{t('matters.label', 'Matter')}</div>
+      <div className="text-[11px] uppercase tracking-wide text-antique mb-1">{t('matters.label', 'Matter')}</div>
       <button
         type="button"
         onClick={() => setOpen('list')}

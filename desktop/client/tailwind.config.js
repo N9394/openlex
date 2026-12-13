@@ -46,7 +46,6 @@ export default {
         'card': '0 4px 16px rgba(0, 0, 0, 0.2), 0 1px 3px rgba(0, 0, 0, 0.1)',
         'card-hover': '0 8px 24px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.15)',
         'modal': '0 24px 50px rgba(0, 0, 0, 0.4)',
-        'glow-gold': '0 0 20px rgba(154, 133, 96, 0.3)',
       },
       borderRadius: {
         'card': '12px',

@@ -46,6 +46,33 @@ Never run tests against real client data, real API keys or production services.
 4. Sign off your commits (see below) and open the pull request against `main`. Describe what changed, why, and how you tested it.
 5. A maintainer reviews it. We may ask for changes; please don't take it personally.
 
+## Design checklist for UI changes
+
+Anything that changes what a user sees in the desktop client or the Word pane
+must follow [docs/DESIGN-SYSTEM.md](docs/DESIGN-SYSTEM.md) (tokens, states,
+accessibility rules) and attach evidence to the pull request:
+
+- [ ] Screenshots of every changed screen/dialog in each state touched
+      (empty / loading / error / success / disabled), EN and DE, light and
+      dark where the change is theme-visible. Synthetic content only.
+- [ ] Keyboard evidence: the change is fully operable by keyboard
+      (Tab/Shift-Tab/Escape/Enter, Cmd/Ctrl-K where relevant), focus is
+      visible, and no focus trap exists short of a modal dialog that traps
+      deliberately and returns focus on close.
+- [ ] Accessibility evidence: `node e2e/ui-audit.mjs --quick` passes —
+      including its axe gate (no critical/serious violations) — or the PR
+      explains any new recorded debt. New text meets WCAG AA contrast on
+      its surface (4.5:1, small text at full token strength).
+- [ ] Layout evidence: no horizontal scroll and no clipped text at 800px
+      in EN and DE; primary targets ≥ 24px (the audit enforces both).
+- [ ] If pixels moved intentionally: updated visual baselines
+      (`node e2e/visual-check.mjs --update`, Linux) committed in the same
+      PR with one sentence on why they moved.
+
+The CI jobs `client-ui` (macOS + Windows audit with axe) and
+`client-layout` (Linux layout, redaction flow, visual regression) run
+these gates on every pull request and upload the screenshots either way.
+
 ## Sign-off (Developer Certificate of Origin)
 
 By contributing you confirm that you wrote the change or otherwise have the right to submit it under the project's licence, as described in the [Developer Certificate of Origin](https://developercertificate.org). Add a sign-off line to each commit:

@@ -615,7 +615,7 @@ export default function Research() {
             {t('chat.new', 'New conversation')}
           </button>
         </div>
-        <div className="px-4 pt-3 pb-1 text-[11px] uppercase tracking-wide text-antique/70">
+        <div className="px-4 pt-3 pb-1 text-[11px] uppercase tracking-wide text-antique">
           {matter ? t('chat.inMatter', 'In this matter (every window)') : t('chat.withoutMatter', 'Without a matter')}
         </div>
         <div className="flex-1 overflow-y-auto">
@@ -628,14 +628,16 @@ export default function Research() {
               {conversations.map((c) => (
                 <div
                   key={c.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => { if (running) return; openConversation(c.id); if (narrowChat) setListOpen(false) }}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !running) openConversation(c.id) }}
-                  className={`group px-4 py-3 cursor-pointer transition-colors ${c.id === sessionId ? 'bg-accent/10 border-l-2 border-accent' : 'hover:bg-leather border-l-2 border-transparent'}`}
+                  className={`group px-4 py-3 transition-colors ${c.id === sessionId ? 'bg-accent/10 border-l-2 border-accent' : 'hover:bg-leather border-l-2 border-transparent'}`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
+                    <button
+                      type="button"
+                      disabled={!!running}
+                      onClick={() => { openConversation(c.id); if (narrowChat) setListOpen(false) }}
+                      aria-current={c.id === sessionId ? 'true' : undefined}
+                      className="flex-1 min-w-0 text-left cursor-pointer disabled:cursor-default"
+                    >
                       <div className="flex items-center gap-2">
                         <MessageSquare size={14} className="text-antique flex-shrink-0" />
                         <span className="text-cream text-sm font-medium truncate" title={c.title}>{c.title}</span>
@@ -646,9 +648,9 @@ export default function Research() {
                         <span className="text-tobacco">·</span>
                         <span className="truncate">{c.clients.length ? c.clients.map((x) => WINDOW_WORDS[x] || x).join(', ') : t('chat.earlier', 'earlier')}</span>
                       </div>
-                    </div>
+                    </button>
                     <button
-                      onClick={(e) => { e.stopPropagation(); deleteConversation(c) }}
+                      onClick={() => deleteConversation(c)}
                       className="opacity-40 group-hover:opacity-100 focus:opacity-100 p-1.5 -m-1 rounded text-antique hover:text-red-400 transition-all"
                       aria-label={t('chat.delete', 'Delete conversation')}
                     >
@@ -1016,7 +1018,7 @@ function BasedOn({ items }: { items: Basis[] }) {
           </li>
         ))}
       </ul>
-      <div className="text-[11px] text-antique/70 mt-1">{sourcesNote(items)}</div>
+      <div className="text-[11px] text-antique mt-1">{sourcesNote(items)}</div>
     </div>
   )
 }
@@ -1054,7 +1056,7 @@ function PermissionDialog({ req, onAnswer }: { req: any; onAnswer: (decision: st
             </button>
           ))}
         </div>
-        <p className="text-[11px] text-antique/70">{t('chat.permKeys', 'Enter: allow once · Esc: don\'t allow · nothing happens until you choose')}</p>
+        <p className="text-[11px] text-antique">{t('chat.permKeys', 'Enter: allow once · Esc: don\'t allow · nothing happens until you choose')}</p>
       </div>
     </div>
   )

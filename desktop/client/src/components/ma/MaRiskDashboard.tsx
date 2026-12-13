@@ -81,7 +81,7 @@ export default function MaRiskDashboard({ risks }: Props) {
                           {risk.humanOverride && <span className="text-xs text-amber-400">Overridden</span>}
                         </div>
                         <p className="text-antique text-sm mt-1">{risk.description}</p>
-                        {risk.location && <p className="text-antique/60 text-xs mt-1">{risk.location}</p>}
+                        {risk.location && <p className="text-antique text-xs mt-1">{risk.location}</p>}
                         {risk.statutoryBasis && (
                           <p className="text-accent text-xs mt-1">{risk.statutoryBasis}</p>
                         )}

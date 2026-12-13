@@ -13,11 +13,16 @@
   --c-parchment: 30 25 20;
   --c-cream: 55 45 35;
   --c-cream-dark: 85 74 62;
-  --c-antique: 112 102 91;
-  --c-accent: 132 108 58;
-  --c-accent-hover: 148 122 68;
-  --c-accent-subtle: 116 94 44;
-  --c-gold: 132 108 58;
+  /* Antique/accent darkened 2026-12-14 (axe, docs/DESIGN-SYSTEM.md): at
+     full strength they meet WCAG AA (4.5:1) on every light surface. Small
+     (<=12px) text uses full strength only — opacity variants drop below
+     AA and are reserved for >=14px secondary text (measured pairings in
+     docs/DESIGN-SYSTEM.md). */
+  --c-antique: 96 86 74;
+  --c-accent: 110 88 44;
+  --c-accent-hover: 124 100 50;
+  --c-accent-subtle: 96 76 36;
+  --c-gold: 110 88 44;
   --c-burgundy: 178 82 82;
   --c-forest: 38 120 88;
   --c-navy: 48 64 112;
@@ -45,13 +50,15 @@
   --c-parchment: 232 220 200;
   --c-cream: 212 200 180;
   --c-cream-dark: 196 184 164;
-  --c-antique: 154 141 125;
-  --c-accent: 154 133 96;
-  --c-accent-hover: 169 149 112;
-  --c-accent-subtle: 138 117 80;
-  --c-gold: 154 133 96;
+  /* Same AA pass for dark (axe 2026-12-14): antique/accent lifted, and
+     forest was 1.98:1 as text on leather — badge text must stay readable. */
+  --c-antique: 176 164 147;
+  --c-accent: 172 152 114;
+  --c-accent-hover: 186 166 128;
+  --c-accent-subtle: 156 136 100;
+  --c-gold: 172 152 114;
   --c-burgundy: 107 58 58;
-  --c-forest: 58 90 74;
+  --c-forest: 110 170 140;
   --c-navy: 58 74 90;
   --c-amber: 138 106 58;
   --c-amber-300: 252 211 77;
@@ -109,7 +116,7 @@ body {
 .btn-primary {
   @apply bg-accent text-obsidian font-medium px-6 py-3 rounded-button
          transition-all duration-200 hover:bg-accent-hover
-         hover:shadow-glow-gold active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed;
+         hover:shadow-card-hover active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed;
 }
 
 .btn-secondary {
@@ -442,4 +449,15 @@ input[type="checkbox"]:checked {
 
 .prose-custom-xs li {
   @apply mb-1 text-cream-dark text-xs;
+}
+
+/* Reduced motion (WCAG 2.3.3 / product-direction §3.10): honoured globally —
+   fades, pulses, shimmer and sidebar slides collapse to near-instant. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

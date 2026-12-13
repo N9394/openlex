@@ -160,7 +160,7 @@ export default function MaPipelineProgress({ dealId, currentStage, dealStatus, o
             <div key={stage.key} className="flex items-center flex-shrink-0">
               <div className="flex flex-col items-center">
                 <StageIcon status={status} />
-                <span className={`text-[10px] mt-1 whitespace-nowrap ${status === 'active' ? 'text-accent' : status === 'complete' ? 'text-green-400/70' : 'text-antique/50'}`}>
+                <span className={`text-[10px] mt-1 whitespace-nowrap ${status === 'active' ? 'text-accent' : status === 'complete' ? 'text-green-400/70' : 'text-antique'}`}>
                   {stage.label}
                 </span>
               </div>

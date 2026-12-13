@@ -117,6 +117,7 @@ export default function Layout() {
       {narrow && overlayOpen && <div className="absolute inset-0 z-30 bg-ink/50" onClick={() => setOverlayOpen(false)} aria-hidden="true" />}
       {narrow && <div className="w-16 flex-shrink-0" aria-hidden="true" />}
       <aside
+        aria-label={t('layout.sidebar', 'Sidebar')}
         className={`
           bg-deep-brown border-r border-tobacco flex flex-col min-h-0
           transition-[width] duration-200 ease-in-out flex-shrink-0
@@ -147,7 +148,7 @@ export default function Layout() {
         {!collapsed && <div className="flex-shrink-0"><MatterPicker /></div>}
 
         {/* Navigation */}
-        <nav className="flex-1 min-h-0 overflow-y-auto p-2">
+        <nav aria-label={t('layout.primaryNav', 'Primary')} className="flex-1 min-h-0 overflow-y-auto p-2">
           <ul className="space-y-1">
             {navItems.map((item) => (
               <li key={`${item.to}:${item.command || ''}`}>

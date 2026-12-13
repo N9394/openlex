@@ -279,7 +279,7 @@ function SpendDetails({ onLocal }: { onLocal: () => void }) {
       </div>
 
       <div>
-        <div className="text-xs uppercase tracking-wide text-antique/80 mb-1">{t('modelPicker.byModel', 'By AI service')}</div>
+        <div className="text-xs uppercase tracking-wide text-antique mb-1">{t('modelPicker.byModel', 'By AI service')}</div>
         {!s.byModel.length && <p className="text-antique">{t('modelPicker.nothingSpent', 'Nothing spent this month. The AI on this computer is free.')}</p>}
         <ul className="space-y-0.5">
           {s.byModel.map((m) => (
@@ -294,7 +294,7 @@ function SpendDetails({ onLocal }: { onLocal: () => void }) {
 
       {s.byMatter.length > 0 && (
         <div>
-          <div className="text-xs uppercase tracking-wide text-antique/80 mb-1">{t('modelPicker.byMatter', 'By matter')}</div>
+          <div className="text-xs uppercase tracking-wide text-antique mb-1">{t('modelPicker.byMatter', 'By matter')}</div>
           <ul className="space-y-0.5">
             {s.byMatter.map((m) => (
               <li key={m.matterId || '-'} className="flex gap-2">
@@ -319,7 +319,7 @@ function SpendDetails({ onLocal }: { onLocal: () => void }) {
         <p className="text-xs text-antique">{t('modelPicker.capHelp', 'At 80 % you see a notice; at 100 % online AI stops until next month. The AI on this computer always works.')}</p>
       </div>
       {msg && <p className={msg.bad ? 'text-red-400' : 'text-forest'}>{msg.text}</p>}
-      <p className="text-[11px] text-antique/80">* {t('modelPicker.estimates', 'Estimates from the providers\' published prices (dated, in the engine\'s price list), not a bill. Your invoice decides.')}</p>
+      <p className="text-[11px] text-antique">* {t('modelPicker.estimates', 'Estimates from the providers\' published prices (dated, in the engine\'s price list), not a bill. Your invoice decides.')}</p>
     </div>
   )
 }
@@ -426,7 +426,7 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
                         <span className="flex-1">
                           <span className="text-cream">{nameOf(p)}</span>
                           {p.about && <span className="block text-xs text-antique">{two(p.about, lang)}</span>}
-                          <span className="block text-[11px] text-antique/90">
+                          <span className="block text-[11px] text-antique">
                             {p.local ? (p.id === 'local-server' && p.model ? p.display[lang] : '') : noKey ? t('modelPicker.needsKey', 'Needs a key first') : p.needsKey ? t('modelPicker.keySaved', 'Key saved') : ''}
                             {p.id === 'bedrock' && p.hasKey ? ` · ${p.retention?.confirmed ? t('modelPicker.zdrOn', 'Zero retention: on') : t('modelPicker.zdrUnconfirmed', 'Zero retention: not confirmed')}` : ''}
                           </span>

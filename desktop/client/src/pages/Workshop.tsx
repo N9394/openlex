@@ -605,7 +605,7 @@ export default function Workshop() {
               <>
                 <span className="text-tobacco/40">|</span>
                 <span className="text-antique text-sm truncate max-w-[250px]">{filename}</span>
-                <span className="text-antique/40 text-xs">{docText.length.toLocaleString()} chars</span>
+                <span className="text-antique text-xs">{docText.length.toLocaleString()} chars</span>
               </>
             )}
           </div>
@@ -667,14 +667,14 @@ export default function Workshop() {
                   <div className="flex-1 min-w-0">
                     <span className={`text-sm ${s.status === 'active' ? 'text-parchment font-medium' : s.status === 'done' ? 'text-antique line-through' : 'text-antique/60'}`}>{s.label}</span>
                     {s.detail && (s.status === 'active' || s.status === 'done') && (
-                      <p className={`text-xs mt-0.5 truncate ${s.status === 'active' ? 'text-accent/80' : 'text-antique/40'}`}>{s.detail}</p>
+                      <p className={`text-xs mt-0.5 truncate ${s.status === 'active' ? 'text-accent/80' : 'text-antique'}`}>{s.detail}</p>
                     )}
                   </div>
                 </div>
               ))}
             </div>
             {estimatedChunks > 1 && elapsedSec < 5 && (
-              <p className="text-center text-xs text-antique/40 mt-4">Large document — estimated {estimatedChunks > 6 ? '60-90' : estimatedChunks > 3 ? '30-60' : '15-30'}s</p>
+              <p className="text-center text-xs text-antique mt-4">Large document — estimated {estimatedChunks > 6 ? '60-90' : estimatedChunks > 3 ? '30-60' : '15-30'}s</p>
             )}
           </div>
         </div>
@@ -792,8 +792,8 @@ export default function Workshop() {
           <div className="w-1/2 flex flex-col bg-obsidian/50 min-h-0">
             <div className="px-4 py-2 border-b border-tobacco bg-deep-brown/30 flex items-center gap-2 shrink-0">
               <Eye size={14} className="text-antique/60" />
-              <span className="text-xs font-medium text-antique/80">{t('common.preview')}</span>
-              <span className="text-[10px] text-antique/40 ml-auto">{previewText().length.toLocaleString()} chars</span>
+              <span className="text-xs font-medium text-antique">{t('common.preview')}</span>
+              <span className="text-[10px] text-antique ml-auto">{previewText().length.toLocaleString()} chars</span>
             </div>
             <div className="flex-1 overflow-y-auto">
               <DocPane text={previewText()} variables={variables} activeTab={activeTab}
@@ -920,7 +920,7 @@ function VarGroup({ type, variables, indices, onUpdate }: {
                 <span className="text-xs text-parchment font-medium truncate max-w-[200px]" title={v.name}>{v.name}</span>
                 <div className="flex items-center gap-2">
                   {v.newValue && v.newValue !== v.currentValue && v.newValue !== '' && <Check size={12} className="text-green-400" />}
-                  {v.occurrences && v.occurrences > 1 && <span className="text-xs text-antique/60">{v.occurrences}x</span>}
+                  {v.occurrences && v.occurrences > 1 && <span className="text-xs text-antique">{v.occurrences}x</span>}
                 </div>
               </div>
               <input
@@ -986,7 +986,7 @@ function RedlineTab({ sections, editingSection, setEditingSection, editInstructi
 
             {editingSection === i && (
               <div className="mt-1.5 ml-3 p-4 bg-deep-brown border border-tobacco/60 rounded-lg space-y-3">
-                <div className="text-[11px] text-antique/80 max-h-36 overflow-y-auto font-mono whitespace-pre-wrap bg-obsidian/60 rounded-lg p-3 border border-tobacco/30">
+                <div className="text-[11px] text-antique max-h-36 overflow-y-auto font-mono whitespace-pre-wrap bg-obsidian/60 rounded-lg p-3 border border-tobacco/30">
                   {getSectionText(i).substring(0, 2000)}
                   {getSectionText(i).length > 2000 && <span className="text-antique/40">...</span>}
                 </div>
@@ -1015,7 +1015,7 @@ function RedlineTab({ sections, editingSection, setEditingSection, editInstructi
                 {rewriting && <RewriteProgress jurisdiction={editJurisdiction} />}
                 {suggestions.length > 0 && !rewriteResult && (
                   <div>
-                    <p className="text-xs text-antique/70 mb-2">Click to use as instruction:</p>
+                    <p className="text-xs text-antique mb-2">Click to use as instruction:</p>
                     <div className="flex flex-wrap gap-1.5">
                       {suggestions.map((s, idx) => (
                         <button key={idx} onClick={() => onUseSuggestion(s)}
@@ -1060,7 +1060,7 @@ function CheckTab({ checkText, setCheckText, checkJurisdiction, setCheckJurisdic
   return (
     <div>
       <h3 className="text-base font-semibold text-parchment mb-1">Legal Compliance Check</h3>
-      <p className="text-xs text-antique/70 mb-4">Verify any clause against the legal database. AI generates a search query in the target language, searches statutes, and a judge verifies legality.</p>
+      <p className="text-xs text-antique mb-4">Verify any clause against the legal database. AI generates a search query in the target language, searches statutes, and a judge verifies legality.</p>
 
       <div className="bg-deep-brown border border-tobacco/60 rounded-lg p-4 mb-4">
         <textarea value={checkText} onChange={(e) => setCheckText(e.target.value)}
@@ -1106,7 +1106,7 @@ function CheckTab({ checkText, setCheckText, checkJurisdiction, setCheckJurisdic
                     {r.status === 'supported' ? 'Supported' : r.status === 'issue' ? 'Issue Found' : 'No Match'}
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-antique/40">{r.jurisdiction}</span>
+                    <span className="text-[10px] text-antique">{r.jurisdiction}</span>
                     {r.savedToVault ? (
                       <span className="text-[10px] text-green-400 flex items-center gap-0.5"><Check size={10} /> Saved</span>
                     ) : (
@@ -1119,7 +1119,7 @@ function CheckTab({ checkText, setCheckText, checkJurisdiction, setCheckJurisdic
                 </div>
 
                 <div className="px-4 py-3">
-                  <p className="text-[11px] text-antique/70 font-mono mb-2 line-clamp-2">{r.clauseText}</p>
+                  <p className="text-[11px] text-antique font-mono mb-2 line-clamp-2">{r.clauseText}</p>
                   <p className="text-sm text-cream/85 mb-2 leading-relaxed">{r.explanation}</p>
 
                   {r.judge && (
@@ -1136,11 +1136,11 @@ function CheckTab({ checkText, setCheckText, checkJurisdiction, setCheckJurisdic
                     </div>
                   )}
 
-                  {r.searchQuery && <p className="text-[10px] text-antique/40 mb-2 italic">Search: "{r.searchQuery}"</p>}
+                  {r.searchQuery && <p className="text-[10px] text-antique mb-2 italic">Search: "{r.searchQuery}"</p>}
 
                   {r.sources.length > 0 && (
                     <div className="mb-2">
-                      <p className="text-[10px] text-antique/50 mb-1 uppercase tracking-wider">Sources</p>
+                      <p className="text-[10px] text-antique mb-1 uppercase tracking-wider">Sources</p>
                       <div className="space-y-1">
                         {r.sources.map((s, j) => (
                           <div key={j} className="text-xs bg-obsidian/40 rounded-lg px-2.5 py-1.5 border border-tobacco/20">
@@ -1184,7 +1184,7 @@ function ExportTab({ filename, filledCount, rewriteCount, checkCount, charCount,
       <p className="text-antique text-sm mb-6">{filename} &middot; {charCount.toLocaleString()} characters</p>
 
       <div className="bg-deep-brown border border-tobacco/60 rounded-lg p-4 mb-6 text-left">
-        <h4 className="text-xs font-medium text-antique/60 uppercase tracking-wider mb-2">Changes Applied</h4>
+        <h4 className="text-xs font-medium text-antique uppercase tracking-wider mb-2">Changes Applied</h4>
         <div className="space-y-1.5 text-sm text-antique">
           <div className="flex items-center gap-2"><Braces size={13} className="text-accent" /><span>{filledCount} variable{filledCount !== 1 ? 's' : ''} filled</span></div>
           <div className="flex items-center gap-2"><Pencil size={13} className="text-accent" /><span>{rewriteCount} clause{rewriteCount !== 1 ? 's' : ''} rewritten</span></div>
@@ -1229,7 +1229,7 @@ function RewriteProgress({ jurisdiction }: { jurisdiction: string }) {
         <div className="absolute inset-0 border-2 border-accent/30 rounded-full" />
         <div className="absolute inset-0 border-2 border-accent border-t-transparent rounded-full animate-spin" />
       </div>
-      <span className="text-xs text-antique/80 animate-pulse">{messages[Math.min(tick, messages.length - 1)]}</span>
+      <span className="text-xs text-antique animate-pulse">{messages[Math.min(tick, messages.length - 1)]}</span>
     </div>
   )
 }

@@ -1853,7 +1853,15 @@
     "testRetrieval": "Suche testen",
     "testing": "Wird getestet…"
   },
+  "layout": {
+    "primaryNav": "Hauptnavigation",
+    "sidebar": "Seitenleiste"
+  },
   "hub": {
+    "docA": "Erstes Dokument",
+    "docB": "Zweites Dokument",
+    "targetLang": "Zielsprache",
+    "glossaryLabel": "Glossardatei (optional)",
     "appOnly": "Der OpenLex-Hub ist Teil der Desktop-App.",
     "title": "Hub",
     "intro": "Für IT und Fortgeschrittene. Die alltäglichen Einstellungen finden Sie unter Einstellungen.",

@@ -200,7 +200,7 @@ export default function Grid() {
         </ul>
       </aside>
 
-      <main className="flex-1 min-w-0 space-y-3">
+      <div className="flex-1 min-w-0 space-y-3">
         {msg && <div className="text-sm text-antique">{msg}</div>}
 
         {editing && (
@@ -281,7 +281,7 @@ export default function Grid() {
         )}
 
         {!view && !editing && <div className="text-antique text-sm">Open a grid on the left, or start a new one from a preset.</div>}
-      </main>
+      </div>
 
       {selected && !editing && (
         <aside className={card + ' w-80 shrink-0 space-y-2 self-start'}>

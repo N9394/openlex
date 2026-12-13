@@ -92,7 +92,7 @@ export default function Plans() {
         </ul>
       </aside>
 
-      <main className="flex-1 min-w-0 space-y-3 max-w-3xl">
+      <div className="flex-1 min-w-0 space-y-3 max-w-3xl">
         <div className={card + ' space-y-2'}>
           <textarea className={input + ' min-h-[70px]'} placeholder="Goal, e.g. “Due diligence on the supplier contracts: find change-of-control and exclusivity issues, then a memo on what needs consent.”" value={goal} onChange={(ev) => setGoal(ev.target.value)} />
           <button className={btn} disabled={busy || !goal.trim()} onClick={propose}>Propose a plan</button>
@@ -136,7 +136,7 @@ export default function Plans() {
             {plan.report && <p className="text-xs text-antique break-all">Report: {plan.report}</p>}
           </div>
         )}
-      </main>
+      </div>
     </div>
   )
 }

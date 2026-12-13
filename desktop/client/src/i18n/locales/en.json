@@ -1794,7 +1794,15 @@
     "testRetrieval": "Test retrieval",
     "testing": "Testing…"
   },
+  "layout": {
+    "primaryNav": "Primary",
+    "sidebar": "Sidebar"
+  },
   "hub": {
+    "docA": "First document",
+    "docB": "Second document",
+    "targetLang": "Target language",
+    "glossaryLabel": "Glossary file (optional)",
     "appOnly": "The OpenLex hub is available in the desktop app.",
     "title": "Hub",
     "intro": "For IT and power users. Everyday settings are under Settings.",

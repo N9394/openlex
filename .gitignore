@@ -1,6 +1,7 @@
 node_modules/
 desktop/client/ui-audit-shots/
 desktop/client/e2e-screens/
+desktop/client/e2e/visual-out/
 dist/
 !desktop/server/dist/
 **/bin/*

@@ -496,7 +496,7 @@ export default function Investigate() {
                   </div>
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {documents.length === 0 ? (
-                      <p className="text-xs text-antique/60 py-2">{t('investigate.noDocuments')}</p>
+                      <p className="text-xs text-antique py-2">{t('investigate.noDocuments')}</p>
                     ) : (
                       documents.map((doc) => (
                         <button
@@ -534,7 +534,7 @@ export default function Investigate() {
                   </div>
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {vaultItems.length === 0 ? (
-                      <p className="text-xs text-antique/60 py-2">No vault items</p>
+                      <p className="text-xs text-antique py-2">No vault items</p>
                     ) : (
                       vaultItems.map((item) => (
                         <button
@@ -763,7 +763,7 @@ export default function Investigate() {
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="text-sm font-mono text-accent">{progress}%</span>
-                        <span className="text-xs text-antique/60">·</span>
+                        <span className="text-xs text-antique">·</span>
                         <span className="text-xs text-antique font-mono">
                           {mins > 0 ? `${mins}m ${secs.toString().padStart(2, '0')}s` : `${secs}s`}
                         </span>
@@ -813,12 +813,12 @@ export default function Investigate() {
                               ) : (
                                 <div className="w-3.5 h-3.5 rounded-full border border-tobacco/50 flex-shrink-0" />
                               )}
-                              <span className={`text-xs ${isDone ? 'text-cream-dark' : isActive ? 'text-cream font-medium' : 'text-antique/40'}`}>
+                              <span className={`text-xs ${isDone ? 'text-cream-dark' : isActive ? 'text-cream font-medium' : 'text-antique'}`}>
                                 {stageLabels[stage]}
                               </span>
                             </div>
                             {(isDone || isActive) && detail && (
-                              <p className="text-[11px] text-antique/60 ml-6 mt-0.5">{detail}</p>
+                              <p className="text-[11px] text-antique ml-6 mt-0.5">{detail}</p>
                             )}
                           </div>
                         )
@@ -900,7 +900,7 @@ export default function Investigate() {
 
                     {/* Time estimate */}
                     {elapsed < 10 && (
-                      <p className="text-[11px] text-antique/30 mt-2">Usually takes 1-3 minutes per document</p>
+                      <p className="text-[11px] text-antique mt-2">Usually takes 1-3 minutes per document</p>
                     )}
                   </div>
                 )

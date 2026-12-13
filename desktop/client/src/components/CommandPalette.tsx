@@ -29,6 +29,7 @@ export default function CommandPalette() {
   const [searching, setSearching] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
 
   const pages: Entry[] = useMemo(() => [
     { key: 'p-chat', group: 'go', title: t('palette.chat', 'Chat'), detail: t('palette.chatHint', 'questions, documents, the law'), icon: <MessageSquare size={16} />, target: { page: '/research' } },
@@ -94,10 +95,14 @@ export default function CommandPalette() {
   }, [isOpen])
   useEffect(() => {
     if (!isOpen) return
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setTimeout(() => inputRef.current?.focus(), 50)
     setQuery('')
     setFound([])
     setSelected(0)
+    // Closing (Esc, backdrop, or choosing a result) puts focus back where
+    // the user was, if that element is still on the page.
+    return () => { if (prev?.isConnected) prev.focus() }
   }, [isOpen])
   useEffect(() => { setSelected(0) }, [query, found.length])
   useEffect(() => { listRef.current?.querySelector(`[data-index="${selected}"]`)?.scrollIntoView({ block: 'nearest' }) }, [selected])
@@ -120,6 +125,19 @@ export default function CommandPalette() {
     else if (e.key === 'Enter') { e.preventDefault(); if (results[selected]) go(results[selected]) }
   }
 
+  // Modal keyboard contract: Tab/Shift-Tab cycle inside the dialog (focus
+  // must never land behind the overlay), verified by e2e/ui-audit.mjs.
+  const onTrapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab') return
+    const root = wrapRef.current
+    if (!root) return
+    const f = [...root.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null)
+    if (!f.length) return
+    const first = f[0], last = f[f.length - 1]
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+  }
+
   if (!isOpen) return null
   const GROUPS: Record<string, string> = {
     go: t('palette.groupGo', 'Go to'), matter: t('palette.groupMatters', 'Matters'), conversation: t('palette.groupConversations', 'Conversations'),
@@ -131,7 +149,7 @@ export default function CommandPalette() {
     <div className="fixed inset-0 z-50 overflow-y-auto" data-testid="palette">
       <div className="fixed inset-0 bg-ink/70 backdrop-blur-sm" onClick={() => setIsOpen(false)} />
       <div className="flex items-start justify-center min-h-screen p-4 pt-[15vh]">
-        <div className="relative w-full max-w-xl rounded-card shadow-2xl overflow-hidden bg-deep-brown border border-tobacco animate-fade-in" role="dialog" aria-modal="true" aria-label={t('palette.title', 'Search')}>
+        <div ref={wrapRef} onKeyDown={onTrapTab} className="relative w-full max-w-xl rounded-card shadow-2xl overflow-hidden bg-deep-brown border border-tobacco animate-fade-in" role="dialog" aria-modal="true" aria-label={t('palette.title', 'Search')}>
           <div className="flex items-center gap-3 px-4 py-4 border-b border-tobacco">
             <Search size={20} className="text-antique flex-shrink-0" />
             <input ref={inputRef} type="text" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKeyDown}
@@ -143,7 +161,7 @@ export default function CommandPalette() {
             {!results.length && <div className="px-4 py-8 text-center text-sm text-antique">{t('palette.nothing', 'Nothing found for “{{q}}”.', { q: query })}</div>}
             {groups.map((g) => (
               <div key={g}>
-                <div className="px-4 py-1.5 text-xs font-medium text-antique/60 uppercase tracking-wider">{GROUPS[g] || g}</div>
+                <div className="px-4 py-1.5 text-xs font-medium text-antique uppercase tracking-wider">{GROUPS[g] || g}</div>
                 {results.filter((r) => r.group === g).map((item) => {
                   const i = results.indexOf(item)
                   return (
@@ -160,7 +178,7 @@ export default function CommandPalette() {
               </div>
             ))}
           </div>
-          <div className="px-4 py-2.5 border-t border-tobacco bg-obsidian/30 text-xs text-antique/60">{t('palette.keys', '↑↓ choose · ↵ open · esc close')}</div>
+          <div className="px-4 py-2.5 border-t border-tobacco bg-obsidian/30 text-xs text-antique">{t('palette.keys', '↑↓ choose · ↵ open · esc close')}</div>
         </div>
       </div>
     </div>,

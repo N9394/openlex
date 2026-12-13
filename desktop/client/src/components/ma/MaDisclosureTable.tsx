@@ -80,7 +80,7 @@ export default function MaDisclosureTable({ disclosures, disclosureGaps }: Props
               <div className="flex-1 min-w-0">
                 <p className="text-cream text-sm font-medium">{d.warrantyName}</p>
                 <p className="text-antique text-sm truncate">{d.content}</p>
-                {d.assessment && <p className="text-antique/70 text-xs mt-1">{d.assessment}</p>}
+                {d.assessment && <p className="text-antique text-xs mt-1">{d.assessment}</p>}
               </div>
             </div>
           )

@@ -4,7 +4,10 @@
 #   - desktop shell tests (desktop/electron/test, no Electron needed)
 #   - desktop client: build and layout check in headless Chromium
 #   - desktop client UI audit (quick) on macOS and Windows: 24 px targets,
-#     Escape/focus-visible, darwin/win32 platform branches, screenshots
+#     Escape/focus-visible, axe (critical/serious gate), darwin/win32
+#     platform branches, screenshots
+#   - visual regression (Linux): five screens + palette vs committed
+#     baselines (e2e/baselines), diffs uploaded (docs/DESIGN-SYSTEM.md)
 #   - packaging smoke test: build the CLI tarball and check it (Linux)
 #   - desktop app: build the Linux AppImage (unsigned, not published) and
 #     start the packaged app under Xvfb: its engine and Qdrant must answer
@@ -91,7 +94,10 @@ jobs:
   # at least 320 px wide (desktop/client/e2e/layout-check.mjs; fake model).
   client-layout:
     name: desktop client (build, layout check)
-    runs-on: ubuntu-latest
+    # Pinned (not ubuntu-latest): the visual-regression baselines in
+    # desktop/client/e2e/baselines are renders from this image; a moving
+    # runner image can change fontconfig fallbacks and flake every diff.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,14 +132,33 @@ jobs:
       - name: Redaction check end to end (fake online model)
         working-directory: desktop/client
         run: node e2e/redaction-check.mjs
+      # Visual regression: the five main screens + palette diffed against
+      # the committed Linux baselines (tolerance 0.1% of pixels). Updating
+      # baselines is a deliberate PR-visible act (--update, see
+      # docs/DESIGN-SYSTEM.md). Shots + diff images upload either way.
+      - name: Visual regression (five screens vs baselines)
+        working-directory: desktop/client
+        run: node e2e/visual-check.mjs
+      - name: Upload visual-check screenshots and diffs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: visual-check
+          path: desktop/client/e2e/visual-out
+          if-no-files-found: warn
+          retention-days: 14
 
   # Cross-platform UI audit (2026-12-13): the quick gated audit on real
-  # macOS/Windows runners -- EN/DE light, EN dark, 800/1366 px, the Word
-  # pane, and the darwin/win32 renderer branches (Cmd-K vs Ctrl-K hint,
-  # Windows title-bar drag strip) under platform emulation. Screenshots
-  # and the JSON report upload even on failure. Budget: this job replaces
-  # no existing one and runs in parallel with the test matrix; keep the
-  # audit itself quick (e2e/ui-audit.mjs --quick).
+  # macOS/Windows runners -- EN/DE light, EN dark, 800/1366/1920 px, the
+  # five main screens (chat, analyse, grid, hub/matters, settings), axe
+  # scans (critical/serious fail), keyboard paths (palette Tab trap,
+  # Shift+Enter, Escape, focus-visible), the Word pane, and the
+  # darwin/win32 renderer branches (Cmd-K vs Ctrl-K hint, Windows
+  # title-bar drag strip) under platform emulation. Screenshots and the
+  # JSON report upload even on failure. Budget: this job replaces no
+  # existing one and runs in parallel with the test matrix; keep the
+  # audit itself quick (e2e/ui-audit.mjs --quick). Design contract:
+  # docs/DESIGN-SYSTEM.md.
   client-ui:
     name: desktop client UI audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

@@ -314,12 +314,12 @@ export function useChatCommands(opts: {
           <span className="text-parchment truncate">{c.help}</span>
         </button>
       ))}
-      <div className="px-3 pt-1 text-[11px] text-antique/70">{t('commands.menuKeys', '↑ ↓ choose · Enter run · Tab add details · Esc close')}</div>
+      <div className="px-3 pt-1 text-[11px] text-antique">{t('commands.menuKeys', '↑ ↓ choose · Enter run · Tab add details · Esc close')}</div>
     </div>
   ) : null
 
   const hint = commands.length && !input ? (
-    <div className="mt-1.5 text-[11px] text-antique/60" aria-hidden="true">
+    <div className="mt-1.5 text-[11px] text-antique" aria-hidden="true">
       {t('commands.hint', 'Type / for commands · {{key}} · /help', { key: isMac ? '⌘K' : 'Ctrl+K' })}
     </div>
   ) : null

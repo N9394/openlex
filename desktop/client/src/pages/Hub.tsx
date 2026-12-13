@@ -147,19 +147,19 @@ export default function Hub() {
         </div>
         <div className="mt-4 grid gap-2">
           <p className="flex items-center gap-2 text-parchment text-sm"><Languages size={14} /> {t('hub.translateCompare', 'Translate or compare documents')}</p>
-          <select className={input} value={docA} onChange={(ev) => setDocA(ev.target.value)}>
+          <select aria-label={t('hub.docA', 'First document')} className={input} value={docA} onChange={(ev) => setDocA(ev.target.value)}>
             {docs.length === 0 && <option value="">{t('hub.noDocs', "— no documents in this matter's folders —")}</option>}
             {docs.map((d) => <option key={d.path} value={d.path}>{d.name}</option>)}
           </select>
           <div className="flex gap-2">
-            <select className={input} value={target} onChange={(ev) => setTarget(ev.target.value)}>
+            <select aria-label={t('hub.targetLang', 'Target language')} className={input} value={target} onChange={(ev) => setTarget(ev.target.value)}>
               {Object.entries(langs).map(([code, name]) => <option key={code} value={code}>{languageName(code, name)}</option>)}
             </select>
-            <input className={input} placeholder={t('hub.glossary', 'glossary (optional)')} value={glossary} onChange={(ev) => setGlossary(ev.target.value)} />
+            <input aria-label={t('hub.glossaryLabel', 'Glossary file (optional)')} className={input} placeholder={t('hub.glossary', 'glossary (optional)')} value={glossary} onChange={(ev) => setGlossary(ev.target.value)} />
             <button className={ghost} disabled={busy || !docA} onClick={() => runWorkflow('translate')}>{t('hub.translate', 'Translate')}</button>
           </div>
           <div className="flex gap-2">
-            <select className={input} value={docB} onChange={(ev) => setDocB(ev.target.value)}>
+            <select aria-label={t('hub.docB', 'Second document')} className={input} value={docB} onChange={(ev) => setDocB(ev.target.value)}>
               {docs.map((d) => <option key={d.path} value={d.path}>{d.name}</option>)}
             </select>
             <button className={ghost} disabled={busy || !docA || !docB} onClick={() => runWorkflow('compare')}>{t('hub.compare', 'Compare versions')}</button>
@@ -174,7 +174,7 @@ export default function Hub() {
       <Section icon={BookOpen} title={t('hub.clauses', 'Firm clauses')}>
         <p className="text-antique text-sm mb-2">{t('hub.clausesText', "Your firm's own wording from the precedents in the firm library — most used first. Send one to the cursor in Word.")}</p>
         <div className="flex gap-2">
-          <select className={input} value={clauseType} onChange={(ev) => setClauseType(ev.target.value)}>
+          <select aria-label={t('hub.clauseType', 'Clause type')} className={input} value={clauseType} onChange={(ev) => setClauseType(ev.target.value)}>
             <option value="">{t('hub.clauseType', 'Clause type…')}</option>
             {(clauseInfo?.types || []).filter((t: any) => t.count).map((t: any) => <option key={t.id} value={t.id}>{t.label} ({t.count})</option>)}
           </select>

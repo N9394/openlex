@@ -324,7 +324,7 @@ function PanelResult({ r, lanes }: { r: any; lanes: Lane[] }) {
         <div className="border-t border-tobacco/50 pt-2">
           <div className="text-xs font-medium text-parchment mb-1">{t('panel.sources', 'Sources the agents brought')}</div>
           <ul className="space-y-0.5 text-xs text-parchment/90">{r.sources.map((x: any) => <li key={x.id}><span className="text-accent">[{x.id}]</span> {x.label}{x.snippet ? <span className="text-antique"> — {clip(x.snippet, 100)}</span> : null} <span className="text-antique">({x.by.map(byTitle).join(', ')})</span></li>)}</ul>
-          <div className="text-[11px] text-antique/70 mt-1">{sourcesNote(r.sources)}</div>
+          <div className="text-[11px] text-antique mt-1">{sourcesNote(r.sources)}</div>
         </div>
       )}
       {lanes.length > 0 && (

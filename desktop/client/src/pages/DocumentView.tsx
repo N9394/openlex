@@ -572,7 +572,7 @@ export default function DocumentView() {
             </div>
 
             {/* Estimated time hint */}
-            <p className="text-[10px] text-antique/40 mb-4">
+            <p className="text-[10px] text-antique mb-4">
               {isLargeDoc ? 'Large document — may take 1-2 minutes' : 'Usually takes 30-60 seconds'}
             </p>
 
@@ -596,13 +596,13 @@ export default function DocumentView() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <Icon size={12} className={isDone ? 'text-forest' : isActive ? 'text-accent' : 'text-tobacco/40'} />
-                        <span className={`text-xs ${isDone ? 'text-cream-dark' : isActive ? 'text-cream font-medium' : 'text-antique/40'}`}>
+                        <span className={`text-xs ${isDone ? 'text-cream-dark' : isActive ? 'text-cream font-medium' : 'text-antique'}`}>
                           {stage.label}
                         </span>
                       </div>
                       {/* Detail text for active or completed stages */}
                       {(isDone || isActive) && serverProgress && i <= activeIdx && (
-                        <p className="text-[10px] text-antique/60 ml-5 mt-0.5 truncate">
+                        <p className="text-[10px] text-antique ml-5 mt-0.5 truncate">
                           {i === activeIdx ? serverProgress.detail : (
                             i === 0 ? 'Document received' :
                             i === 1 && serverProgress.extractedPreview ? `${Math.round((serverProgress.extractedPreview.length > 400 ? 50 : 10))}K+ characters extracted` :
@@ -619,7 +619,7 @@ export default function DocumentView() {
             {/* Faded document text preview */}
             {showPreview && (
               <div className="relative mt-3 mb-3 max-h-24 overflow-hidden rounded-button bg-deep-brown px-3 py-2">
-                <p className="text-[10px] text-antique/30 leading-relaxed whitespace-pre-wrap font-mono">
+                <p className="text-[10px] text-antique leading-relaxed whitespace-pre-wrap font-mono">
                   {serverProgress.extractedPreview}
                 </p>
                 <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-deep-brown pointer-events-none" />
@@ -628,7 +628,7 @@ export default function DocumentView() {
 
             {/* Footer */}
             <div className="flex items-center justify-between mt-3">
-              <p className="text-[10px] text-antique/40">Live progress · updates every 2s</p>
+              <p className="text-[10px] text-antique">Live progress · updates every 2s</p>
               <button
                 onClick={async () => {
                   try {
