@@ -20,6 +20,10 @@
  * install() wires them into a BrowserWindow.
  */
 
+// The one external-URL rule (main/security.js): http(s) with a host and no
+// embedded credentials, or mailto. Delegated to, never re-implemented weaker.
+const { isSafeExternalUrl } = require('./security')
+
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const LOCAL_SCHEMES = new Set(['file:', 'data:', 'blob:', 'devtools:', 'chrome-extension:', 'about:'])
 
@@ -41,10 +45,16 @@ function rendererRequestAllowed(url) {
   return isLoopback(url)
 }
 
-/** May a click open this address in the lawyer's browser? http(s) and mailto only. */
+/**
+ * May a click open this address in the lawyer's browser? http(s) and mailto
+ * only — and, for http(s), a real host with no embedded credentials: a link
+ * like https://trusted.example@evil.example/ must not be handed to the
+ * system browser as if the first host were the destination. This delegates
+ * to security.isSafeExternalUrl so the window-open handler, navigation and
+ * the lexvault:openExternal IPC all apply the same rule.
+ */
 function externalUrlAllowed(url) {
-  const u = parse(url)
-  return !!u && (u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'mailto:')
+  return isSafeExternalUrl(url)
 }
 
 /**

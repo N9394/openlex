@@ -14,7 +14,8 @@ let cachedIdentity = null
 contextBridge.exposeInMainWorld('lexvault', {
   isElectron: true,
 
-  // Identity (from the signed license file)
+  // Identity (from the signed license file). main/identity.js allowlists
+  // the fields: the licence activation token never reaches the renderer.
   getIdentity: async () => {
     if (cachedIdentity) return cachedIdentity
     cachedIdentity = await ipcRenderer.invoke('lexvault:identity')
