@@ -15,6 +15,16 @@ curl -fsSL https://openlex.pinemarshlands.com/install | bash    # or: brew insta
 openlex serve
 ```
 
+## What it looks like
+
+![Chat answer with table and data line](docs/images/chat-answer.png)
+
+![Word pane with answer](docs/images/word-pane.png)
+
+More screens (data rules, law sources, settings, command palette):
+[screenshots gallery](docs/screenshots.md) — test-harness captures with a
+fake model; answers shown are illustrative, not legal advice.
+
 ## Guides
 
 Start with [Getting started](docs/guides/getting-started.md). All guides: [docs/guides](docs/guides/README.md) (choose your AI, client data rules, Word add-in, desktop app, firm setup, troubleshooting).
