@@ -1,7 +1,8 @@
 # Release checklist: what CI proves, what a person still checks
 
 Every pull request runs the packaging jobs below on GitHub's runners, so a
-green PR means the installers build from that commit. A release adds signing,
+green PR means the installers build from that commit (macOS Apple Silicon
+in PR CI; Intel mac-x64 builds on release tags only). A release adds signing,
 attestations and full installer builds on tags (`.github/workflows/release.yml`).
 What no runner can prove is listed here, with the manual step that covers it.
 Nothing on this page is silently assumed: if a step cannot be done, the
@@ -51,8 +52,10 @@ the draft release notes) before pressing "Publish release":
 4. **Real user profiles.** Secret storage round-trips on a real profile
    (macOS Keychain prompt, Windows Credential Manager/DPAPI), and
    `install.ps1` on a fresh Windows PowerShell 5.1 and PowerShell 7 profile,
-   `install.sh --app` on a fresh Mac. CI exercises these code paths on its
-   runners, but a runner profile is not a user's profile.
+   `install.sh --app` on a fresh Mac. CI runs the install scripts on its
+   runner profiles, but a runner profile is not a user's profile; and for
+   secret storage CI tests use a fake in-memory store, so the real
+   Keychain/DPAPI round-trip is manual-only.
 5. **Intel Mac.** If an Intel Mac is available, launch the `mac-x64` build
    once (step 1); otherwise say in the release notes that it is built and
    smoke-checked as files only.

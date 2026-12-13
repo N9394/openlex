@@ -124,12 +124,13 @@ jobs:
         run: |
           { echo "### CLI tarball (${{ matrix.os }})"; ls -la dist/*.tar.gz; cat dist/*.tar.gz.sha256; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: cli-tarball-${{ runner.os }}
           path: |
             dist/*.tar.gz
             dist/*.tar.gz.sha256
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
 
   # The desktop app's screens: TypeScript build, the client tests (answers
@@ -270,8 +271,9 @@ jobs:
   # stage resources, build the unsigned installer (--publish never; the
   # dmg+zip on macOS, the NSIS setup on Windows), then the packaged-app
   # smoke without --launch. These are the same commands release.yml runs
-  # on a tag (minus signing), so a green run here means the release
-  # installers build from this commit. Not proven here: a GUI launch on
+  # on a tag (minus signing), so a green run here means the macOS arm64
+  # (Intel mac-x64 builds on tags only) and Windows installers build from
+  # this commit. Not proven here: a GUI launch on
   # a real machine, first-open Gatekeeper/SmartScreen, and signed or
   # notarized builds - see docs/RELEASE-CHECKLIST.md. The installer
   # itself is not uploaded (the release workflow uploads it on tags);
@@ -303,16 +305,21 @@ jobs:
             desktop/client/package-lock.json
             sidecar/package-lock.json
       # Electron, electron-builder and the fetched sidecar binaries, per
-      # platform (the paths are each OS's cache dir; the ones that do not
-      # apply are simply absent). Key includes fetch-sidecars.js, so new
-      # pins mean a fresh download, as in the Linux job above.
+      # platform (each OS's own cache dirs only, so no absent-path
+      # warnings). Key includes fetch-sidecars.js, so new pins mean a
+      # fresh download, as in the Linux job above.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'macOS'
         with:
           path: |
-            ~/.cache/electron
-            ~/.cache/electron-builder
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
+            desktop/electron/resources/bin
+          key: desktop-${{ matrix.target }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/package-lock.json', 'desktop/electron/scripts/fetch-sidecars.js') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'Windows'
+        with:
+          path: |
             ~/AppData/Local/electron/Cache
             ~/AppData/Local/electron-builder/Cache
             desktop/electron/resources/bin
@@ -325,17 +332,25 @@ jobs:
         run: npx electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
       - name: Smoke test (packaged files, bundled engine, Qdrant, ONNX runtime; no GUI launch)
         run: node scripts/smoke-packaged.js --arch=${{ matrix.arch }}
-      - name: Installer exists; listing and checksums (step summary + evidence file)
+      - name: Installer exists
         run: |
           case "${{ matrix.target }}" in
             mac) ls dist/*.dmg dist/*.zip ;;
             win) ls dist/*.exe ;;
           esac
+      # Evidence even on failure (a failed build is when the listing
+      # matters most); every command here is guarded so this step cannot
+      # mask the original failure.
+      - name: Listing and checksums (step summary + evidence file)
+        if: always()
+        run: |
           {
             echo "### Desktop installer (${{ matrix.name }})"
-            ls -la dist
-            if command -v sha256sum >/dev/null 2>&1; then sha256sum dist/OpenLex-*; else shasum -a 256 dist/OpenLex-*; fi
-          } | tee packaging-evidence.txt | tee -a "$GITHUB_STEP_SUMMARY"
+            ls -la dist 2>/dev/null || echo "(no dist/ - the build did not complete)"
+            if ls dist/OpenLex-* >/dev/null 2>&1; then
+              if command -v sha256sum >/dev/null 2>&1; then sha256sum dist/OpenLex-*; else shasum -a 256 dist/OpenLex-*; fi
+            fi
+          } | tee packaging-evidence.txt | tee -a "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
