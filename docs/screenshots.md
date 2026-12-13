@@ -1,12 +1,15 @@
 # Screenshots
 
-Captured 2026-12-13 from the desktop client in a plain browser against the
+Captured 2026-12-14 from the desktop client in a plain browser against the
 real engine with a **fake model** (`desktop/client/e2e/stack.mjs`): no paid
 calls, no real keys, no client data. The matter ("2026-014 · Alpine share
 deal") and every answer are test-harness fixtures — the "answer" is the fake
 model's fixed test text (§879 ABGB table), shown to demonstrate layout only.
 **Illustrative, not legal advice, and no quality claim about any real model.**
-For the packaged app on macOS/Windows use the
+This refresh was captured at merged main `6d4dc05` (after the PR#63 UI audit
+fixes: 24 px targets, Escape/focus layering), full `screens.mjs` matrix,
+Linux/headless-Chrome harness — macOS/Windows claims are harness-emulated
+only; for the packaged app on macOS/Windows use the
 [UI manual checklist](UI-CHECKLIST.md).
 
 ## Gallery
@@ -87,13 +90,13 @@ Output: one folder per pass (`app-en-light`, `app-de-light`, `app-en-dark`,
 `word-light`, `word-dark`), PNGs named `<step>__<width>x<height>.png`, plus
 `layout-report.json` (horizontal-scroll flag and sub-24px targets per shot).
 
-**Known harness drift (2026-12-13):** the built client now shows a
-redaction-check dialog before sending to a cloud model. `screens.mjs`'s
-answer step waits for the answer table without dismissing that dialog, so it
-times out (60 s) in every pass and the dialog then contaminates the
-`/data` and `/law` shots (the typed command never reaches a cleared input).
-Workaround used for the gallery above: dismiss "Send with these hidden"
-first, and clear the composer before `/data` and `/law`. Fix the script, not
-the app: click the send confirmation, then wait for `.prose-custom table`.
-The dark pass is otherwise fine — dark empty/settings shots render correctly;
-it was the same answer-step timeout, not a dark-mode defect.
+**Harness drift fixed in PR#63 (2026-12-13):** the answer step now dismisses
+the redaction-check dialog before waiting for the answer table (15 s clear
+failure instead of a 60 s timeout), each pass gets a fresh fake-model stack,
+one failing step cannot abort the rest, and page/console errors are recorded
+per pass. The 2026-12-14 refresh run completed the full matrix at `6d4dc05`
+with **no failed steps** (`layout-report.json.__failures` empty, 147 shots
+checked): no horizontal scroll and no primary targets under 24 px in any
+gallery shot. Two dialogs still flag small *inline* text buttons (16 px high)
+in the `/data` and `/law` dialogs — visible in the gallery as-is; that is the
+current UI at this head, not a capture defect.
