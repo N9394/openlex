@@ -22,6 +22,27 @@ npm install
 npm run dev
 ```
 
+## E2E checks (`e2e/`)
+
+The browser checks (`layout-check.mjs`, `redaction-check.mjs`, `screens.mjs`,
+`ui-audit.mjs`) deliberately resolve `playwright-core` from the **sidecar**,
+not from this package: each does
+`createRequire(path.join(ROOT, 'sidecar', 'package.json'))`, and
+`playwright-core` is declared in `sidecar/package.json`. They also start the
+real engine, so before running them:
+
+```bash
+# from the repo root — the engine and its playwright-core
+(cd sidecar && npm ci && npx playwright-core install chromium)
+(cd desktop/client && npm ci && npm run build)
+node e2e/layout-check.mjs
+```
+
+This mirrors CI (`.github/workflows/ci.yml`, `client-layout` /
+`client-ui` jobs). There is no `lint` script: ESLint is not a dependency of
+this package (adding it plus a TypeScript/React config is a separate,
+owner-approved change).
+
 Opens at http://localhost:3000 (proxies API to :8000)
 
 ## Build
