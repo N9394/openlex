@@ -79,9 +79,15 @@ export async function startStack(opts = {}) {
   if (!up) throw new Error('the engine did not start')
 
   const DIST = path.join(ROOT, 'desktop', 'client', 'dist')
+  // The proxy stands in for Electron's main process, whose hub-client
+  // attaches the hub token to every engine call — the engine now requires
+  // it on every POST /api/… (sidecar/src/server.js). Read per request so a
+  // token created/rotated after startup is picked up; never widen the gate.
+  const hubToken = () => { try { return fs.readFileSync(path.join(DATA, 'run', 'hub.token'), 'utf8').trim() || null } catch { return null } }
   const web = http.createServer((req, res) => {
     if (req.url.startsWith('/__engine/')) {
-      const headers = { 'content-type': req.headers['content-type'] || 'application/json', 'x-openlex-client': 'app' }
+      const token = hubToken()
+      const headers = { 'content-type': req.headers['content-type'] || 'application/json', 'x-openlex-client': 'app', ...(token ? { authorization: `Bearer ${token}` } : {}) }
       const upReq = http.request({ host: '127.0.0.1', port: ENGINE_PORT, path: req.url.slice('/__engine'.length), method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
       upReq.on('error', () => { try { res.writeHead(502); res.end('{}') } catch { /* closed */ } })
       req.pipe(upReq); res.on('close', () => upReq.destroy())
