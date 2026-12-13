@@ -19,13 +19,14 @@
 const { chat } = require('./llm')
 const { getChunk } = require('./search')
 const { estimateTokens } = require('./compress')
+const { CACHE_MARK } = require('./providers/common')
 
-const JUDGE_PROMPT = `You are a legal proofreader for OpenLex — you DOUBLE-CHECK the drafting agent's work, you do not grade its proposals against the law. A drafting agent produced suggestions for a contract. Each suggestion carries its own "document_passage" — the FULL VERBATIM text of the clause it refers to (the "anchor_text" is only a short fragment used to locate the clause in Word; never judge from the fragment alone).
+const JUDGE_PROMPT = `You are a legal proofreader for OpenLex — you DOUBLE-CHECK the drafting agent's work, you do not grade its proposals against the law. A drafting agent produced suggestions for a contract. Each suggestion carries its own "document_passage" — the FULL VERBATIM text of the clause it refers to — unless it has none, in which case it refers to the top-level "document_passage" sent once above the suggestions (the "anchor_text" is only a short fragment used to locate the clause in Word; never judge from the fragment alone).
 
 WHAT THE PROPOSED_TEXT IS: the agent's suggested NEW wording (a rewrite or rebalance). It is a recommendation — it does NOT need to be found in the document passage, and it does NOT need to be a statute or quote the law. Rewrites are supposed to CHANGE the clause (e.g. favor the client more). Never drop a suggestion because the proposed text is new, one-sided, or not backed by a statute.
 
 What you verify instead:
-1. FACTS IN THE ANALYSIS: every factual claim in the suggestion's "summary" about the CURRENT contract must be consistent with its document_passage (full clause). E.g. "the clause lets either party walk away" must match the clause; "there is a EUR 100k cap" must match the clause. If the summary misstates the clause, drop it (or rewrite the summary).
+1. FACTS IN THE ANALYSIS: every factual claim in the suggestion's "summary" about the CURRENT contract must be consistent with the clause text it refers to — its own "document_passage" when present, otherwise the top-level "document_passage" (full clause). E.g. "the clause lets either party walk away" must match the clause; "there is a EUR 100k cap" must match the clause. If the summary misstates the clause, drop it (or rewrite the summary).
 2. FACT PRESERVATION IN THE PROPOSAL: the proposed_text must not silently alter concrete facts that the summary did not flag as intentional — party names, defined terms, amounts, dates, durations, percentages. Changing a number is fine ONLY if the summary says so; otherwise rewrite the proposal.
 3. CITED LAW: only when the suggestion CLAIMS a statute or legal rule (e.g. "GmbH-Gesetz § 16 requires X") — then "cited_law" must exist and the statute must be named in full (e.g. "GmbH-Gesetz - § 16"), no bracket references. A suggestion without a statute claim needs NO law at all — document-grounded favoring/rebalancing is fully valid.
 4. LANGUAGE: the suggestion should match the document's language.
@@ -99,9 +100,11 @@ async function judgeSuggestions(ctx, suggestions, finalText) {
       severity: s.severity,
       anchor_text: s.anchor?.text || null,
       // The FULL verbatim clause the suggestion refers to — never the
-      // 160-char fragment. Falls back to the aggregate passage only when
-      // the clause couldn't be resolved.
-      document_passage: s.clauseText || docPassage,
+      // 160-char fragment — when it was resolved and differs from the
+      // aggregate passage. When it wasn't resolved, the aggregate at the
+      // payload top level is the passage; repeating it per suggestion
+      // only re-billed the same text (token bench: ~1.2K tokens × N).
+      ...(s.clauseText && s.clauseText !== docPassage ? { document_passage: s.clauseText } : {}),
       cited_law: s.basis ? { jurisdiction: s.basis.jurisdiction, source: s.basis.source, section: s.basis.section, chunk: s.basis.chunk_id ? chunks[s.basis.chunk_id] : null } : null,
       ...(pointers[i].length ? { possible_mismatches: pointers[i].map((m) => m.message) } : {}),
       ...(hints?.[i] ? { model_hint: hintText(hints[i]) } : {}),
@@ -110,7 +113,9 @@ async function judgeSuggestions(ctx, suggestions, finalText) {
 
   try {
     const raw = await chat([
-      { role: 'system', content: JUDGE_PROMPT },
+      // The system prompt is identical on every judge call: mark it as the
+      // cacheable prefix so prompt-caching providers can discount it.
+      { role: 'system', content: JUDGE_PROMPT + CACHE_MARK },
       { role: 'user', content: JSON.stringify(payload) },
     ], { maxTokens: 1200, role: 'judge' })
 
@@ -210,7 +215,7 @@ async function checkAnswer({ question = '', answer = '', evidence = [] } = {}, {
   const sources = texts.map((t, i) => { const part = t.slice(0, Math.max(0, Math.min(4000, budget))); budget -= part.length; return part ? `[${i + 1}] ${require('./untrusted').wrap(part, `source ${i + 1}`)}` : '' }).filter(Boolean).join('\n\n')
   try {
     const raw = await chat([
-      { role: 'system', content: ANSWER_PROMPT },
+      { role: 'system', content: ANSWER_PROMPT + CACHE_MARK },
       { role: 'user', content: `QUESTION:\n${String(question).slice(0, 2000)}\n\nANSWER:\n${String(answer).slice(0, 8000)}\n\nSOURCES:\n${sources}${mismatches.length ? `\n\nPOSSIBLE MISMATCHES (automatic checks, may be wrong):\n${rules.forPrompt(mismatches)}` : ''}${hints?.some(Boolean) ? `\n\nMODEL HINTS (pointers, not verdicts):\n${hints.map((h, i) => (h ? `- “${sentences[i].slice(0, 160)}”: ${hintText(h)}` : '')).filter(Boolean).join('\n')}` : ''}` },
     ], { maxTokens: 600, role: 'judge', signal })
     const m = String(raw).match(/\{[\s\S]*\}/)
