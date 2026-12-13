@@ -166,12 +166,19 @@ if (process.platform === 'win32' && !process.env.LEXVAULT_KEEPALIVE) {
 // ── helpers ────────────────────────────────────────────────────────────────
 // Which requests are answered at all (request_guard.js): addressed to this
 // machine's loopback on our port (no DNS rebinding), no foreign Origin, no
-// cross-site browser request. Settings that decide where client data goes
-// may therefore only be changed by the panes or a local process.
+// cross-site browser request. Changing anything (every POST) additionally
+// needs the hub token (hub.js) — or to be one of the panes: a browser sends
+// a same-origin Origin and Sec-Fetch-Site that a page cannot forge, while a
+// local program that wants to change settings must hold the token file.
 const requestGuard = require('./request_guard')
 const TRUSTED_ORIGINS = requestGuard.trustedOrigins()
 /** The add-in's own files (served to the Word and Outlook panes). */
 const isPaneFile = (p) => p === '/' || p.startsWith('/taskpane') || p.startsWith('/commands') || p.startsWith('/assets/') || p.startsWith('/lib/') || p.startsWith('/outlook')
+/** A browser request from the panes themselves (or an explicitly trusted dev origin): Origin + fetch metadata a web page cannot forge. */
+const isPaneRequest = (req) => {
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+  return !!req.headers.origin && requestGuard.originOk(req.headers.origin, config.PORT, TRUSTED_ORIGINS) && (site === 'same-origin' || site === 'same-site')
+}
 // Who may show the pane in a frame: the desktop hosts load it directly;
 // Office on the web and the new Outlook frame it from Microsoft's sites.
 // No other site may frame it (clickjacking the Allow buttons).
@@ -387,6 +394,13 @@ async function handle(req, res) {
   // checks destroyed/writableEnded before each write).
   res.on('error', () => {})
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end() }
+  // Changing anything needs the hub token (~/.lexvault/run/hub.token, 0600,
+  // same OS user) unless the request comes from a pane in the browser.
+  // Reads (GET) stay open to local programs; the panes and the desktop app
+  // (hub-client.js sends the token) are unaffected.
+  if (req.method === 'POST' && p.startsWith('/api/') && !isPaneRequest(req) && !hub.tokenOk(req)) {
+    return sendJson(res, 401, { error: 'hub token required' })
+  }
 
   try {
     // Static add-in assets
@@ -427,7 +441,7 @@ async function handle(req, res) {
     // Pane (same origin, browser sets Sec-Fetch-Site) or a local process
     // holding ~/.lexvault/run/hub.token.
     if (p.startsWith('/api/hub/')) {
-      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      const pane = isPaneRequest(req)
       if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const from = pane ? 'word' : String(req.headers['x-openlex-client'] || 'local').slice(0, 20)
       if (req.method === 'GET' && p === '/api/hub/info') {
