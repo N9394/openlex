@@ -7,7 +7,7 @@ Open-source, local-first legal AI. OpenLex reads contracts, searches the law and
 > **Status: early release, not yet independently audited.** Use it with care on client matters, and report security issues as described in [SECURITY.md](SECURITY.md).
 
 - Website and downloads: https://openlex.pinemarshlands.com
-- Releases: https://github.com/N9394/openlex/releases ([verify your download](docs/VERIFY.md))
+- Current public release: **0.3.0** (2026-10-30) — [Releases](https://github.com/N9394/openlex/releases) ([verify your download](docs/VERIFY.md))
 - Licence: Apache-2.0 · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ```sh

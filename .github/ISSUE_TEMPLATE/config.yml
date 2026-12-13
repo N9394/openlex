@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/N9394/openlex/security/advisories/new
+    about: "Vulnerabilities (data-policy bypass, key leak, install/update bypass) go through private reporting — never a public issue. See SECURITY.md."
+  - name: Guides and documentation
+    url: https://github.com/N9394/openlex/tree/main/docs/guides
+    about: "Getting started, client-data rules, Word add-in, desktop app and troubleshooting guides live in docs/guides."
