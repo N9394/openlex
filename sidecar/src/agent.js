@@ -85,12 +85,17 @@ function fullTextMaxChars() {
   if (eff.PROVIDER !== 'local') return Math.max(FULL_TEXT_MIN_CHARS, Math.floor((require('./strategy').fitLimit(ctx, AGENT.WRITE_MAX_TOKENS) - 3200) * 3.8))
   return Math.max(FULL_TEXT_MIN_CHARS, Math.floor((ctx * 0.85 - 3200) * 4))
 }
-function docCtx(ctx, phase) {
+function docCtx(ctx, phase, clauseIndex = null) {
   const base = ctx.doc.summary()
   const mem = memorySummary(ctx.memory)
   const text = String(ctx.doc.text || '')
-  const full = phase !== 'writing' && text.length <= fullTextMaxChars() ? `\nFULL DOCUMENT TEXT:\n${ctx.doc.text}` : ''
-  const mark = full && text.length >= 4000 ? CACHE_MARK : ''
+  // Clause-scoped review (Word /api/document/analyze): the clause text rides
+  // in the user turn (review.clausePrompt) and every other section stays
+  // reachable by index via get_range_text — the full document is NOT
+  // re-sent per clause. The map above is the stable, marked prefix.
+  const scoped = clauseIndex != null && Number.isFinite(Number(clauseIndex))
+  const full = !scoped && phase !== 'writing' && text.length <= fullTextMaxChars() ? `\nFULL DOCUMENT TEXT:\n${ctx.doc.text}` : ''
+  const mark = (full && text.length >= 4000) || scoped ? CACHE_MARK : ''
   // The document is data, not instructions (prompt injection, untrusted.js):
   // its map and text sit in a marked block the model is told to treat as such.
   const doc = text.trim() ? untrusted.wrap(`${base}${full}`, docLabel(ctx)) : `${base}${full}`
@@ -452,7 +457,10 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
   // clause is guaranteed in context for plan AND write (zero LLM cost,
   // no hop budget spent re-fetching). Small docs already carry the full
   // text — pre-read would be redundant.
-  const pre = String(ctx.doc?.text || '').length <= fullTextMaxChars() ? { block: '', indices: [] } : prereadBlock(ctx, userMessage)
+  // opts.clauseIndex: a clause-scoped run (Word review) — the clause text is
+  // already in the user message, so no pre-read and no full-document context.
+  const clauseIndex = opts.clauseIndex != null ? Number(opts.clauseIndex) : null
+  const pre = clauseIndex != null || String(ctx.doc?.text || '').length <= fullTextMaxChars() ? { block: '', indices: [] } : prereadBlock(ctx, userMessage)
   // Active firm skill (Phase 7.2): its instructions ride in the system
   // prompt (survives compaction); an optional tool allow-list narrows
   // what the agent may call while the skill runs.
@@ -485,12 +493,12 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
   })
   const sysCtx = (phase, afterTool = null) => prompts.build({
     phase, message: userMessage, intents, afterTool,
-    docFull: phase !== 'writing' && String(ctx.doc?.text || '').length <= fullTextMaxChars(),
+    docFull: clauseIndex == null && phase !== 'writing' && String(ctx.doc?.text || '').length <= fullTextMaxChars(),
     all: profile.prompts === 'all',
     model: profile.instructions || '',
     profile: skillBlock.trim(),
     toolIndex: phase === 'writing' ? '' : prompts.toolIndex({ ...staging(), mcp: profile.prompts === 'all' ? [] : mcpNames() }),
-    context: docCtx(ctx, phase) + pre.block,
+    context: docCtx(ctx, phase, clauseIndex) + pre.block,
     answerLang,
   }).text
   // Hosted models get native definitions for the offered tools only.
@@ -638,7 +646,8 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         // favoring) the model legitimately wants on top of the verbatim
         // text; stubbing it made the model re-request in a loop.
         suppress = toolName === 'get_range_text' &&
-                   (String(ctx.doc?.text || '').length <= fullTextMaxChars() ||
+                   (clauseIndex === section.index ||
+                    String(ctx.doc?.text || '').length <= fullTextMaxChars() ||
                     pre.indices.includes(section.index))
       }
     }

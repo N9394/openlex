@@ -1490,7 +1490,7 @@ async function handle(req, res) {
           if (ac.signal.aborted) break
           sendSse(res, { type: 'step', text: `analyzing § ${s.heading || s.index + 1}…`, kind: 'clause', position, total: sections.length, detail: { clause: { index: s.index, heading: s.heading || '' } } })
           try {
-            const r = await policy.withMatter(mid, () => runAction(context, review.clausePrompt({ section: s, position, total: sections.length, opts, checks }), (e) => { if (e.type !== 'done' && e.type !== 'text') sendSse(res, e) }, { signal: ac.signal }))
+            const r = await policy.withMatter(mid, () => runAction(context, review.clausePrompt({ section: { ...s, text: entry.doc.section(s.index)?.text || '' }, position, total: sections.length, opts, checks }), (e) => { if (e.type !== 'done' && e.type !== 'text') sendSse(res, e) }, { signal: ac.signal, clauseIndex: s.index }))
             for (const sug of r.suggestions) { comments++; sendSse(res, { type: 'suggestion', suggestion: { ...sug, clause: { index: s.index, heading: s.heading || '', position } } }) }
           } catch (err) {
             sendSse(res, { type: 'error', message: `section ${s.index}: ${err.message}`, clause: { index: s.index, heading: s.heading || '' }, recoverable: true })

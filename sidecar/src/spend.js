@@ -40,6 +40,9 @@ const round2 = (n) => Math.round(n * 100) / 100
  * same map the batch estimate reads:
  *   { "<model regex>": { "input": 3, "output": 15, "currency": "USD", "provider"?: "bedrock" } }
  * ("in"/"out" are accepted for input/output). Optional "usdToEur": <number>.
+ * Optional cache rates (per million tokens): "cacheRead" / "cacheWrite"
+ * (aliases cache_read_input / cache_creation_input). Without them, cache
+ * tokens are tallied and shown but never priced — no rate is guessed.
  * These are tried before the user's prices.json and the built-in list.
  */
 function harnessPrices() {
@@ -53,7 +56,10 @@ function harnessPrices() {
     const outP = Number(p.output ?? p.out)
     if (!Number.isFinite(inP) || !Number.isFinite(outP) || inP < 0 || outP < 0) continue
     try { new RegExp(match, 'i') } catch { continue }
-    models.push({ match, ...(typeof p.provider === 'string' ? { provider: p.provider } : {}), in: inP, out: outP, currency: String(p.currency || 'USD').toUpperCase(), source: 'openlex.json' })
+    const cacheRead = Number(p.cacheRead ?? p.cache_read_input ?? p.cacheReadPrice)
+    const cacheWrite = Number(p.cacheWrite ?? p.cache_creation_input ?? p.cacheWritePrice)
+    const cache = Number.isFinite(cacheRead) && cacheRead >= 0 && Number.isFinite(cacheWrite) && cacheWrite >= 0 ? { cacheRead, cacheWrite } : {}
+    models.push({ match, ...(typeof p.provider === 'string' ? { provider: p.provider } : {}), in: inP, out: outP, ...cache, currency: String(p.currency || 'USD').toUpperCase(), source: 'openlex.json' })
   }
   const rate = typeof cfg.usdToEur === 'number' && cfg.usdToEur > 0 ? cfg.usdToEur : null
   return { models, usdToEur: rate }
@@ -86,8 +92,9 @@ const toEur = (amount, currency, rate) => (String(currency || 'EUR').toUpperCase
 /**
  * Token counts from any provider's usage object, or null. Cache reads /
  * writes are surfaced separately (providers name them differently) so the
- * meter can show what prompt caching saved; they never enter the cost
- * math, which stays priced on plain in/out tokens.
+ * meter can show what prompt caching saved. They enter the cost math only
+ * when the price entry carries cacheRead/cacheWrite rates (record()):
+ * without a rate they stay token counts only — never priced by guesswork.
  */
 function tokens(usage) {
   if (!usage || typeof usage !== 'object') return null
@@ -121,20 +128,36 @@ function record({ provider, model = null, matterId = null, usage = null, inChars
   const price = priceFor(provider, model)
   let cost
   let reported = false
+  let cacheCost = 0
+  let cachePriced = false
   if (usage && typeof usage.cost === 'number' && usage.cost >= 0) {
     cost = toEur(usage.cost, 'USD', price.usdToEur) // OpenRouter reports credits in US dollars
     reported = true
   } else {
-    cost = toEur((counted.in * price.in + counted.out * price.out) / 1e6, price.currency, price.usdToEur)
+    // Cache tokens are priced only with explicit rates in the price entry.
+    // Anthropic/Bedrock report `input_tokens` EXCLUDING cache read/write
+    // tokens; OpenAI-style usages count cached tokens INSIDE prompt_tokens
+    // (prompt_tokens_details.cached_tokens), so there the cached share is
+    // moved out of the full-price input before pricing.
+    let fullIn = counted.in
+    if (t && Number.isFinite(price.cacheRead) && Number.isFinite(price.cacheWrite)) {
+      cachePriced = true
+      const inclusive = usage?.prompt_tokens_details?.cached_tokens != null || usage?.cached_tokens != null
+      if (inclusive) fullIn = Math.max(0, counted.in - t.cacheRead)
+      cacheCost = toEur((t.cacheRead * price.cacheRead + t.cacheWrite * price.cacheWrite) / 1e6, price.currency, price.usdToEur)
+    }
+    cost = toEur((fullIn * price.in + counted.out * price.out) / 1e6, price.currency, price.usdToEur) + cacheCost
   }
   const data = load(month(at))
   const key = `${provider}|${model || ''}`
-  const row = data.byModel[key] || { provider, model, calls: 0, inTokens: 0, outTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 0, estimatedTokens: false, priceKnown: true, reported: false }
+  const row = data.byModel[key] || { provider, model, calls: 0, inTokens: 0, outTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cacheCost: 0, cachePriced: false, cost: 0, estimatedTokens: false, priceKnown: true, reported: false }
   row.calls++
   row.inTokens += counted.in
   row.outTokens += counted.out
   row.cacheReadTokens = (row.cacheReadTokens || 0) + (t ? t.cacheRead : 0)
   row.cacheWriteTokens = (row.cacheWriteTokens || 0) + (t ? t.cacheWrite : 0)
+  row.cacheCost = Math.round(((row.cacheCost || 0) + cacheCost) * 1e6) / 1e6
+  if (cachePriced) row.cachePriced = true
   row.cost = Math.round((row.cost + cost) * 1e6) / 1e6
   if (!t) row.estimatedTokens = true
   if (!price.known && !reported) row.priceKnown = false

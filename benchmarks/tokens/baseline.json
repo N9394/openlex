@@ -1,0 +1,16 @@
+{
+  "_comment": "Committed baseline for benchmarks/tokens/check-gate.js (frontier profile, fast subset). Per-stage prompt tokens from run.js at the commit that introduced the gate. Update deliberately (re-run bench, copy numbers, explain in PR) \u2014 never to silence a regression. Limit: +2% per stage, floor 50 tokens (check-gate.js TOKEN_REGRESSION_LIMIT).",
+  "profile": "frontier",
+  "generatedFromCommit": "6d4dc05",
+  "stages": {
+    "analyse": 7085,
+    "review": 12260,
+    "draft": 509,
+    "investigate": 11636,
+    "judge": 3947,
+    "panel": 4344,
+    "review-word": 9355,
+    "retry-probe": 64
+  },
+  "totalPromptTokens": 49200
+}

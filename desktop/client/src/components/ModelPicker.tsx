@@ -54,7 +54,7 @@ interface NoticeText { title: string; summary: string; usGateway: string | null;
 interface Notice { provider: string; version: number; en: NoticeText; de: NoticeText }
 interface Spend {
   month: string; total: number; cap: number | null; warnAt: number; locked: boolean; ratio: number; level: 'ok' | 'warn' | 'stop'
-  byModel: { provider: string; model: string | null; calls: number; inTokens: number; outTokens: number; cost: number; estimatedTokens: boolean; priceKnown: boolean; reported: boolean }[]
+  byModel: { provider: string; model: string | null; calls: number; inTokens: number; outTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; cacheCost?: number; cachePriced?: boolean; cost: number; estimatedTokens: boolean; priceKnown: boolean; reported: boolean }[]
   byMatter: { matterId: string | null; cost: number }[]
   estimates: { note: string; usdToEur: number; asOf: string }
 }
@@ -284,7 +284,7 @@ function SpendDetails({ onLocal }: { onLocal: () => void }) {
         <ul className="space-y-0.5">
           {s.byModel.map((m) => (
             <li key={`${m.provider}|${m.model}`} className="flex gap-2">
-              <span className="flex-1 text-parchment">{m.provider}{m.model ? <span className="text-antique"> · {m.model}</span> : null}</span>
+              <span className="flex-1 text-parchment">{m.provider}{m.model ? <span className="text-antique"> · {m.model}</span> : null}{(m.cacheReadTokens || m.cacheWriteTokens) ? <span className="block text-xs text-antique">{t('modelPicker.cacheTokens', 'cache read {{read}} · written {{write}} tokens', { read: (m.cacheReadTokens || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US'), write: (m.cacheWriteTokens || 0).toLocaleString(lang === 'de' ? 'de-DE' : 'en-US') })}{m.cachePriced ? ` · ${euro(m.cacheCost || 0, lang)}` : ''}</span> : null}</span>
               <span className="text-antique tabular-nums">{t('modelPicker.calls', '{{n}} calls', { n: m.calls })}</span>
               <span className="text-cream tabular-nums w-20 text-right">{euro(m.cost, lang)}{m.estimatedTokens || !m.priceKnown ? '*' : ''}</span>
             </li>

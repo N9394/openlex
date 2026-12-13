@@ -28,6 +28,7 @@
  */
 
 const { estimateTokens } = require('./compress')
+const { CACHE_MARK } = require('./providers/common')
 
 // ── intents (from the lawyer's message) ────────────────────────────────────
 const INTENTS = {
@@ -194,17 +195,24 @@ function build(t) {
   let stableText = stable.map((b) => b.text).join('\n')
   const forced = langRule(t.answerLang)
   if (forced) stableText = stableText.includes(AUTO_LANG_RULE) ? stableText.replace(AUTO_LANG_RULE, forced) : `${stableText}\n${forced}`
-  const parts = [
+  const stableParts = [
     stableText,
     t.model ? `MODEL NOTES\n${t.model}` : '',
     t.profile || '',
+  ].filter((s) => s && s.trim())
+  const rest = [
     t.toolIndex || '',
     t.context || '',
     folderNote(),
     turnRules.length ? `FOR THIS STEP\n${turnRules.map((b) => b.text).join('\n')}` : '',
     turnText.map((b) => b.text).join('\n\n'),
   ].filter((s) => s && s.trim())
-  const text = parts.join('\n\n')
+  // Cache mark after the stable prefix (core + model notes + profile/skill):
+  // byte-identical on every call of a run — and across the clauses of a Word
+  // review — so explicit-breakpoint providers can discount it. Providers
+  // without explicit breakpoints strip the mark (providers/common.js); the
+  // local provider strips it too, so local behaviour is unchanged.
+  const text = stableParts.join('\n\n') + (stableParts.length ? CACHE_MARK : '') + (rest.length ? rest.join('\n\n') : '')
   return { text, ids: chosen.map((b) => b.id), tokens: estimateTokens(text) }
 }
 

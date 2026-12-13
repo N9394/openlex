@@ -318,7 +318,9 @@ test('a document beyond the cloud window is read in big parts, each with the out
     const parts = seen.slice(before).filter((b) => b.messages.some((m) => /Analyse this document/.test(m.content)))
     assert.ok(parts.length >= 2, `${parts.length} parts`)
     assert.strictEqual(r.analyses[0].stats.strategy.mode, 'parts')
-    assert.match(parts[1].messages[1].content, /OUTLINE OF THE WHOLE DOCUMENT[\s\S]*§ 40 Clause 40/)
+    // The outline rides in the marked system prefix (same for every part), not the user turn.
+    assert.match(parts[1].messages[0].content, /OUTLINE OF THE WHOLE DOCUMENT[\s\S]*§ 40 Clause 40/)
+    assert.ok(!parts[1].messages[1].content.includes('OUTLINE OF THE WHOLE DOCUMENT'))
     assert.match(parts[1].messages[1].content, /\(part 2 of \d+\)/)
   } finally {
     settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test', ctx: null } })

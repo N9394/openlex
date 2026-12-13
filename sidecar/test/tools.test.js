@@ -96,6 +96,7 @@ function reply(prompt) {
   if (prompt.includes('INSTRUCTION: make it three years')) return 'This agreement runs for three years.'
   if (prompt.includes('Suggest 3 to 5 specific improvements')) return JSON.stringify(['Add a return-or-destroy clause', 'Name the governing law'])
   if (prompt.includes('Write one search query')) return JSON.stringify({ query: 'Vertraulichkeit Dauer' })
+  if (prompt.includes('Is the clause consistent with the law found') && prompt.includes('Would this clause be void')) return JSON.stringify({ status: 'supported', explanation: 'Nothing in the law shown limits the term.', unlawful: false, severity: 'none', note: 'Fine.' })
   if (prompt.includes('Is the clause consistent with the law found')) return JSON.stringify({ status: 'supported', explanation: 'Nothing in the law shown limits the term.' })
   if (prompt.includes('Would this clause be void')) return JSON.stringify({ unlawful: false, severity: 'none', note: 'Fine.' })
   return '[]'

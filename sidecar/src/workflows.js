@@ -218,9 +218,15 @@ async function askJson(messages, maxTokens, role = 'extract') {
 
 function reviewPrompt(playbook, docName, part, idx, total) {
   const checks = playbook.checks.map((c) => `- ${c.id}: ${c.question}${c.standard ? ` (firm standard: ${c.standard})` : ''}`).join('\n')
+  const { CACHE_MARK } = require('./providers/common')
   return [
-    { role: 'system', content: 'You review legal documents for a law firm. Answer only from the document text. Never guess. Every finding must quote the document verbatim (copy the exact words).' },
-    { role: 'user', content: `DOCUMENT: ${docName}${total > 1 ? ` (part ${idx + 1} of ${total})` : ''}\n"""\n${part}\n"""\n\nCHECKLIST:\n${checks}\n\nFor each checklist item that this text addresses, return one object. Skip items it does not address.\nReply with JSON only: [{"check": "<id>", "answer": "<one or two sentences>", "quote": "<exact words from the document, max 300 chars>", "location": "<clause/section number or [Page N] if visible>", "risk": "high|medium|low"}]` },
+    // The checklist is byte-identical for every part of every document in a
+    // matter review: it rides once per call in the system prompt behind the
+    // cache mark (a cacheable stable prefix — repeats are discounted by
+    // explicit-breakpoint providers instead of re-billed in the user turn).
+    // The user turn references it by check id and carries only this part.
+    { role: 'system', content: `You review legal documents for a law firm. Answer only from the document text. Never guess. Every finding must quote the document verbatim (copy the exact words).\n\nCHECKLIST:\n${checks}${CACHE_MARK}` },
+    { role: 'user', content: `DOCUMENT: ${docName}${total > 1 ? ` (part ${idx + 1} of ${total})` : ''}\n"""\n${part}\n"""\n\nAnswer the checklist above (by check id) for this part only. For each checklist item that this text addresses, return one object. Skip items it does not address.\nReply with JSON only: [{"check": "<id>", "answer": "<one or two sentences>", "quote": "<exact words from the document, max 300 chars>", "location": "<clause/section number or [Page N] if visible>", "risk": "high|medium|low"}]` },
   ]
 }
 
@@ -413,4 +419,4 @@ function matterLabel(matterId) {
   return m ? (m.number ? `${m.number} ${m.title}` : m.title) : 'default'
 }
 
-module.exports = { runReview, runChronology, draftPlaybook, savePlaybook, parts, quoteInSource, extractJson, parseDate, datesInText, loadPlaybook, bundledPlaybooks, DEFAULT_PLAYBOOK, readDoc, listDocs, matterFolders, matterLabel, askJson, csvCell, norm, canonicalDates, MONTHS }
+module.exports = { runReview, runChronology, draftPlaybook, savePlaybook, parts, quoteInSource, extractJson, parseDate, datesInText, loadPlaybook, bundledPlaybooks, DEFAULT_PLAYBOOK, readDoc, listDocs, matterFolders, matterLabel, askJson, csvCell, norm, canonicalDates, MONTHS, reviewPrompt, chronologyPrompt }

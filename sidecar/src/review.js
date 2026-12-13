@@ -29,6 +29,19 @@ function clausePrompt({ section, position = 0, total = 1, opts = {}, checks = []
     `Review section ${section.index} of the document ("${clean(section.heading, 80) || 'untitled'}") — clause ${position + 1} of ${total}.`,
     'Use get_range_text and get_clause_analysis; search the law only if a clause is risky; propose suggestions with the legal basis (statute and section) for each.',
   ]
+  // The clause under review rides in this (user) turn, identified by section
+  // index + paragraph offset; the system prompt carries only the stable
+  // document map, so a 30-clause review no longer re-sends the whole
+  // document per clause — other sections stay reachable by index via
+  // get_range_text. Anchor text for suggestions comes from this verbatim
+  // text, exactly as it did from the full-document injection before.
+  const text = String(section.text || '').trim()
+  if (text) {
+    const where = section.paraStart != null
+      ? `section ${section.index}, paragraph ${section.paraStart}${section.paraCount ? ` (${section.paraCount} paragraphs)` : ''}`
+      : `section ${section.index}`
+    lines.push(`CLAUSE TEXT (${where}):\n"""\n${text.slice(0, 20000)}\n"""\nReview this clause. Read other sections with get_range_text by index only if this clause refers to them.`)
+  }
   if (opts.sideText) lines.push(`We act for ${opts.sideText}: flag what is unfavourable to them and propose wording that protects them.`)
   if (opts.focus && opts.focus.length) lines.push(`Pay particular attention to: ${opts.focus.join(', ')}.`)
   if (checks.length) lines.push(`Check it against the firm's checklist where relevant:\n${checks.slice(0, 25).map((c) => `- ${clean(c.question, 200)}${c.standard ? ` (firm standard: ${clean(c.standard, 160)})` : ''}`).join('\n')}`)

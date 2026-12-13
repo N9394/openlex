@@ -174,6 +174,7 @@ function replyFor(body, state) {
   if (prompt.includes('WHAT TO DRAFT')) return NDA_TEXT
   if (prompt.includes('turn a filled-in legal document into a reusable template')) return JSON.stringify([{ name: 'Party A', type: 'company', value: '[PARTY A]' }, { name: 'Term', type: 'duration', value: 'two years' }])
   if (prompt.includes('Write one search query')) return JSON.stringify({ query: 'Vertraulichkeit Dauer' })
+  if (prompt.includes('Is the clause consistent with the law found') && prompt.includes('Would this clause be void')) return JSON.stringify({ status: 'supported', explanation: 'Nothing in the law shown limits the term.', unlawful: false, severity: 'none', note: 'Fine.' })
   if (prompt.includes('Is the clause consistent with the law found')) return JSON.stringify({ status: 'supported', explanation: 'Nothing in the law shown limits the term.' })
   if (prompt.includes('Would this clause be void')) return JSON.stringify({ unlawful: false, severity: 'none', note: 'Fine.' })
   if (prompt.includes('Suggest 3 to 5 specific improvements')) return JSON.stringify(['Add a return-or-destroy clause', 'Name the governing law'])
@@ -321,7 +322,8 @@ async function worker(profileName, keep) {
     const seen = new Map()
     for (const r of requests.filter((x) => x.stage === 'review')) {
       const a = r.promptText.indexOf('CHECKLIST:\n')
-      const b = a >= 0 ? r.promptText.indexOf('\n\nFor each checklist item', a) : -1
+      let b = a >= 0 ? r.promptText.indexOf('\n\nDOCUMENT:', a) : -1
+      if (b < 0 && a >= 0) b = r.promptText.indexOf('\n\nFor each checklist item', a)
       if (a >= 0 && b > a) {
         const block = r.promptText.slice(a, b)
         seen.set(block, (seen.get(block) || 0) + 1)
@@ -381,16 +383,16 @@ async function worker(profileName, keep) {
     await policy.withMatter(matterId, () => panel.run({ mode: 'debate', rounds: 2, question: 'Is the defendant liable?', matterId, agents: [{ name: 'claimant-counsel' }, { name: 'defendant-counsel' }], onEvent: () => {} }))
   })
   // 7 · review-word (the agent loop per clause, prose mode, judge on; bench
-  //     runs 2 clauses where production caps at 30)
+  //     runs 10 clauses where production caps at 30)
   await runStage('review-word', async () => {
     const { runAction } = R('agent')
     const { Document } = R('doc')
     const review = R('review')
     const doc = new Document(LEASE, 'bench-word')
-    const sections = doc.map().sections.slice(0, 2)
+    const sections = doc.map().sections.slice(0, 10)
     for (const [i, section] of sections.entries()) {
-      const msg = review.clausePrompt({ section, position: i, total: 2, opts: review.options({}), checks: [] })
-      await policy.withMatter(matterId, () => runAction({ doc, memory: null, session: null, summary: () => '' }, msg, () => {}, { prose: true }))
+      const msg = review.clausePrompt({ section: { ...section, text: doc.section(section.index)?.text || '' }, position: i, total: sections.length, opts: review.options({}), checks: [] })
+      await policy.withMatter(matterId, () => runAction({ doc, memory: null, session: null, summary: () => '' }, msg, () => {}, { prose: true, clauseIndex: section.index }))
     }
   })
   // 8 · retry-probe (one askJson whose first reply is not JSON)
@@ -439,10 +441,10 @@ function wasteReport(res) {
   lines.push('## Reading the waste')
   lines.push('')
   lines.push('- **System prompts** repeat on every call; the judge proofreader prompt alone is ~880 tokens and the answer-check prompt ~292. Stable system prefixes are what provider prompt caching discounts (Anthropic/Bedrock explicit breakpoints, OpenAI automatic prefix caching) — see docs/TOKENS.md.')
-  lines.push('- **Repeated document text**: parts-based stages re-send the outline/checklist head with every part (shared-prefix tokens above); the Word review re-injects document context per clause; panel debate rounds re-send peers\' previous texts (clipped) and the moderator re-reads the transcript.')
+  lines.push('- **Repeated document text**: parts-based stages re-send the outline/checklist head with every part, now as cache-marked system prefixes (shared-prefix tokens above); the Word review sends only the clause under review per clause (other sections via tools); panel debate rounds re-send peers\' previous texts (clipped) and the moderator re-reads the transcript.')
   lines.push('- **Duplicated quotes/passages inside one call**: resolved now — the judge payload formerly repeated the aggregate passage per suggestion whose clause could not be resolved (repeatedPassageTokens above: 4,940 before the fix at 68327c3, 0 after; see docs/TOKENS.md).')
   lines.push('- **Judge passes**: analyse (fixes check), judge stage (suggestions + answer), investigate finish (statement check) and the agent loop\'s answer check each add a call whose prompt re-sends the work being checked.')
-  lines.push('- **Retrieval chunks**: draft check sends the clause three times (query, verdict, unlawful second check) plus the same law snippets twice; investigate finish sends findings to the comparison call and their quotes to the check call.')
+  lines.push('- **Retrieval chunks**: draft check sends the clause twice (query extraction, then one merged verdict + unlawful call) and the law snippets once in that call; investigate finish sends findings to the comparison call and their quotes to the check call.')
   lines.push('- **Retries**: the retry-probe stage shows one malformed reply costing a second full-price call (original messages resent plus the bad reply).')
   lines.push('- **Fallbacks**: none fired in this bench (the fake never errors); in production a fall-through multiplies HTTP hits invisibly at the logical-call level, which is why this bench counts at the HTTP boundary.')
   lines.push('')

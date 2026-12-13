@@ -255,27 +255,23 @@ async function check(id, { section = '', jurisdiction = '' } = {}) {
   query = query || clause.slice(0, 160)
   // 2. the law.
   const law = await an.lawLookup({ query, jurisdiction: jur, language: an.detectLanguage(clause), matterId: d.matterId })
-  // 3. the verdict, from the law found only.
+  // 3+4. the verdict AND the unlawful second check, in one call: the same
+  // clause text and the same law snippets go to the model once (previously
+  // clause ×3 across query/verdict/unlawful and law ×2). Both questions are
+  // still asked and judged only from the law shown; the unlawful answer
+  // still overrides a "supported" verdict to "issue". The query extraction
+  // above stays separate — it must run before the law lookup it feeds.
   let verdict = { status: 'no_match', explanation: 'No law on this computer matched this clause. Check it yourself.' }
+  let judge = null
   if (law.sources.length) {
     const o = await an.askObject([
-      { role: 'system', content: `You check a contract clause against the law shown, for a lawyer. Judge only from the law shown; never from memory. Write in ${langName}.` },
-      { role: 'user', content: `CLAUSE:\n"""\n${clause}\n"""\nLAW FOUND:\n${law.sources.map((s, i) => `[${i + 1}] ${s.title}${s.section ? ` ${s.section}` : ''}: ${s.snippet}`).join('\n')}\n\nIs the clause consistent with the law found? Reply with JSON only: {"status": "supported|issue|no_match", "explanation": "<2-4 sentences, naming the provisions shown>"}` },
+      { role: 'system', content: `You check a contract clause against the law shown, for a lawyer, and act as a safety net. Judge only from the law shown; never from memory. Write in ${langName}.` },
+      { role: 'user', content: `CLAUSE:\n"""\n${clause}\n"""\nLAW FOUND:\n${law.sources.map((s, i) => `[${i + 1}] ${s.title}${s.section ? ` ${s.section}` : ''}: ${s.snippet}`).join('\n')}\n\nIs the clause consistent with the law found? And would this clause be void or unlawful under the law shown? Reply with JSON only: {"status": "supported|issue|no_match", "explanation": "<2-4 sentences, naming the provisions shown>", "unlawful": true|false, "severity": "critical|moderate|minor|none", "note": "<one sentence on unlawfulness>"}` },
     ], 800, 'analyze')
     verdict = { status: ['supported', 'issue', 'no_match'].includes(str(o.status, 20)) ? str(o.status, 20) : 'no_match', explanation: str(o.explanation, 1200) }
-  }
-  // 4. a second check: is the clause unlawful?
-  let judge = null
-  if (law.sources.length && verdict.status !== 'no_match') {
-    try {
-      const o = await an.askObject([
-        { role: 'system', content: 'You are a safety net for a lawyer. Judge only from the law shown.' },
-        { role: 'user', content: `CLAUSE:\n"""\n${clause.slice(0, 3000)}\n"""\nLAW:\n${law.sources.map((s) => `${s.title} ${s.section}: ${s.snippet}`).join('\n')}\nWould this clause be void or unlawful under the law shown? Reply with JSON only: {"unlawful": true|false, "severity": "critical|moderate|minor|none", "note": "<one sentence>"}` },
-      ], 300, 'judge')
+    if (verdict.status !== 'no_match') {
       judge = { unlawful: o.unlawful === true || o.illegal === true, severity: ['critical', 'moderate', 'minor', 'none'].includes(str(o.severity, 20)) ? str(o.severity, 20) : 'none', note: str(o.note || o.judgeNote, 400) }
       if (judge.unlawful && verdict.status === 'supported') verdict.status = 'issue'
-    } catch (err) {
-      if (err.code === 'POLICY_BLOCKED' || /data policy/i.test(err.message)) throw err
     }
   }
   const result = { at: new Date().toISOString(), passage: clause.slice(0, 600), whole: p.whole, jurisdiction: jur || null, query, sources: law.sources, web: law.web, ...verdict, judge }

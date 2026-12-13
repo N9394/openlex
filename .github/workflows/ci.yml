@@ -5,6 +5,7 @@
 #   - desktop client: build and layout check in headless Chromium
 #   - desktop client UI audit (quick) on macOS and Windows: 24 px targets,
 #     Escape/focus-visible, darwin/win32 platform branches, screenshots
+#   - token gate: offline token bench (frontier) vs committed baseline (+2% per stage)
 #   - packaging smoke test: build the CLI tarball and check it (Linux)
 #   - desktop app: build the Linux AppImage (unsigned, not published) and
 #     start the packaged app under Xvfb: its engine and Qdrant must answer
@@ -58,6 +59,32 @@ jobs:
       - name: Desktop shell tests
         shell: bash
         run: node --test desktop/electron/test/*.test.js
+
+  # Token gate (fast subset): the offline token bench (frontier profile,
+  # fake model, seconds) must not regress per-stage prompt tokens beyond
+  # +2% (50-token floor) against benchmarks/tokens/baseline.json — see
+  # benchmarks/tokens/check-gate.js and docs/TOKENS.md. Updating the
+  # baseline is a deliberate PR-visible act.
+  tokens:
+    name: token benchmark gate (frontier)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sidecar/package-lock.json
+      - name: Install engine dependencies
+        working-directory: sidecar
+        run: npm ci --no-audit --no-fund
+      - name: Token bench (frontier) + regression gate (+2% / 50-token floor)
+        run: |
+          node benchmarks/tokens/run.js --profile frontier --out "$RUNNER_TEMP/tokens.json"
+          node benchmarks/tokens/check-gate.js "$RUNNER_TEMP/tokens.json"
 
   package:
     name: package CLI tarball (smoke test)
