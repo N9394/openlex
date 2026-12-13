@@ -97,6 +97,11 @@ const security = require('./security')
 // Renderer-safe identity (main/identity.js): the licence token never
 // crosses to the renderer; only account/edition fields do.
 const { rendererIdentity } = require('./identity')
+// Engine IPC (main/engine-ipc.js): JSON + stream calls restricted to the
+// ENGINE_PATHS allowlist (main/engine-paths.js), enforced before the hub.
+const { registerEngineIpc } = require('./engine-ipc')
+// Native save-file (main/save-file.js): dialog, sanitised name, size cap.
+const { createSaveFileHandler } = require('./save-file')
 security.install({ app, ipcMain, shell, clientDir: PATHS.client, devFrontend: DEV_FRONTEND })
 
 // User pref for desktop notifications. Default ON. Persisted via IPC handler.
@@ -314,8 +319,9 @@ function focusMain() {
   mainWindow.focus()
 }
 
-// Engine API paths the renderer may use (via IPC, never directly).
-const ENGINE_PATHS = /^\/api\/(status|providers(\/key|\/test|\/notice|\/retention)?|local\/(detect|pull|models|use|remove)|spend(\/cap)?|policy|matters(\/update|\/bind|\/policy)?|library(\/folders(\/remove)?|\/sync)?|mcp(\/servers(\/remove)?|\/reconnect)?|workflows\/(playbooks(\/draft)?|run|documents)|skills(\/get|\/suggest|\/draft|\/delete)?|plans(\/get|\/update|\/approve|\/decide|\/run)?|lists(\/get|\/sources|\/rename|\/delete|\/items(\/update|\/delete)?|\/seed|\/export)?|monitors(\/update|\/delete|\/check|\/alerts(\/read|\/file)?)?|agents|commands|record(\/export|\/verify)?|folder\/save|chat|sessions|session(\/clear)?|permissions(\/answer|\/rules)?|law\/section|activity|sources\/law|sources\/(enable|key)|clauses|grids(\/view|\/update|\/cell|\/delete|\/export|\/run)?|decide(\/config|\/key|\/test)?|web\/login|document\/(read|attachment)|analyse|analysis(\/export)?|config\/(local-memory|agent)|batch(\/estimate|\/start|\/stop|\/resume)?|batches|workspace\/reveal|saved(\/item|\/update|\/delete|\/export)?|investigation(\/export)?|investigate\/presets|diligence(\/export)?|drafts|draft(\/variables|\/fill|\/revise|\/suggest|\/check|\/edit|\/restore|\/export)?|find)(\?.*)?$/
+// Engine API paths the renderer may use (via IPC, never directly):
+// ENGINE_PATHS in main/engine-paths.js,
+// enforced by main/engine-ipc.js before any hub call.
 
 async function startEngine() {
   const { ensureEngine } = require('./engine')
@@ -359,29 +365,9 @@ function startHub() {
   ipcMain.handle('lexvault:hubStatus', () => hub.status())
 
   // Engine API for the renderer's OpenLex pages (same endpoints as the Word
-  // pane). JSON calls + SSE streams, restricted to ENGINE_PATHS.
-  ipcMain.handle('lexvault:engine', async (_e, { method = 'GET', path: p, body } = {}) => {
-    if (!['GET', 'POST'].includes(method)) throw new Error(`engine method not allowed: ${method}`)
-    if (!ENGINE_PATHS.test(String(p))) throw new Error(`engine path not allowed: ${p}`)
-    return hub.request(method, p, body)
-  })
-  // Streams the renderer may stop (Stop in the chat): closing the request
-  // makes the engine stop the run and keep what it has.
-  const streams = new Map()
-  ipcMain.handle('lexvault:engineStream', async (e, { path: p, body, streamId } = {}) => {
-    if (!ENGINE_PATHS.test(String(p))) throw new Error(`engine path not allowed: ${p}`)
-    const ac = new AbortController()
-    if (streamId) streams.set(String(streamId), ac)
-    try {
-      await hub.stream(p, body, (ev) => { if (!e.sender.isDestroyed()) e.sender.send('lexvault:engine-stream', { streamId, ev }) }, ac.signal)
-    } finally { if (streamId) streams.delete(String(streamId)) }
-    return { ok: true, stopped: ac.signal.aborted }
-  })
-  ipcMain.handle('lexvault:engineStop', (_e, { streamId } = {}) => {
-    const ac = streams.get(String(streamId))
-    if (ac) ac.abort()
-    return { ok: !!ac }
-  })
+  // pane). JSON calls + SSE streams, restricted to ENGINE_PATHS — the guard
+  // lives in main/engine-ipc.js and runs before any hub call.
+  registerEngineIpc(ipcMain, hub)
 
   // Matters live in the shared OpenLex engine (~/.lexvault/matters.json),
   // the same store the Word plugin uses. The App's active matter decides
@@ -498,41 +484,20 @@ function registerIpc(license) {
   // hasn't disabled them in Settings AND (b) the LexVault window is NOT
   // currently focused — no point pinging while they're already looking at
   // the result. Click on a notification refocuses the window.
-  // Native save-file via Electron's dialog. The renderer's
-  // `URL.createObjectURL + a.click()` pattern silently fails on
+  // Native save-file via Electron's dialog (main/save-file.js): the
+  // renderer's `URL.createObjectURL + a.click()` pattern silently fails on
   // contextIsolation=true Electron — no save dialog appears, no file
   // lands. This IPC: renderer hands over the bytes + a suggested
   // filename, main shows showSaveDialog, writes the bytes, returns
-  // the path saved (or null if user cancelled).
-  ipcMain.handle('lexvault:saveFile', async (_e, { suggestedName, bytes }) => {
-    try {
-      const { dialog } = require('electron')
-      const fname = String(suggestedName || 'openlex-export')
-      const ext = fname.includes('.') ? fname.split('.').pop().toLowerCase() : 'bin'
-      const filterMap = {
-        docx: { name: 'Word Document', extensions: ['docx'] },
-        pdf:  { name: 'PDF Document',  extensions: ['pdf'] },
-        csv:  { name: 'CSV',           extensions: ['csv'] },
-        md:   { name: 'Markdown',      extensions: ['md'] },
-        txt:  { name: 'Text',          extensions: ['txt'] },
-        json: { name: 'JSON',          extensions: ['json'] },
-      }
-      const filters = filterMap[ext] ? [filterMap[ext], { name: 'All', extensions: ['*'] }]
-                                     : [{ name: 'All', extensions: ['*'] }]
-      const res = await dialog.showSaveDialog(mainWindow || BrowserWindow.getFocusedWindow(), {
-        defaultPath: path.join(app.getPath('downloads'), fname),
-        filters,
-      })
-      if (res.canceled || !res.filePath) return { ok: false, cancelled: true }
-      // bytes arrives as ArrayBuffer over IPC — convert to Buffer
-      const buf = Buffer.from(bytes)
-      fs.writeFileSync(res.filePath, buf)
-      return { ok: true, path: res.filePath }
-    } catch (err) {
-      console.warn('[saveFile] failed:', err.message)
-      return { ok: false, error: err.message }
-    }
-  })
+  // the path saved (or null if user cancelled). The suggested name is
+  // basename-sanitised and the bytes size-capped before the dialog.
+  ipcMain.handle('lexvault:saveFile', createSaveFileHandler({
+    dialog,
+    // Getter, not a captured value: the Downloads folder can be relocated
+    // in OS settings while the app runs (pre-extraction semantics).
+    downloadsDir: () => app.getPath('downloads'),
+    getWindow: () => mainWindow || BrowserWindow.getFocusedWindow(),
+  }))
 
   // Clipboard via Electron's clipboard module — works regardless of
   // secure-context state or contextIsolation. The Research / Investigate /
