@@ -83,13 +83,20 @@ function priceFor(provider, model) {
 
 const toEur = (amount, currency, rate) => (String(currency || 'EUR').toUpperCase() === 'USD' ? amount * rate : amount)
 
-/** Token counts from any provider's usage object, or null. */
+/**
+ * Token counts from any provider's usage object, or null. Cache reads /
+ * writes are surfaced separately (providers name them differently) so the
+ * meter can show what prompt caching saved; they never enter the cost
+ * math, which stays priced on plain in/out tokens.
+ */
 function tokens(usage) {
   if (!usage || typeof usage !== 'object') return null
   const inT = usage.prompt_tokens ?? usage.input_tokens ?? usage.inputTokens ?? usage.promptTokenCount
   const outT = usage.completion_tokens ?? usage.output_tokens ?? usage.outputTokens ?? usage.candidatesTokenCount
   if (inT == null && outT == null) return null
-  return { in: Number(inT) || 0, out: Number(outT) || 0 }
+  const cacheRead = usage.cache_read_input_tokens ?? usage.cacheReadInputTokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens ?? 0
+  const cacheWrite = usage.cache_creation_input_tokens ?? usage.cacheWriteInputTokens ?? 0
+  return { in: Number(inT) || 0, out: Number(outT) || 0, cacheRead: Number(cacheRead) || 0, cacheWrite: Number(cacheWrite) || 0 }
 }
 
 function load(m = month()) {
@@ -122,10 +129,12 @@ function record({ provider, model = null, matterId = null, usage = null, inChars
   }
   const data = load(month(at))
   const key = `${provider}|${model || ''}`
-  const row = data.byModel[key] || { provider, model, calls: 0, inTokens: 0, outTokens: 0, cost: 0, estimatedTokens: false, priceKnown: true, reported: false }
+  const row = data.byModel[key] || { provider, model, calls: 0, inTokens: 0, outTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 0, estimatedTokens: false, priceKnown: true, reported: false }
   row.calls++
   row.inTokens += counted.in
   row.outTokens += counted.out
+  row.cacheReadTokens = (row.cacheReadTokens || 0) + (t ? t.cacheRead : 0)
+  row.cacheWriteTokens = (row.cacheWriteTokens || 0) + (t ? t.cacheWrite : 0)
   row.cost = Math.round((row.cost + cost) * 1e6) / 1e6
   if (!t) row.estimatedTokens = true
   if (!price.known && !reported) row.priceKnown = false
