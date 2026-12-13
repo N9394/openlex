@@ -354,7 +354,7 @@ test('search: matters, conversations, saved items, drafts, documents and command
 test('server and app: the routes exist and the app may call them', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.js'), 'utf8')
   for (const m of ['./find', './saved', './investigate', './diligence', './draft']) assert.ok(src.includes(`require('${m}')`), m)
-  const main = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'electron', 'main', 'main.js'), 'utf8')
+  const main = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'electron', 'main', 'engine-paths.js'), 'utf8')
   const allowed = new RegExp(main.match(/const ENGINE_PATHS = \/(.+)\/\r?\n/)[1])
   for (const p of ['/api/saved?matterId=m_1', '/api/saved', '/api/saved/update', '/api/saved/delete', '/api/saved/export', '/api/investigation?id=inv_1', '/api/investigation/export', '/api/investigate/presets', '/api/diligence?id=dd_1', '/api/diligence/export', '/api/draft', '/api/draft?id=dr_1', '/api/drafts?matterId=m_1', '/api/draft/revise', '/api/draft/variables', '/api/draft/fill', '/api/draft/suggest', '/api/draft/check', '/api/draft/edit', '/api/draft/restore', '/api/draft/export', '/api/find?q=x']) assert.ok(allowed.test(p), `the app may call ${p}`)
   const hub = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'electron', 'main', 'hub-client.js'), 'utf8')
