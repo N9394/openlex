@@ -58,7 +58,8 @@ Get-Content openlex-X.Y.Z.tar.gz.sha256              # the first word must be th
 
 ```sh
 gh auth login                                        # once
-gh attestation verify openlex-X.Y.Z.tar.gz --repo N9394/openlex
+gh attestation verify openlex-X.Y.Z.tar.gz --repo N9394/openlex \
+  --signer-workflow N9394/openlex/.github/workflows/release.yml
 ```
 
 It prints the workflow, the commit and the tag the file was built from. To insist on the release workflow specifically:
@@ -98,22 +99,23 @@ curl -fsSLO "https://github.com/N9394/openlex/releases/download/v$V/install.sh.b
 cosign verify-blob install.sh --bundle install.sh.bundle \
   --certificate-identity "https://github.com/N9394/openlex/.github/workflows/release.yml@refs/tags/v$V" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-# or: gh attestation verify install.sh --repo N9394/openlex
+# or: gh attestation verify install.sh --repo N9394/openlex --signer-workflow N9394/openlex/.github/workflows/release.yml
 less install.sh && bash install.sh
 ```
 
-Windows: download `install.ps1` the same way, check it with `gh attestation verify install.ps1 --repo N9394/openlex`, read it, then run `powershell -ExecutionPolicy Bypass -File .\install.ps1`.
+Windows: download `install.ps1` the same way, check it with `gh attestation verify install.ps1 --repo N9394/openlex --signer-workflow N9394/openlex/.github/workflows/release.yml`, read it, then run `powershell -ExecutionPolicy Bypass -File .\install.ps1`.
 
 ## What the install scripts check
 
 `install.sh` and `install.ps1`:
 
-1. always check the tarball's sha256 against the release's `.sha256` file and stop on a mismatch;
-2. if `cosign` is installed, verify the tarball's Sigstore bundle against the release workflow identity for that exact tag, and stop if it does not match;
-3. if `gh` is installed and logged in, run `gh attestation verify … --repo N9394/openlex`, and stop if it does not match;
-4. print which checks were made. If neither tool is available they say so: *"Only the checksum was checked."* For releases without a signature (0.2.2 and earlier) they say that too.
+1. always check the file's sha256 against the release's `.sha256` file (or `SHA256SUMS`) and stop on a mismatch;
+2. **require origin**: download the file's Sigstore `.bundle` and verify it with `cosign` against the release workflow identity for that exact tag, and/or run `gh attestation verify … --repo N9394/openlex --signer-workflow N9394/openlex/.github/workflows/release.yml` (pinned to the release workflow, so an attestation made by any other workflow does not count). A check that runs and does not match stops the install;
+3. print which checks were made. If the bundle is missing, or neither tool is usable (no `cosign`, and `gh` missing or not logged in), the install **stops**: the checksum alone comes from the same release as the file and cannot prove who built it.
 
-They never skip a check silently, and a failed check always stops the install.
+The only exception is explicit and loud: for a release from before signed builds (0.2.2 and earlier, which have no bundle), set `OPENLEX_ALLOW_UNVERIFIED=1` and the installer proceeds on the checksum alone after printing a `WARNING: … WITHOUT origin verification` line. Without that opt-in there is no checksum-only path.
+
+They never skip a check silently, and a failed or impossible check always stops the install (unless you opted out as above).
 
 ## Rebuild it yourself
 
@@ -142,7 +144,7 @@ The installers on the release page are built by the same workflow and checked th
 
 ```sh
 shasum -a 256 -c OpenLex-X.Y.Z-mac-arm64.dmg.sha256
-gh attestation verify OpenLex-X.Y.Z-mac-arm64.dmg --repo N9394/openlex
+gh attestation verify OpenLex-X.Y.Z-mac-arm64.dmg --repo N9394/openlex --signer-workflow N9394/openlex/.github/workflows/release.yml
 gh attestation verify OpenLex-X.Y.Z-mac-arm64.dmg --repo N9394/openlex --predicate-type https://cyclonedx.org/bom   # its SBOM
 cosign verify-blob OpenLex-X.Y.Z-mac-arm64.dmg --bundle OpenLex-X.Y.Z-mac-arm64.dmg.bundle \
   --certificate-identity-regexp '^https://github\.com/N9394/openlex/\.github/workflows/release\.yml@refs/tags/v' \
