@@ -185,6 +185,33 @@ function forDoc(docId) {
   return m ? withPolicy(m) : null
 }
 
+/**
+ * First-run demo matter so a fresh install feels alive without a model or key.
+ * Clearly labelled; created only when there are no matters at all. Idempotent.
+ */
+function ensureDemoMatter() {
+  const d = read()
+  if (d.matters.length > 0) return null
+  const now = new Date().toISOString()
+  const demo = {
+    id: 'm_demo_sample',
+    title: 'Sample matter (demo)',
+    client: 'Acme Ltd (sample)',
+    number: 'DEMO-001',
+    privileged: false,
+    status: 'open',
+    docs: [],
+    demo: true,
+    note: 'This is a sample matter to show how OpenLex works. It contains no real client data. You can delete it when you create your own matter.',
+    createdAt: now,
+    updatedAt: now,
+  }
+  d.matters.push(demo)
+  write(d)
+  return withPolicy(demo)
+}
+
+
 /** Active matter per client ('app' | 'word') — the App's LLM proxy uses it. */
 function setActive(client, id) {
   if (!['app', 'word'].includes(client)) throw new Error(`unknown client: ${client}`)
@@ -200,4 +227,4 @@ function active(client) {
   return id ? get(id) : null
 }
 
-module.exports = { list, get, isPrivileged, create, update, learnRedaction, bindDoc, unbindDoc, forDoc, setActive, active, MATTERS_PATH, STATUSES }
+module.exports = { list, get, isPrivileged, create, update, learnRedaction, bindDoc, unbindDoc, forDoc, ensureDemoMatter, setActive, active, MATTERS_PATH, STATUSES }

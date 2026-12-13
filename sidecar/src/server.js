@@ -448,6 +448,59 @@ async function handle(req, res) {
       })
     }
 
+    if (req.method === 'GET' && p === '/api/doctor') {
+      const doctor = require('./doctor')
+      const report = await doctor.run({ version: SIDECAR_VERSION })
+      // Add live engine-side status (no secrets) so the report is useful when
+      // fetched from the running engine.
+      report.engine = { url: `http://127.0.0.1:${config.PORT}`, version: SIDECAR_VERSION, pid: process.pid }
+      return sendJson(res, 200, report)
+    }
+    if (req.method === 'GET' && p === '/api/doctor/bundle') {
+      const doctor = require('./doctor')
+      const report = await doctor.run({ version: SIDECAR_VERSION })
+      report.engine = { url: `http://127.0.0.1:${config.PORT}`, version: SIDECAR_VERSION, pid: process.pid }
+      return sendJson(res, 200, doctor.toBundle(report))
+    }
+    if (req.method === 'GET' && p === '/doctor') {
+      const doctor = require('./doctor')
+      const report = await doctor.run({ version: SIDECAR_VERSION })
+      report.engine = { url: `http://127.0.0.1:${config.PORT}`, version: SIDECAR_VERSION, pid: process.pid }
+      const esc = (x) => String(x ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      const row = (c) => c.id === 'cert_proxy' ? '' : `<tr><td>${esc(c.severity==='error'?'ERR':c.severity==='warn'?'WARN':c.ok?'OK':'INFO')}</td><td>${esc(c.label)}</td><td>${esc(c.message)}${c.fix?`<div class="fix">Fix: ${esc(c.fix)}</div>`:''}</td></tr>`
+      const top = report.topFailures.map(m => `<li><b>[${esc(m.status.toUpperCase())}]</b> ${esc(m.name)}${m.detail?` — <span class="muted">${esc(m.detail)}</span>`:''}</li>`).join('')
+      const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenLex Doctor</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;margin:24px;color:#1a1a1a;line-height:1.45;max-width:1000px}
+h1{font-size:20px;margin:0 0 4px} .muted{color:#666} .pill{display:inline-block;padding:2px 8px;border-radius:999px;background:#eee;font-size:12px}
+table{border-collapse:collapse;width:100%;margin-top:12px} td,th{border-bottom:1px solid #e5e5e5;padding:8px 6px;vertical-align:top;font-size:14px}
+th{text-align:left;color:#666;font-weight:600} .fix{color:#7a4b00;margin-top:4px}
+pre{background:#f7f7f7;padding:12px;border-radius:8px;overflow:auto;font-size:12px}
+button{padding:8px 12px;border:1px solid #ccc;border-radius:8px;background:#fff;cursor:pointer}
+.top{margin:12px 0;padding:12px 14px;background:#fafafa;border:1px solid #eee;border-radius:10px}
+</style></head><body>
+<h1>OpenLex doctor</h1>
+<div class="muted">Version ${esc(report.version || 'unknown')} · Support code <span class="pill">${esc(report.supportCode)}</span> · ${esc(report.timestamp)}</div>
+<p><b>Result:</b> ${report.summary.ok ? 'OK' : 'Issues found'} (${report.summary.errors} error(s), ${report.summary.warnings} warning(s)). No secrets, keys, tokens, or document content are shown.</p>
+<div class="top"><b>Top failure modes</b><ul>${top}</ul></div>
+<p><button onclick="downloadBundle()">Download diagnostics bundle (redacted)</button> <a href="/api/doctor" style="margin-left:12px;font-size:14px">JSON</a></p>
+<table><thead><tr><th>Status</th><th>Check</th><th>Detail</th></tr></thead><tbody>${report.checks.map(row).join('')}</tbody></table>
+<h3>Raw report (redacted)</h3>
+<pre id="raw"></pre>
+<script>
+const report = ${JSON.stringify(doctor.redactReport(report))};
+document.getElementById('raw').textContent = JSON.stringify(report, null, 2);
+function downloadBundle(){
+  const b = {kind:'openlex-diagnostics',generatedAt:new Date().toISOString(),supportCode:report.supportCode,report,notes:'No API keys, tokens, document content, or matter names.'};
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(b,null,2)],{type:'application/json'}));
+  a.download='openlex-diagnostics-'+report.supportCode+'.json'; a.click();
+}
+</script></body></html>`
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' })
+      return res.end(html)
+    }
+
     // Setup state for the first-run flow: token, model, packs.
     // ── Hub: offline link with the desktop app ──────────────────────────
     // Pane (same origin, browser sets Sec-Fetch-Site) or a local process
@@ -1956,6 +2009,8 @@ if (fs.existsSync(config.HTTPS_CERT) && fs.existsSync(config.HTTPS_KEY)) {
 // Bind to loopback only — the add-in and sidecar are on the same machine.
 const server = httpsServer || http.createServer(handle)
 server.listen(config.PORT, '127.0.0.1', () => {
+  // First-run demo matter (no model/key needed) so a fresh install feels alive.
+  try { const demo = matters.ensureDemoMatter(); if (demo) console.log('[sidecar] created sample demo matter:', demo.id) } catch (err) { console.warn('[sidecar] demo matter seed failed:', err.message) }
   // The AI record: seal lines written before tamper-evidence existed (once),
   // then apply the retention setting (default: keep everything) — daily.
   try {

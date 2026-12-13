@@ -5,6 +5,10 @@
 #   curl -fsSL https://openlex.pinemarshlands.com/install | bash -s -- --app     # desktop app
 #   curl -fsSL https://openlex.pinemarshlands.com/install | bash -s -- --all     # both
 #   ... | bash -s -- --version 0.3.0     (a given version instead of the latest)
+#   ... | bash -s -- --dir ~/.openlex --bin-dir ~/.local/bin                     # custom dirs (per-user)
+#   ... | bash -s -- --silent             (less output; for scripts)
+#   ... | bash -s -- --proxy http://proxy:3128
+#   ... | bash -s -- --offline /path/to/release-files --version 0.3.0            # no download
 #
 # CLI + engine: installed into ~/.openlex (no root, no system changes),
 # `openlex` linked into ~/.local/bin. Needs Node.js >= 20.
@@ -28,31 +32,43 @@ BIN_DIR="${OPENLEX_BIN_DIR:-$HOME/.local/bin}"
 RELEASE_URL="${OPENLEX_RELEASE_URL:-}"
 WANT_CLI=1
 WANT_APP=0
+SILENT=0
+NO_PATH=0
+PROXY="${OPENLEX_PROXY:-${HTTPS_PROXY:-${https_proxy:-}}}"
+# Offline/local install: directory containing release files + checksums.
+FROM_DIR="${OPENLEX_FROM:-}"
 case "${OPENLEX_APP:-}" in 1|true|yes) WANT_CLI=0; WANT_APP=1 ;; esac
 case "${OPENLEX_ALL:-}" in 1|true|yes) WANT_CLI=1; WANT_APP=1 ;; esac
 # Explicit, loud opt-out of origin verification (pre-signed releases only).
 ALLOW_UNVERIFIED=0
 case "${OPENLEX_ALLOW_UNVERIFIED:-}" in 1|true|yes) ALLOW_UNVERIFIED=1 ;; esac
+case "${OPENLEX_SILENT:-}" in 1|true|yes) SILENT=1 ;; esac
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="${2#v}"; shift 2 ;;
-    --prefix) PREFIX="$2"; shift 2 ;;
+    --prefix|--dir) PREFIX="$2"; shift 2 ;;
     --bin-dir) BIN_DIR="$2"; shift 2 ;;
     --app) WANT_CLI=0; WANT_APP=1; shift ;;
     --all) WANT_CLI=1; WANT_APP=1; shift ;;
-    -h|--help) sed -n '2,16p' "$0" 2>/dev/null || true; exit 0 ;;
-    *) echo "unknown option: $1" >&2; exit 2 ;;
+    --silent|-q) SILENT=1; shift ;;
+    --no-modify-path) NO_PATH=1; shift ;;
+    --proxy) PROXY="$2"; shift 2 ;;
+    --offline|--from) FROM_DIR="$2"; shift 2 ;;
+    -h|--help) sed -n '2,30p' "$0" 2>/dev/null || true; exit 0 ;;
+    *) echo "openlex install: unknown option: $1" >&2; echo "Run with --help for options." >&2; exit 2 ;;
   esac
 done
 
 bold=$(printf '\033[1m'); dim=$(printf '\033[2m'); reset=$(printf '\033[0m')
-say() { printf '%s\n' "$*"; }
+say() { [ "$SILENT" = 1 ] && return 0; printf '%s\n' "$*"; }
 die() { printf 'openlex install: %s\n' "$*" >&2; exit 1; }
 
 OS=$(uname -s)
-command -v curl >/dev/null || die "curl is required"
+if [ -z "$FROM_DIR" ]; then command -v curl >/dev/null || die "curl is required (or use --offline DIR with pre-downloaded files)"; fi
 if command -v sha256sum >/dev/null; then SHA="sha256sum"; elif command -v shasum >/dev/null; then SHA="shasum -a 256"; else die "sha256sum or shasum is required"; fi
+CURL_PROXY=()
+if [ -n "$PROXY" ]; then CURL_PROXY=(--proxy "$PROXY"); fi
 
 if [ "$WANT_APP" = 1 ]; then
   case "$OS" in
@@ -71,8 +87,14 @@ if [ "$WANT_CLI" = 1 ]; then
 fi
 
 if [ -z "$VERSION" ]; then
-  VERSION=$(curl --proto =https --tlsv1.2 -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)
-  [ -n "$VERSION" ] || die "could not find the latest release (GitHub API); pass --version X.Y.Z"
+  if [ -n "$FROM_DIR" ]; then
+    # Try to infer version from a local tarball name.
+    VERSION=$(ls "$FROM_DIR"/openlex-*.tar.gz 2>/dev/null | sed -n 's/.*openlex-\([0-9][^/]*\)\.tar\.gz/\1/p' | head -1)
+    [ -n "$VERSION" ] || die "offline install needs --version X.Y.Z (or a file named openlex-X.Y.Z.tar.gz in $FROM_DIR)"
+  else
+    VERSION=$(curl ${CURL_PROXY[@]+"${CURL_PROXY[@]}"} --proto =https --tlsv1.2 -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)
+    [ -n "$VERSION" ] || die "could not find the latest release (GitHub API); pass --version X.Y.Z or use --offline DIR"
+  fi
 fi
 BASE="${RELEASE_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
 BASE="${BASE%/}"
@@ -112,8 +134,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# fetch FILE: download a release file into $TMP and check it. The sha256
-# comes from FILE.sha256, or else from the release's SHA256SUMS. Then the
+# fetch FILE: download (or copy from --offline dir) a release file into $TMP and check it.
+# The sha256 comes from FILE.sha256, or else from SHA256SUMS. Then the
 # origin check (see docs/VERIFY.md): the checksum only proves the download
 # is intact; it comes from the same release, so whoever can replace the
 # file can replace the checksum too. Origin is therefore required: the
@@ -124,15 +146,27 @@ trap cleanup EXIT
 # install never proceeds on the same-origin checksum alone. The one
 # exception is explicit: OPENLEX_ALLOW_UNVERIFIED=1 installs with a loud
 # warning, for releases from before signed builds (0.2.2 and earlier).
+# Fail-closed: no checksum = no install.
 fetch() {
-  local f="$1" expected="" actual checked=""
-  curl $PROTO -fsSL "$BASE/$f" -o "$TMP/$f" || die "${2:-download failed: $BASE/$f}"
-  if curl $PROTO -fsSL "$BASE/$f.sha256" -o "$TMP/$f.sha256" 2>/dev/null; then
+  local f="$1" expected="" actual checked="" src=""
+  if [ -n "$FROM_DIR" ]; then
+    [ -f "$FROM_DIR/$f" ] || die "${2:-file not found in --offline dir: $FROM_DIR/$f}"
+    cp "$FROM_DIR/$f" "$TMP/$f" || die "could not copy $FROM_DIR/$f"
+  else
+    curl ${CURL_PROXY[@]+"${CURL_PROXY[@]}"} $PROTO -fsSL "$BASE/$f" -o "$TMP/$f" || die "${2:-download failed: $BASE/$f}"
+  fi
+  if [ -n "$FROM_DIR" ] && [ -f "$FROM_DIR/$f.sha256" ]; then
+    cp "$FROM_DIR/$f.sha256" "$TMP/$f.sha256"
     expected=$(cut -d' ' -f1 "$TMP/$f.sha256")
-  elif curl $PROTO -fsSL "$BASE/SHA256SUMS" -o "$TMP/SHA256SUMS" 2>/dev/null; then
+  elif [ -n "$FROM_DIR" ] && [ -f "$FROM_DIR/SHA256SUMS" ]; then
+    cp "$FROM_DIR/SHA256SUMS" "$TMP/SHA256SUMS"
+    expected=$(awk -v f="$f" '{ n=$2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }' "$TMP/SHA256SUMS")
+  elif [ -z "$FROM_DIR" ] && curl ${CURL_PROXY[@]+"${CURL_PROXY[@]}"} $PROTO -fsSL "$BASE/$f.sha256" -o "$TMP/$f.sha256" 2>/dev/null; then
+    expected=$(cut -d' ' -f1 "$TMP/$f.sha256")
+  elif [ -z "$FROM_DIR" ] && curl ${CURL_PROXY[@]+"${CURL_PROXY[@]}"} $PROTO -fsSL "$BASE/SHA256SUMS" -o "$TMP/SHA256SUMS" 2>/dev/null; then
     expected=$(awk -v f="$f" '{ n=$2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }' "$TMP/SHA256SUMS")
   else
-    die "checksum download failed for $f"
+    die "checksum not found for $f (fail-closed) — not installing"
   fi
   [ -n "$expected" ] || die "the release has no checksum for $f — not installing"
   actual=$(cd "$TMP" && $SHA "$f" | cut -d' ' -f1)
@@ -141,7 +175,13 @@ fetch() {
 
   local identity="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/v$VERSION"
   local issuer="https://token.actions.githubusercontent.com"
-  if curl $PROTO -fsSL "$BASE/$f.bundle" -o "$TMP/$f.bundle" 2>/dev/null; then
+  local bundle_ok=0
+  if [ -n "$FROM_DIR" ] && [ -f "$FROM_DIR/$f.bundle" ]; then
+    cp "$FROM_DIR/$f.bundle" "$TMP/$f.bundle"; bundle_ok=1
+  elif [ -z "$FROM_DIR" ] && curl ${CURL_PROXY[@]+"${CURL_PROXY[@]}"} $PROTO -fsSL "$BASE/$f.bundle" -o "$TMP/$f.bundle" 2>/dev/null; then
+    bundle_ok=1
+  fi
+  if [ "$bundle_ok" = 1 ]; then
     if command -v cosign >/dev/null; then
       if cosign verify-blob --bundle "$TMP/$f.bundle" --certificate-identity "$identity" \
           --certificate-oidc-issuer "$issuer" "$TMP/$f" >"$TMP/cosign.log" 2>&1; then

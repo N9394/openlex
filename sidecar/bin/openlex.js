@@ -7,6 +7,7 @@
  *
  *   openlex [--folder DIR]             the terminal app (full screen; also `openlex tui`), working in this folder (or DIR)
  *   openlex status
+ *   openlex doctor [--json] [--bundle FILE] [--open]   check this install (health, port, disk, model, cert/proxy)
  *   openlex providers                  model providers, which is active, which have a key
  *   openlex use PROVIDER[:MODEL] [--base-url URL] [--region R]   e.g. use anthropic, use local, use openrouter:qwen/qwen3.5-9b
  *   openlex key PROVIDER [--remove]    store an API key in the OS keychain (typed hidden, or piped in)
@@ -239,6 +240,35 @@ async function main() {
       const m = st.model || {}
       console.log(`engine   ${engine().url}  (version ${st.version || engine().version || '?'})`)
       console.log(`model    ${m.name || m.provider || '?'} — ${m.local !== false ? 'local' : `cloud: ${m.provider}`} — ${m.loaded ? 'ready' : m.error || 'not ready'}`)
+      return
+    }
+    case 'doctor': {
+      const doctor = require(path.join(__dirname, '..', 'src', 'doctor.js'))
+      // Local checks always run (work even when the engine is down).
+      const report = await doctor.run({ version: (() => { try { return require('../package.json').version } catch { return null } })() })
+      // If the engine is reachable, prefer its richer /api/doctor (includes live state).
+      let live = null
+      try { live = await request('GET', '/api/doctor') } catch { /* engine not running: local report is still useful */ }
+      const out = live && typeof live === 'object' ? { ...report, ...live, checks: live.checks || report.checks, topFailures: live.topFailures || report.topFailures, summary: live.summary || report.summary, source: 'engine+local' } : { ...report, source: 'local' }
+      if (a.bundle) {
+        const bundle = doctor.toBundle(out)
+        fs.writeFileSync(a.bundle, JSON.stringify(bundle, null, 2))
+        console.log(`Diagnostics bundle written to ${a.bundle}`)
+        console.log(`Support code: ${bundle.supportCode}`)
+        return
+      }
+      if (a.json) return console.log(JSON.stringify(out, null, 2))
+      console.log(doctor.formatText(out))
+      if (a.open) {
+        const url = (live && out.engine?.url) ? `${out.engine.url.replace(/\/$/,'')}/doctor` : null
+        if (url) {
+          const { openPath } = require('./client')
+          try { await openPath(url); console.log(`\nOpened ${url}`) } catch { console.log(`\nOpen in browser: ${url}`) }
+        } else {
+          console.log('\nEngine not running; start with `openlex serve` then open http://127.0.0.1:18001/doctor')
+        }
+      }
+      if (!out.summary.ok) process.exitCode = 1
       return
     }
     case 'providers': {
