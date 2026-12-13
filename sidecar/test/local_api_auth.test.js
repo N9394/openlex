@@ -102,6 +102,17 @@ test('a foreign Origin is refused before the token gate', async () => {
   assert.strictEqual(r.status, 403)
 })
 
+test('the pane EventSource stream (GET, Sec-Fetch-Site but no Origin) is not token-gated', async () => {
+  // Chromium sends no Origin header on same-origin EventSource GETs; the
+  // pane's hub/events stream must still connect (UI audit regression).
+  const ac = new AbortController()
+  const res = await fetch(`${base}/api/hub/events`, { headers: { 'Sec-Fetch-Site': 'same-origin' }, signal: ac.signal })
+  assert.strictEqual(res.status, 200)
+  ac.abort()
+  const denied = await fetch(`${base}/api/hub/events`, { signal: AbortSignal.timeout(5000) })
+  assert.strictEqual(denied.status, 401, 'no pane metadata and no token stays refused')
+})
+
 test('reads (GET) stay open to local programs', async () => {
   const res = await fetch(`${base}/api/status`)
   assert.strictEqual(res.status, 200)
