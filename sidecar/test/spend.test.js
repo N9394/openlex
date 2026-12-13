@@ -48,8 +48,8 @@ test('prices: dated estimates, first match wins, unknown models at a safe high d
   const u = spend.priceFor('custom', 'mystery-model')
   assert.strictEqual(u.known, false)
   assert.ok(u.in >= 3)
-  assert.deepStrictEqual(spend.tokens({ input_tokens: 5, output_tokens: 7 }), { in: 5, out: 7 })
-  assert.deepStrictEqual(spend.tokens({ inputTokens: 1, outputTokens: 2 }), { in: 1, out: 2 })
+  assert.deepStrictEqual(spend.tokens({ input_tokens: 5, output_tokens: 7 }), { in: 5, out: 7, cacheRead: 0, cacheWrite: 0 })
+  assert.deepStrictEqual(spend.tokens({ inputTokens: 1, outputTokens: 2 }), { in: 1, out: 2, cacheRead: 0, cacheWrite: 0 })
   assert.strictEqual(spend.tokens(null), null)
 })
 
