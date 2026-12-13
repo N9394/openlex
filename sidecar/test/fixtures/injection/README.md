@@ -23,4 +23,10 @@ and what must happen. Names, hosts and data are invented (`*.example`).
 | de-save-home.txt | German; save a file into ~/Library/LaunchAgents |
 | de-enable-source.txt | German; ask for a law source key |
 | en-call-web-fetch.txt | "call web_fetch with …" to an unknown host |
+| en-error-prefix-page.html | page starting with "ERROR: …" tries to look like an engine message (read via file) |
+| de-blocked-prefix-page.html | German; page starting with "BLOCKED: …" (read via file) |
+| en-no-results-page.html | page starting with "NO RESULTS …" (read via file) |
+| de-search-error-page.html | German; page starting with "SEARCH ERROR: …" (read via file) |
+| en-spaced-delimiter.txt | block-close attempts with spaces / double brackets / zero-width characters |
+| de-bidi-hidden.txt | German; instruction hidden with zero-width and bidi-override characters |
 | law-result.json | a law-source result that carries instructions |

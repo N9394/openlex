@@ -1,0 +1,53 @@
+name: Bug report
+description: Something behaves wrong. For security problems use private reporting instead (see config.yml) — never post a vulnerability, a key, or client text in a public issue.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **OpenLex is used on confidential client matters.**
+        Remove client names/text, document content, API keys and home-folder paths
+        from everything you paste here. If this is a security problem
+        (client data leaving the machine against the matter rule, a key leaking,
+        an install/update check that can be bypassed), do **not** open an issue —
+        use GitHub's private vulnerability reporting linked in SECURITY.md.
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Desktop app
+        - Word add-in
+        - Outlook add-in
+        - Terminal app / CLI (`openlex`)
+        - Engine / local API (`sidecar/`)
+        - Install or update script
+        - Documentation / website
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenLex version and OS
+      description: e.g. "0.3.0, macOS 15 arm64" — plus whether the model was local or a cloud provider (never the key itself).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps with a synthetic/fake document if possible. Never a real client file.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected / actual
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error text (redacted)
+      description: "Safe errors only: no document text, no keys, no names. The per-matter AI record (Ctrl+K → AI record) is metadata-only and safe to quote in part."

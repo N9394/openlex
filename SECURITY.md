@@ -43,8 +43,8 @@ Security fixes are made for the latest minor release. Please update to it before
 
 | Version | Supported |
 |---|---|
-| 0.2.x (latest) | yes |
-| older than 0.2 | no |
+| 0.3.x (latest minor release) | yes |
+| older than 0.3 | no |
 
 ## Scope
 

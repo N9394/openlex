@@ -282,6 +282,26 @@ input[type="checkbox"]:checked {
   transition: border-color 0.5s ease-out, box-shadow 0.5s ease-out;
 }
 
+/* Dialog close + icon-only controls: a >=24 px hit area around the icon
+   (the bare 18 px X buttons measured 18x18 in the UI audit). */
+.dialog-close {
+  @apply inline-flex items-center justify-center shrink-0 rounded text-antique hover:text-cream;
+  min-width: 28px;
+  min-height: 28px;
+}
+.icon-hit {
+  @apply inline-flex items-center justify-center shrink-0 rounded text-antique hover:text-cream;
+  min-width: 24px;
+  min-height: 24px;
+}
+/* A scroll body's bottom fold fades out, so more-below is visible at first
+   paint instead of a line cut mid-way by the dialog edge. The extra bottom
+   padding keeps the last line above the fade when scrolled to the end. */
+.scroll-fade-b {
+  mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent 100%);
+}
+
 /* Focus visible for accessibility */
 :focus-visible {
   @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-obsidian;

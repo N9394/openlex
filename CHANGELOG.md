@@ -12,6 +12,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 - **Tasks behind switches, all off by default:** the redaction check v2 (candidates from patterns, lists, heuristics, first names, capitalised words and GLiNER; GOWA classifies each one in context, and the lawyer reviews), a prompt-injection flag in the permission prompt (it never blocks), clause types on analysis cards, law-search reranking, request routing, and claim-support hints for the judge. Each task call adds one line to the AI record with counts and confidences, never content.
 - **Rule checks for the judge, on now:** numbers, dates and § / Art. references in a claim that do not appear in the cited source are handed to the judge agent as "possible mismatches". The judge always runs and decides. If the judge is unavailable, the lawyer sees these pointers as "possible mismatch (automatic check, please verify)".
 
+### Security
+- **Prompt injection: engine-sounding prefixes no longer skip the data block.** A web page or connector result beginning with `ERROR:`, `BLOCKED:`, `NO RESULTS` or `SEARCH ERROR` was treated as OpenLex's own message: it reached the AI unwrapped and did not count as "something was read", so the after-reading questions and the copied-passage check did not apply. Now only the engine's own complete one-line messages are exempt from wrapping, and every allowed read of outside text counts as read — whatever it starts with. Six new red-team cases (English and German) cover the prefix pages, spaced/zero-width block-close attempts and a bidi-hidden instruction.
+
 ## [0.3.4] - 2026-10-31
 
 (0.3.1–0.3.3 were built but not published; their changes, listed below, ship with this release.)

@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose a change. Bigger changes (new feature, new dependency, data-policy/local-API/`openlex.json` changes) should start as an issue — see CONTRIBUTING.md.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What lawyer/firm work is painful today, in plain words?
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options:
+        - Desktop app
+        - Word add-in
+        - Outlook add-in
+        - Terminal app / CLI (`openlex`)
+        - Engine / local API (`sidecar/`)
+        - Documentation / website
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should happen instead? Smallest useful version first.
+    validations:
+      required: true
+  - type: checkboxes
+    id: datapolicy
+    attributes:
+      label: Data-policy impact
+      options:
+        - label: This does **not** send client data anywhere new (no new provider, web, connector or telemetry).
+        - label: This **does** change where client data can go — it needs the matter rule / permission flow to cover it explicitly.
+    validations:
+      required: true

@@ -21,6 +21,17 @@ const ANSWER = '**Short answer:** under § 879 ABGB a two-year non-compete is en
  * opts.answer(prompt, body) → the fake model's reply (default: a fixed answer);
  * the returned `seen` holds every prompt the fake model received.
  */
+// Listen with the 'error' event handled: a port still held by a dying
+// predecessor stack must fail this startStack (and thus the pass) with
+// EADDRINUSE, not crash the harness with an unhandled 'error' event.
+function listen(srv, port) {
+  return new Promise((resolve, reject) => {
+    const onError = (e) => reject(e)
+    srv.once('error', onError)
+    srv.listen(port, '127.0.0.1', () => { srv.removeListener('error', onError); resolve() })
+  })
+}
+
 export async function startStack(opts = {}) {
   const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-e2e-'))
   const seen = []
@@ -42,7 +53,7 @@ export async function startStack(opts = {}) {
       res.end(JSON.stringify({ choices: [{ message: { content: reply } }] }))
     })
   })
-  await new Promise((r) => model.listen(MODEL_PORT, '127.0.0.1', r))
+  await listen(model, MODEL_PORT)
 
   const env = { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(ENGINE_PORT), OPENLEX_KEY_OPENAI: 'sk-test-fake', OPENLEX_MONITORS: '0',
     LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:2', OLLAMA_HOST: 'http://127.0.0.1:3', LEXVAULT_KEEPALIVE: '1',
@@ -81,8 +92,34 @@ export async function startStack(opts = {}) {
     const type = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }[path.extname(f)] || 'application/octet-stream'
     res.writeHead(200, { 'Content-Type': type }); fs.createReadStream(f).pipe(res)
   })
-  await new Promise((r) => web.listen(WEB_PORT, '127.0.0.1', r))
-  const stop = () => { try { engine.kill() } catch { /* gone */ } model.close(); web.close(); try { fs.rmSync(DATA, { recursive: true, force: true }) } catch { /* busy */ } }
+  await listen(web, WEB_PORT)
+  // Awaitable and bounded: harnesses start a fresh stack per pass and must
+  // not race the next listen() on the same ports. Engine exit is awaited
+  // (force-killed after 5s) and server close is bounded (connections are
+  // destroyed first, then a 3s race) so one hung SSE/keep-alive socket
+  // cannot hang the harness forever. Callers that ignore the promise
+  // keep working (fire-and-forget close).
+  const engineExited = new Promise((r) => {
+    if (engine.exitCode !== null || engine.signalCode) r()
+    else engine.once('exit', () => r())
+  })
+  const stop = async () => {
+    try { engine.kill() } catch { /* gone */ }
+    const exited = await Promise.race([engineExited.then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))])
+    if (!exited) {
+      try { engine.kill('SIGKILL') } catch { /* gone */ }
+      await Promise.race([engineExited, new Promise((r) => setTimeout(r, 2000))])
+    }
+    const closeSrv = async (srv) => {
+      try { srv.closeAllConnections?.() } catch { /* older Node */ }
+      await Promise.race([
+        new Promise((r) => { try { srv.close(() => r()) } catch { r() } }),
+        new Promise((r) => setTimeout(r, 3000)),
+      ])
+    }
+    await Promise.allSettled([closeSrv(model), closeSrv(web)])
+    try { fs.rmSync(DATA, { recursive: true, force: true }) } catch { /* busy */ }
+  }
   return { DATA, ids, stop, seen }
 }
 

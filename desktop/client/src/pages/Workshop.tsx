@@ -927,7 +927,7 @@ function VarGroup({ type, variables, indices, onUpdate }: {
                 value={v.isPlaceholder ? (v.newValue || '') : (v.newValue ?? v.currentValue)}
                 onChange={(e) => onUpdate(indices[i], e.target.value)}
                 placeholder={v.isPlaceholder ? v.currentValue : undefined}
-                className={`w-full bg-obsidian border rounded px-2 py-1 text-sm focus:outline-none focus:border-accent ${
+                className={`w-full bg-obsidian border rounded px-2 py-1 text-sm focus:border-accent ${
                   v.isPlaceholder ? 'border-tobacco text-cream placeholder-antique/40'
                     : v.newValue && v.newValue !== v.currentValue ? 'border-green-700/50 text-green-300' : 'border-tobacco text-cream'
                 }`}
@@ -992,12 +992,12 @@ function RedlineTab({ sections, editingSection, setEditingSection, editInstructi
                 </div>
                 <input value={editInstruction} onChange={(e) => setEditInstruction(e.target.value)}
                   placeholder='e.g. "Adapt to Austrian law" or "Add liability cap"'
-                  className="w-full bg-obsidian border border-tobacco/60 rounded-lg px-3 py-2 text-sm text-cream placeholder-antique/40 focus:outline-none focus:border-accent"
+                  className="w-full bg-obsidian border border-tobacco/60 rounded-lg px-3 py-2 text-sm text-cream placeholder-antique/40 focus:border-accent"
                   onKeyDown={(e) => { if (e.key === 'Enter' && !rewriting) onRewrite(getSectionText(i)) }}
                 />
                 <div className="flex gap-2">
                   <select value={editJurisdiction} onChange={(e) => setEditJurisdiction(e.target.value)}
-                    className="bg-obsidian border border-tobacco/60 rounded-lg px-2 py-1.5 text-sm text-cream focus:outline-none focus:border-accent flex-1" style={SELECT_STYLE}>
+                    className="bg-obsidian border border-tobacco/60 rounded-lg px-2 py-1.5 text-sm text-cream focus:border-accent flex-1" style={SELECT_STYLE}>
                     <option value="">No jurisdiction</option>
                     {JURISDICTIONS.filter(j => j.code).map(j => <option key={j.code} value={j.code}>{j.label}</option>)}
                   </select>
@@ -1065,10 +1065,10 @@ function CheckTab({ checkText, setCheckText, checkJurisdiction, setCheckJurisdic
       <div className="bg-deep-brown border border-tobacco/60 rounded-lg p-4 mb-4">
         <textarea value={checkText} onChange={(e) => setCheckText(e.target.value)}
           placeholder="Paste or type a clause to check against the legal database..."
-          rows={4} className="w-full bg-obsidian border border-tobacco/60 rounded-lg px-3 py-2 text-sm text-cream placeholder-antique/40 focus:outline-none focus:border-accent resize-none mb-3" />
+          rows={4} className="w-full bg-obsidian border border-tobacco/60 rounded-lg px-3 py-2 text-sm text-cream placeholder-antique/40 focus:border-accent resize-none mb-3" />
         <div className="flex gap-2">
           <select value={checkJurisdiction} onChange={(e) => setCheckJurisdiction(e.target.value)}
-            className="bg-obsidian border border-tobacco/60 rounded-lg px-3 py-2 text-sm text-cream focus:outline-none focus:border-accent flex-1" style={SELECT_STYLE}>
+            className="bg-obsidian border border-tobacco/60 rounded-lg px-3 py-2 text-sm text-cream focus:border-accent flex-1" style={SELECT_STYLE}>
             {JURISDICTIONS.map(j => <option key={j.code} value={j.code}>{j.label}</option>)}
           </select>
           <button onClick={onCheck} disabled={checking || !checkText.trim() || !checkJurisdiction}

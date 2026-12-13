@@ -136,6 +136,18 @@ export default function Research() {
   const [panelSpec, setPanelSpec] = useState<PanelSpec | null>(null)
   const [panelOn, setPanelOn] = useState(false)
   const [panelSetup, setPanelSetup] = useState(false)
+  useEffect(() => {
+    if (!panelSetup) return
+    // Capture phase like PermissionDialog; if the Cmd-K palette is open
+    // above this dialog, its Escape closes the palette first.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (document.querySelector('[data-testid=palette]')) return
+      e.preventDefault(); e.stopPropagation(); setPanelSetup(false)
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [panelSetup])
   const panelAgents = usePanelAgents()
   const panelRef = useRef<(arg: string) => void>(() => {})
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -681,7 +693,7 @@ export default function Research() {
               <button type="button" onClick={() => (panelOn ? setPanelSetup(true) : panelSpec ? setPanelOn(true) : setPanelSetup(true))} className="px-3 py-1.5 inline-flex items-center gap-1 hover:text-cream" title={t('panel.toggleHint', 'Several agents answer together, debate or review (/team)')}>
                 <Users size={12} /> {panelOn && panelSpec ? clip(`${t('panel.title', 'Panel')}: ${specWords(panelSpec, panelAgents, t)}`, 60) : t('panel.title', 'Panel')}
               </button>
-              {panelOn && <button type="button" onClick={() => setPanelOn(false)} className="pr-2 hover:text-cream" aria-label={t('panel.turnOff', 'Panel off')}><X size={12} /></button>}
+              {panelOn && <button type="button" onClick={() => setPanelOn(false)} className="icon-hit -m-1 hover:text-cream" aria-label={t('panel.turnOff', 'Panel off')}><X size={12} /></button>}
             </span>
           </div>
         </div>
@@ -709,7 +721,7 @@ export default function Research() {
               </p>
               <ul className="space-y-1 text-sm text-parchment">
                 {[matter ? t('chat.example1', 'Summarise the documents of this matter') : t('chat.example1q', 'Which deadlines apply to a commercial lease?'), t('chat.example2', 'Is a two-year non-compete enforceable under Austrian law?')].map((ex) => (
-                  <li key={ex}><button type="button" className="hover:text-accent" onClick={() => { setInput(ex); inputRef.current?.focus() }}>› {ex}</button></li>
+                  <li key={ex}><button type="button" className="inline-flex items-center min-h-6 py-1 px-1 -mx-1 rounded hover:text-accent" onClick={() => { setInput(ex); inputRef.current?.focus() }}>› {ex}</button></li>
                 ))}
               </ul>
             </div>
@@ -752,7 +764,7 @@ export default function Research() {
                   <span key={f.id} className="flex items-center gap-2 px-3 py-1 bg-tobacco/30 border border-tobacco rounded-button text-xs text-parchment" title={f.strategy?.text || ''}>
                     <Paperclip size={12} className="text-antique" /> {f.name}
                     {chipDetail(f) && <span className="text-antique">· {chipDetail(f)}</span>}
-                    <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x.id !== f.id))} className="text-antique hover:text-cream" aria-label={t('research.removeFile', 'Remove file')}><X size={12} /></button>
+                    <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x.id !== f.id))} className="icon-hit -my-1 text-antique hover:text-cream" aria-label={t('research.removeFile', 'Remove file')}><X size={12} /></button>
                   </span>
                 ))}
                 {attaching.map((n) => (
@@ -778,7 +790,7 @@ export default function Research() {
                 </button>
               ) : convDocs.map((d) => (
                 <span key={d.id} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-tobacco/60">{d.name}
-                  <button type="button" onClick={() => setConvDocs((cur) => cur.filter((x) => x.id !== d.id))} aria-label={t('research.removeFile', 'Remove file')} className="p-1 -m-0.5 hover:text-cream"><X size={11} /></button>
+                  <button type="button" onClick={() => setConvDocs((cur) => cur.filter((x) => x.id !== d.id))} aria-label={t('research.removeFile', 'Remove file')} className="icon-hit -m-1 hover:text-cream"><X size={11} /></button>
                 </span>
               ))}
             </div>
@@ -831,7 +843,7 @@ export default function Research() {
             <div role="dialog" aria-modal="true" aria-label={t('panel.setupTitle', 'Panel: agents working together')} className="relative w-full max-w-xl rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in">
               <div className="flex items-center justify-between px-4 py-3 border-b border-tobacco">
                 <h2 className="font-serif text-lg text-parchment">{t('panel.setupTitle', 'Panel: agents working together')}</h2>
-                <button type="button" onClick={() => setPanelSetup(false)} className="text-antique hover:text-cream" aria-label={t('common.close', 'Close')}><X size={18} /></button>
+                <button type="button" onClick={() => setPanelSetup(false)} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
               </div>
               <div className="max-h-[72vh] overflow-y-auto p-4">
                 <PanelSetup initial={panelSpec} onCancel={() => setPanelSetup(false)} onUse={(spec) => { setPanelSpec(spec); setPanelOn(true); setPanelSetup(false); sys(t('panel.on', 'Panel on ({{what}}). Type your question; /team off ends it.', { what: specWords(spec, panelAgents, t) }), 'ok'); inputRef.current?.focus() }} />
