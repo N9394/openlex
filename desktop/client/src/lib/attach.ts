@@ -6,15 +6,23 @@
 // no React.
 
 import { engine } from './commands'
+import i18n from '../i18n'
 
 /** What the engine reads. Old binary formats get a sentence that says what to do. */
 export const ATTACH_EXT = /\.(docx|pdf|xlsx|eml|txt|md|markdown|csv|tsv|json|xml|html?|rtf|log)$/i
-export const OLD_FORMAT: Record<string, string> = {
+const OLD_FORMAT_EN: Record<string, string> = {
   doc: 'is the old Word format. Open it in Word and save it as .docx, then attach it again.',
   xls: 'is the old Excel format. Open it in Excel and save it as .xlsx, then attach it again.',
   msg: 'is an Outlook .msg file. In Outlook use File → Save As → .eml, then attach that.',
   pages: 'is a Pages file. Export it as Word or PDF first.',
 }
+const OLD_FORMAT_DE: Record<string, string> = {
+  doc: 'ist das alte Word-Format. Öffnen Sie es in Word und speichern Sie es als .docx, dann hängen Sie es erneut an.',
+  xls: 'ist das alte Excel-Format. Öffnen Sie es in Excel und speichern Sie es als .xlsx, dann hängen Sie es erneut an.',
+  msg: 'ist eine Outlook-.msg-Datei. In Outlook: Datei → Speichern unter → .eml, dann diese anhängen.',
+  pages: 'ist eine Pages-Datei. Exportieren Sie sie zuerst als Word oder PDF.',
+}
+export const OLD_FORMAT: Record<string, string> = OLD_FORMAT_EN
 /** The engine's one size rule (limits.js); the engine checks again. */
 export const MAX_MB = 100
 
@@ -37,10 +45,16 @@ export const sizeText = (b: number) => (b >= 1024 * 1024 ? `${(b / (1024 * 1024)
 
 /** Why a file cannot be attached, or null. */
 export function refusal(f: { name: string; size: number }): string | null {
+  const de = /^de/i.test(i18n.resolvedLanguage || i18n.language || '')
   const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] || '').toLowerCase()
-  if (OLD_FORMAT[ext]) return `${f.name} ${OLD_FORMAT[ext]}`
-  if (!ATTACH_EXT.test(f.name)) return `${f.name}: this kind of file cannot be read. Attach Word, PDF, Excel, e-mail (.eml) or text files.`
-  if (f.size > MAX_MB * 1024 * 1024) return `${f.name} is ${sizeText(f.size)}; OpenLex reads files up to ${MAX_MB} MB. Split it into smaller files (for example one PDF per volume), or raise the limit in Settings.`
+  const old = (de ? OLD_FORMAT_DE : OLD_FORMAT_EN)[ext]
+  if (old) return `${f.name} ${old}`
+  if (!ATTACH_EXT.test(f.name)) return de
+    ? `${f.name}: Diese Dateityp kann nicht gelesen werden. Hängen Sie Word, PDF, Excel, E-Mail (.eml) oder Textdateien an.`
+    : `${f.name}: this kind of file cannot be read. Attach Word, PDF, Excel, e-mail (.eml) or text files.`
+  if (f.size > MAX_MB * 1024 * 1024) return de
+    ? `${f.name} ist ${sizeText(f.size)}; OpenLex liest Dateien bis ${MAX_MB} MB. Teilen Sie sie in kleinere Dateien (z. B. ein PDF pro Band) oder erhöhen Sie das Limit in den Einstellungen.`
+    : `${f.name} is ${sizeText(f.size)}; OpenLex reads files up to ${MAX_MB} MB. Split it into smaller files (for example one PDF per volume), or raise the limit in Settings.`
   return null
 }
 
@@ -59,15 +73,18 @@ export async function attachFile(file: File, ctx: { matterId?: string | null; se
   const e = engine()
   if (!e) throw new Error('engine is not running')
   const data = await toBase64(file)
-  const r = await e.call('POST', '/api/document/read', { name: file.name, data, matterId: ctx.matterId || undefined, sessionId: ctx.sessionId || undefined })
+  const lang = (i18n.resolvedLanguage || i18n.language || 'en').slice(0, 2)
+  const r = await e.call('POST', '/api/document/read', { name: file.name, data, matterId: ctx.matterId || undefined, sessionId: ctx.sessionId || undefined, lang })
   if (!r?.attachment) throw new Error(r?.error || 'the file could not be read')
   return r.attachment as Attachment
 }
 
 /** One line under the chip: "34 pages · read in full by Claude (EU)". */
 export function chipDetail(a: Attachment) {
-  const parts = [a.pages ? `${a.pages} page${a.pages === 1 ? '' : 's'}` : '', a.ocrPages ? `${a.ocrPages} scanned (text recognised on this computer)` : '']
-  return parts.filter(Boolean).join(' · ')
+  const de = /^de/i.test(i18n.resolvedLanguage || i18n.language || '')
+  const pages = a.pages ? (de ? `${a.pages} ${a.pages === 1 ? 'Seite' : 'Seiten'}` : `${a.pages} page${a.pages === 1 ? '' : 's'}`) : ''
+  const ocr = a.ocrPages ? (de ? `${a.ocrPages} gescannt (Text auf diesem Computer erkannt)` : `${a.ocrPages} scanned (text recognised on this computer)`) : ''
+  return [pages, ocr].filter(Boolean).join(' · ')
 }
 
 /**

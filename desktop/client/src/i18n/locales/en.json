@@ -1140,7 +1140,10 @@
     "judgeNote": "Second pass",
     "questionLabel": "Your question",
     "privilegedShort": "privileged",
-    "nDocs": "{{n}} documents"
+    "nDocs": "{{n}} documents",
+    "addToMatter": "Add to matter",
+    "addedToMatter": "Saved to the matter: {{name}}",
+    "addToMatterNoMatter": "Choose a matter first to save this document to it."
   },
   "turn": {
     "once": "once",
@@ -1940,5 +1943,8 @@
     "image": "image",
     "imageNoHost": "not loaded",
     "confirmOpen": "This address was written by the AI. Open it in your browser?\n\n{{url}}\n\nCheck it first: an address can carry text from your documents to the site."
+  },
+  "grid": {
+    "noDocsAction": "No documents in this matter's folders yet. Attach a document in Chat and use “Add to matter”."
   }
 }

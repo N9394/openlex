@@ -1562,11 +1562,45 @@ async function handle(req, res) {
         const matterId = body.matterId || null
         const att = await policy.withMatter(matterId, () => require('./attachments').add({
           name: body.name, file: body.file, buffer: typeof body.data === 'string' ? Buffer.from(body.data, 'base64') : undefined,
-          matterId, sessionId: body.sessionId || null, ocr: body.ocr !== false,
+          matterId, sessionId: body.sessionId || null, ocr: body.ocr !== false, lang: body.lang || 'en',
         }))
         return sendJson(res, 200, { attachment: att })
       } catch (err) {
         return sendJson(res, err.code === 'FILE_TOO_LARGE' ? 413 : 400, { error: err.message, ...(err.code ? { code: err.code } : {}) })
+      }
+    }
+    // Save an attached document into the active matter's folder so it becomes
+    // a matter document (visible to the Review grid and document lists).
+    if (req.method === 'POST' && p === '/api/document/add-to-matter') {
+      const body = await readBody(req)
+      try {
+        const matterId = body.matterId || null
+        if (!matterId) return sendJson(res, 400, { error: 'Choose a matter first.' })
+        require('./workspace').setBase(require('./agent-config').load().workspace)
+        const at = require('./attachments')
+        const meta = at.meta(body.attachmentId)
+        const text = at.text(body.attachmentId)
+        const wf = require('./workflows')
+        let dir = wf.matterFolders(matterId)[0]
+        if (!dir) {
+          const matters = require('./matters')
+          const m = matters.get(matterId)
+          const slug = String((m && (m.title || m.number || m.id)) || matterId).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'matter'
+          dir = require('./workspace').resolve('Matters', slug)
+          fs.mkdirSync(dir, { recursive: true })
+          require('./library').addFolder(dir, matterId)
+        }
+        const rawExt = path.extname(meta.name || '')
+        const base = path.basename(meta.name || 'document', rawExt).replace(/[^\w.\- ()\u00C0-\u024F]/g, '_').slice(0, 120) || 'document'
+        const ext = '.txt'
+        let out = path.join(dir, base + ext)
+        if (fs.existsSync(out)) {
+          let n = 2; while (fs.existsSync(path.join(dir, `${base}-${n}${ext}`))) n++; out = path.join(dir, `${base}-${n}${ext}`);
+        }
+        fs.writeFileSync(out, text, 'utf8')
+        return sendJson(res, 200, { ok: true, file: out, name: path.basename(out), folder: dir })
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message })
       }
     }
     // An attached document's text (DocumentView): ?id=&offset=&limit= (characters).
@@ -1754,7 +1788,7 @@ async function handle(req, res) {
         const st = require('./strategy')
         const pages = attached.list.reduce((n, a) => n + (a.meta.pages || 0), 0)
         const plan = st.forModel({ tokens: require('./read').tokensFor(attached.text), role: 'plan', matterId: matterIdFor(body, entry), outputTokens: config.AGENT.WRITE_MAX_TOKENS })
-        sendSse(res, { type: 'strategy', mode: plan.mode, kind: plan.kind, cache: plan.cache, ctx: plan.ctx, tokens: plan.tokens, text: st.explain(plan, { name: attached.names.join(', '), pages }) })
+        sendSse(res, { type: 'strategy', mode: plan.mode, kind: plan.kind, cache: plan.cache, ctx: plan.ctx, tokens: plan.tokens, text: st.explain(plan, { name: attached.names.join(', '), pages, lang: body.lang || 'en' }) })
       }
       if (agent && agent.name !== 'associate') sendSse(res, { type: 'agent', name: agent.name, title: agent.title, ...(agent.de?.title ? { titleDe: agent.de.title } : {}) })
       if (skill) sendSse(res, { type: 'skill', name: skill.name, title: skill.title })

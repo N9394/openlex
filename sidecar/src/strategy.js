@@ -75,20 +75,24 @@ function forModel({ tokens = 0, role = 'analyze', matterId = null, outputTokens 
 
 const SERVICE = (s) => (s.kind === 'local' ? 'the AI on this computer' : `${s.label}${s.region ? ` (${/^eu/i.test(s.region) ? 'EU' : s.region})` : ''}`)
 
+function fmtCtx(n, lang) {
+  const num = Number(n) || 0
+  try { return num.toLocaleString(/^de/i.test(lang) ? 'de-DE' : 'en-US') } catch { return String(num) }
+}
+
 /** One sentence for the lawyer: how this document will be read and why. */
 function explain(s, { name = 'The document', pages = null, lang = 'en' } = {}) {
   const de = /^de/i.test(lang)
   const size = pages ? (de ? ` (${pages} Seiten)` : ` (${pages} page${pages === 1 ? '' : 's'})`) : ''
-  if (s.mode === 'full') {
-    if (de) return `${name}${size} wird von ${s.kind === 'local' ? 'der KI auf diesem Computer' : s.label} vollständig gelesen.${s.cache ? ' Folgefragen nutzen den Zwischenspeicher des Anbieters und kosten weniger.' : ''}`
-    return `${name}${size} is read in full by ${SERVICE(s)}.${s.cache ? ' Follow-up questions reuse the provider\'s cache, so they cost less.' : ''}`
-  }
+  // When the document fits, no warning notice is needed.
+  if (s.mode === 'full') return ''
+  const ctx = fmtCtx(s.ctx, lang)
   if (s.kind === 'local') {
-    if (de) return `${name}${size} ist länger, als der Speicher der lokalen KI auf einmal fasst: OpenLex liest es anhand der Gliederung Teil für Teil. Mehr Speicher (Einstellungen → Speicher für die lokale KI) lässt mehr auf einmal lesen.`
-    return `${name}${size} is longer than the local AI's memory holds at once, so OpenLex reads it part by part from its outline. More memory (Settings → Memory for the local AI) lets it read more at once.`
+    if (de) return `${name}${size} ist länger als das Kontextfenster des lokalen Modells (${ctx} Token). OpenLex liest es in Teilen anhand der Gliederung. Mehr Speicher (Einstellungen → Speicher für die lokale KI) lässt mehr auf einmal lesen.`
+    return `${name}${size} is longer than the local model's context window (${ctx} tokens). OpenLex reads it in parts, guided by its outline. More memory (Settings → Memory for the local AI) lets it read more at once.`
   }
-  if (de) return `${name}${size} ist länger als das, was ${s.label} auf einmal lesen kann: OpenLex liest es anhand der Gliederung in großen Teilen.`
-  return `${name}${size} is longer than ${SERVICE(s)} can read at once, so OpenLex reads it in large parts, guided by its outline.`
+  if (de) return `${name}${size} ist länger als das Kontextfenster von ${s.label} (${ctx} Token). OpenLex liest es in Teilen anhand der Gliederung.`
+  return `${name}${size} is longer than ${SERVICE(s)}'s context window (${ctx} tokens). OpenLex reads it in parts, guided by its outline.`
 }
 
 module.exports = { forModel, explain, fitLimit, target, OUTPUT_RESERVE, PROMPT_RESERVE }

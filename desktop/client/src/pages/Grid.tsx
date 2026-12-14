@@ -277,6 +277,7 @@ export default function Grid() {
                 </tbody>
               </table>
             </div>
+            {!view.rows.length && <div className="text-sm text-antique">{t('grid.noDocsAction')}</div>}
           </>
         )}
 

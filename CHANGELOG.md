@@ -5,6 +5,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Fixed
+- **Desktop attach (F-08/F-09):** the attachment reading notice no longer falsely claims a small document exceeds the local model and is no longer mixed English/German. When a document fits, the notice is omitted; when it does not, it states the selected model's real context window in the UI language. Attachments can be saved into the active matter ("Zur Akte hinzufügen" / "Add to matter") so they appear in the matter document list and Review grid; the grid explains the empty-matter case with an action.
+
+### Fixed
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
 
 ### Security

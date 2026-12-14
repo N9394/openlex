@@ -175,7 +175,8 @@ test('attachments: read on this computer, kept by id, summary says how it will b
   assert.ok(a.outline.includes('§ 4 Liability'))
   assert.strictEqual(a.strategy.kind, 'cloud')
   assert.strictEqual(a.strategy.mode, 'full')
-  assert.match(a.strategy.text, /is read in full by/)
+  // F-08: notice omitted when the document fits; no false "exceeds" claim.
+  assert.strictEqual(a.strategy.text, '')
   assert.strictEqual(a.where.local, false)
   assert.match(a.where.text, /May be sent to OpenAI/)
   assert.strictEqual(at.text(a.id), CONTRACT)
@@ -202,11 +203,16 @@ test('strategy: a cloud model reads the whole document when it fits (with headro
   const full = st.forModel({ tokens: 100000, t: cloud })
   assert.strictEqual(full.mode, 'full')
   assert.strictEqual(full.cache, true)
-  assert.match(st.explain(full, { name: 'Data room index.pdf', pages: 300 }), /^Data room index\.pdf \(300 pages\) is read in full by Claude \(EU\)\. Follow-up questions reuse the provider's cache/)
+  // F-08: omit notice when the document fits (no false "exceeds" claim).
+  assert.strictEqual(st.explain(full, { name: 'Data room index.pdf', pages: 300, lang: 'en' }), '')
+  assert.strictEqual(st.explain(full, { name: 'Data room index.pdf', pages: 300, lang: 'de' }), '')
   const big = st.forModel({ tokens: 400000, t: cloud })
   assert.strictEqual(big.mode, 'parts')
   assert.ok(big.partChars > 200000, `big parts for a big window (${big.partChars})`)
-  assert.match(st.explain(big, { name: 'X', lang: 'de' }), /in großen Teilen/)
+  const de = st.explain(big, { name: 'X', lang: 'de' })
+  assert.match(de, /Kontextfenster/)
+  assert.match(de, /200[.,]000 Token/)
+  assert.match(de, /in Teilen/)
 
   const local = { kind: 'local', ctx: 16384, provider: 'local', label: 'this computer' }
   assert.strictEqual(st.forModel({ tokens: 9000, t: local }).mode, 'full', '~34,000 characters fit 16K (the chat rule)')

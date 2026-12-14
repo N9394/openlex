@@ -30,17 +30,25 @@ const file = (id, ext) => path.join(DIR, `${id}.${ext}`)
 function validId(id) { if (!ID_RE.test(String(id || ''))) throw new Error('unknown attachment'); return String(id) }
 
 /** Where this matter's documents may go, in words (the data policy). */
-function where(matterId) {
+function where(matterId, lang = 'en') {
   const policy = require('./policy')
   const rule = policy.ruleFor(matterId)
   let privileged = false
   try { privileged = !!(matterId && require('./matters').get(matterId)?.privileged) } catch { /* no matter */ }
-  if (privileged || rule.mode === 'local-only') return { local: true, text: 'Stays on this computer: your client-data rule only allows the AI on this computer.' }
+  const de = /^de/i.test(lang)
+  if (privileged || rule.mode === 'local-only') {
+    return { local: true, text: de
+      ? 'Bleibt auf diesem Computer: Ihre Regel zu Mandantendaten erlaubt nur die KI auf diesem Computer.'
+      : 'Stays on this computer: your client-data rule only allows the AI on this computer.' }
+  }
   const label = (id) => { try { return require('./providers/catalog').getProvider(id)?.label || id } catch { return id } }
   const names = (rule.providers || []).map(label).join(', ')
   const check = require('./redaction_check')
   const hiding = check.hidingOn(matterId)
   const checked = check.needed(matterId).needed
+  if (de) {
+    return { local: false, checked, text: `Kann an ${names || 'die von Ihrer Regel zu Mandantendaten erlaubten KI-Dienste'} gesendet werden${rule.regions ? ` (Regionen: ${rule.regions.join(', ')})` : ''}${hiding ? ', mit verdeckten Namen und Nummern (pseudonymisiert)' : ''}, wenn Sie danach fragen.${checked ? ' Vor dem Senden sehen Sie, was verdeckt wird (Schwärzprüfung).' : ''}` }
+  }
   return { local: false, checked, text: `May be sent to ${names || 'the AI services your client-data rule allows'}${rule.regions ? ` (regions: ${rule.regions.join(', ')})` : ''}${hiding ? ', with names and numbers hidden (pseudonymised)' : ''}, when you ask about it.${checked ? ' Before it is sent, you see what will be hidden (redaction check).' : ''}` }
 }
 
@@ -59,7 +67,7 @@ function prune() {
  * document in the matter's folders), plus matterId, sessionId.
  * @returns the attachment summary (no text) + strategy + where
  */
-async function add({ name, buffer, file: f, matterId = null, sessionId = null, ocr = true } = {}) {
+async function add({ name, buffer, file: f, matterId = null, sessionId = null, ocr = true, lang = 'en' } = {}) {
   const perms = require('./permissions')
   const label = String(name || (f ? path.basename(f) : 'document')).slice(0, 200)
   const gate = await perms.authorize({ tool: 'read_attachment', args: { name: label }, matterId })
@@ -76,11 +84,11 @@ async function add({ name, buffer, file: f, matterId = null, sessionId = null, o
   const meta = { id, name: r.name, kind: r.kind, bytes: r.bytes, chars: r.chars, pages: r.pages, ocrPages: r.ocrPages, tokens: r.tokens, ...(r.attachments ? { attachments: r.attachments } : {}), matterId: matterId || null, sessionId: sessionId || null, at: new Date().toISOString() }
   fs.writeFileSync(file(id, 'txt'), r.text, 'utf8')
   fs.writeFileSync(file(id, 'json'), JSON.stringify(meta, null, 2))
-  return describe(meta, r.text)
+  return describe(meta, r.text, lang)
 }
 
 /** The summary a window shows: meta + outline + how it will be read + where it may go. */
-function describe(meta, text) {
+function describe(meta, text, lang = 'en') {
   const { Document } = require('./doc')
   const doc = new Document(text.length > 400000 ? text.slice(0, 400000) : text, meta.id)
   const headings = doc.map().sections.filter((s) => s.heading).slice(0, 30).map((s) => s.heading)
@@ -90,8 +98,8 @@ function describe(meta, text) {
     ...meta,
     preview: text.replace(/\[Page \d+(?: · OCR)?\]\n?/g, '').slice(0, 400),
     outline: headings,
-    strategy: { kind: s.kind, mode: s.mode, ctx: s.ctx, cache: s.cache, label: s.label, text: strategy.explain(s, { name: meta.name, pages: meta.pages }) },
-    where: where(meta.matterId),
+    strategy: { kind: s.kind, mode: s.mode, ctx: s.ctx, cache: s.cache, label: s.label, text: strategy.explain(s, { name: meta.name, pages: meta.pages, lang }) },
+    where: where(meta.matterId, lang),
   }
 }
 

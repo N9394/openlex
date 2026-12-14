@@ -764,6 +764,7 @@ export default function Research() {
                   <span key={f.id} className="flex items-center gap-2 px-3 py-1 bg-tobacco/30 border border-tobacco rounded-button text-xs text-parchment" title={f.strategy?.text || ''}>
                     <Paperclip size={12} className="text-antique" /> {f.name}
                     {chipDetail(f) && <span className="text-antique">· {chipDetail(f)}</span>}
+                    <button type="button" onClick={async () => { if (!matterId) { sys(t('chat.addToMatterNoMatter'), 'warn'); return } try { const r = await engine()!.call('POST','/api/document/add-to-matter',{ attachmentId: f.id, matterId }); sys(t('chat.addedToMatter', { name: r?.name || f.name }), 'ok') } catch (err:any) { sys(err?.message || String(err), 'bad') } }} className="text-antique hover:text-cream underline">{t('chat.addToMatter')}</button>
                     <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x.id !== f.id))} className="icon-hit -my-1 text-antique hover:text-cream" aria-label={t('research.removeFile', 'Remove file')}><X size={12} /></button>
                   </span>
                 ))}
