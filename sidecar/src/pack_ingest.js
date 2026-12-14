@@ -277,6 +277,15 @@ async function readParquetRows(parquetPath) {
     ),
   }
   const rows = await parquetReadObjects({ file, compressors })
+  // hyparquet returns int64 columns as BigInt. JSON.stringify cannot serialize
+  // BigInt, so an int64 chunk_id would crash the first Qdrant upsert — after
+  // ensureCollection() has already run. Normalise chunk_id to its decimal
+  // string here, at the read boundary: toQdrantId and the payload then see
+  // exactly what a string-id pack produces (safe integers → numeric point
+  // ids, anything else → md5-UUID fallback, payload keeps the decimal text).
+  for (const row of rows) {
+    if (typeof row.chunk_id === 'bigint') row.chunk_id = row.chunk_id.toString()
+  }
   return rows
 }
 
