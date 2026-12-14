@@ -329,7 +329,7 @@ function toDocx(d) {
   return docxBuffer(blocks.length ? blocks : [{ text: d.title, style: 'Title' }])
 }
 
-function exportDraft(id, format) {
+function exportDraft(id, format, opts = {}) {
   const d = get(id)
   const fmt = String(format || '').toLowerCase()
   const ws = require('./workspace')
@@ -351,6 +351,7 @@ function exportDraft(id, format) {
     buf = renderPdf(blocks); mime = 'application/pdf'; ext = 'pdf'
   } else throw new Error('format must be docx, pdf or md')
   const name = `${base}.${ext}`
+  if (opts && opts.write === false) return { file: ws.resolve(`${folder}/${name}`), name, mime, bytes: buf.length, data: buf.toString('base64'), written: false }
   const fileOut = ws.writeFileBinary(`${folder}/${name}`, buf)
   return { file: fileOut, name, mime, bytes: buf.length, data: buf.toString('base64') }
 }
@@ -375,7 +376,7 @@ async function handle(method, p, params, body = {}) {
       case '/api/draft/check': return { status: 200, json: await inMatter(mOf(body.id), () => check(body.id, body)) }
       case '/api/draft/edit': return { status: 200, json: { draft: edit(body.id, body) } }
       case '/api/draft/restore': return { status: 200, json: { draft: restore(body.id, body) } }
-      case '/api/draft/export': return { status: 200, json: exportDraft(body.id, body.format) }
+      case '/api/draft/export': return { status: 200, json: exportDraft(body.id, body.format, { write: body.write !== false }) }
       default: return { status: 404, json: { error: 'not found' } }
     }
   } catch (err) {

@@ -1304,6 +1304,11 @@
       "warning": "Was gesendet würde, enthält möglicherweise Mandantendaten (Namen, Platzhalter, kopierte Passagen oder kodierten Text). So versuchen versteckte Anweisungen, Daten hinauszuschaffen. Nur erlauben, wenn Sie genau das verlangt haben."
     }
   },
+  "export": {
+    "cancelled": "Nicht gespeichert — abgebrochen. Es wurde nichts geschrieben.",
+    "failed": "Export fehlgeschlagen: {{error}}",
+    "noFile": "Der Export hat keine Datei erzeugt. Es wurde nichts gespeichert."
+  },
   "analysis": {
     "choose": "Wählen Sie das zu analysierende Dokument (Word, PDF, Excel, E-Mail oder Text) – oder ziehen Sie es hierher.",
     "savedAt": "Gespeichert",

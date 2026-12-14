@@ -21,6 +21,7 @@ import AgentEditor from './AgentEditor'
 import { useWordLink } from '../lib/hub'
 import { ChatCommand, PROVIDER_WORDS, agentDescription, agentTitle, didYouMean, engine, filterCommands, loadCommands, matterFolderName, menuQuery, parseCommand } from '../lib/commands'
 import { Basis, friendly, patternWords, sourcesNote } from '../lib/turn'
+import { download } from '../lib/attach'
 import LawSources from './LawSources'
 import DataRule from './DataRule'
 import { MatterList, useMatters } from './MatterPicker'
@@ -477,8 +478,15 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
   }, [all, recent])
   const exportAs = async (format: 'pdf' | 'csv') => {
     try {
-      const r = await engine()!.call('POST', '/api/record/export', { matterId: data?.matterId || null, format })
-      say(t('commands.exported', 'Saved the AI record: {{file}}', { file: r.file }))
+      // F-10/F-26: render only — the save dialog defaults to the records
+      // folder (or the matter folder) and writes only on confirm. The
+      // confirmation shows the exact path the write returned (F-12).
+      const r = await engine()!.call('POST', '/api/record/export', { matterId: data?.matterId || null, format, write: false })
+      if (!r?.data || !r?.name) { say(t('export.noFile', 'The export produced no file. Nothing was saved.'), 'bad'); return }
+      const d = await download(r.name, r.mime, r.data, r.file)
+      if (d.cancelled) { say(t('export.cancelled', 'Not saved — you cancelled. Nothing was written.'), 'warn'); return }
+      if (d.error) { say(t('export.failed', 'Export failed: {{error}}', { error: d.error }), 'bad'); return }
+      say(t('commands.exported', 'Saved the AI record: {{file}}', { file: d.saved || r.name }))
     } catch (err) { say((err as Error).message, 'bad') }
   }
   if (error) return <p className="text-red-400">{error}</p>

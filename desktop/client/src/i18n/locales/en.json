@@ -1300,6 +1300,11 @@
     "and": "and",
     "lawFrom": "Law sections come from {{list}}. Check them before relying on the answer."
   },
+  "export": {
+    "cancelled": "Not saved — you cancelled. Nothing was written.",
+    "failed": "Export failed: {{error}}",
+    "noFile": "The export produced no file. Nothing was saved."
+  },
   "analysis": {
     "choose": "Choose the document to analyse (Word, PDF, Excel, e-mail or text) — or drop it here.",
     "savedAt": "Saved",

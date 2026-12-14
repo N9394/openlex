@@ -1640,7 +1640,7 @@ async function handle(req, res) {
       const body = await readBody(req)
       try {
         require('./workspace').setBase(require('./agent-config').load().workspace)
-        return sendJson(res, 200, require('./analysis').exportAnalysis(body.id, body.format))
+        return sendJson(res, 200, require('./analysis').exportAnalysis(body.id, body.format, { write: body.write !== false }))
       } catch (err) { return sendJson(res, 400, { error: err.message }) }
     }
     if (p === '/api/config/local-memory') {

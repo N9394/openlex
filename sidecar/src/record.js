@@ -641,10 +641,14 @@ function toPdf(r, v, opts) {
 }
 
 /**
- * Write the record as a file: in the matter folder, or the "records" folder
- * of the workspace for all matters. titles:false leaves out what was asked.
+ * The record as a file: in the matter folder, or the "records" folder of
+ * the workspace for all matters. titles:false leaves out what was asked.
+ * With write:false nothing is written (F-10/F-26): `file` is the suggested
+ * absolute path and the rendered bytes come back in `data` for the save
+ * dialog, which writes only on confirm. The default writes directly —
+ * the CLI/Word-pane path, where the click/command is the confirmation.
  */
-function exportRecord({ matterId = null, from = null, to = null, left = false, format = 'pdf', titles = true } = {}, now = new Date()) {
+function exportRecord({ matterId = null, from = null, to = null, left = false, format = 'pdf', titles = true, write = true } = {}, now = new Date()) {
   const fmt = String(format || 'pdf').toLowerCase()
   if (!['pdf', 'csv', 'md'].includes(fmt)) throw new Error('format must be pdf, csv or md')
   const opts = { matterId: matterId || null, from: checkDay(from, 'from'), to: checkDay(to, 'to'), left: !!left && left !== '0', titles: titles !== false && titles !== '0' && titles !== 'false' }
@@ -654,7 +658,13 @@ function exportRecord({ matterId = null, from = null, to = null, left = false, f
   const v = verify()
   const ws = require('./workspace')
   const folder = opts.matterId ? ws.matterFolder(require('./workflows').matterLabel(opts.matterId)) : 'records'
-  const rel = `${folder}/ai-record-${stamp(now).replace(/[ :]/g, '-')}.${fmt}`
+  const name = `ai-record-${stamp(now).replace(/[ :]/g, '-')}.${fmt}`
+  const rel = `${folder}/${name}`
+  if (write === false) {
+    const buf = fmt === 'pdf' ? toPdf(r, v, opts) : Buffer.from(fmt === 'csv' ? toCsv(r, v, opts) : toMarkdown(r, v, opts), 'utf8')
+    const mime = fmt === 'pdf' ? 'application/pdf' : fmt === 'csv' ? 'text/csv' : 'text/markdown'
+    return { file: ws.resolve(rel), name, mime, bytes: buf.length, data: buf.toString('base64'), written: false, format: fmt, entries: r.entries.length, verified: v.ok, fingerprint: v.fingerprint }
+  }
   const file = fmt === 'pdf' ? ws.writeFileBinary(rel, toPdf(r, v, opts)) : ws.writeFile(rel, fmt === 'csv' ? toCsv(r, v, opts) : toMarkdown(r, v, opts))
   return { file, format: fmt, entries: r.entries.length, verified: v.ok, fingerprint: v.fingerprint }
 }

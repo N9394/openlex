@@ -530,11 +530,11 @@ function toMarkdown(r) {
   return require('./report').render(report(r), 'md').toString('utf8')
 }
 
-function exportPanel(id, format) {
+function exportPanel(id, format, opts = {}) {
   const r = get(id)
   const fmt = String(format || '').toLowerCase()
   if (!['docx', 'pdf', 'md'].includes(fmt)) throw new Error('format must be docx, pdf or md')
-  return require('./report').save({ report: report(r), format: fmt, matterId: r.matterId, base: `panel-${clip(r.question, 40)}` })
+  return require('./report').save({ report: report(r), format: fmt, matterId: r.matterId, base: `panel-${clip(r.question, 40)}`, write: !opts || opts.write !== false })
 }
 
 /** The local API → { status, json } or null. (The run itself streams: server.js.) */
@@ -544,7 +544,7 @@ async function handle(method, p, params, body = {}) {
     if (method === 'GET' && p === '/api/panel') return { status: 200, json: { panel: get(q('id')) } }
     if (method === 'GET' && p === '/api/panels') return { status: 200, json: { panels: list({ matterId: q('matterId') }), settings: settings(), modes: MODES } }
     if (method === 'POST' && p === '/api/panel/estimate') return { status: 200, json: { estimate: estimate(body) } }
-    if (method === 'POST' && p === '/api/panel/export') return { status: 200, json: exportPanel(body.id, body.format) }
+    if (method === 'POST' && p === '/api/panel/export') return { status: 200, json: exportPanel(body.id, body.format, { write: body.write !== false }) }
     return null
   } catch (err) {
     return { status: 400, json: { error: err.message } }

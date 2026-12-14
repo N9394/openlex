@@ -328,9 +328,9 @@ function reportOf(inv) {
   return { title: `${L.title}: ${inv.question.slice(0, 100)}`, subtitle: `${inv.createdAt.slice(0, 10)} · ${st.documents} documents`, note: L.note, sections, csv }
 }
 
-function exportInvestigation(id, format) {
+function exportInvestigation(id, format, opts = {}) {
   const inv = get(id)
-  return require('./report').save({ report: reportOf(inv), format, matterId: inv.matterId, base: `investigation-${inv.question.slice(0, 40)}` })
+  return require('./report').save({ report: reportOf(inv), format, matterId: inv.matterId, base: `investigation-${inv.question.slice(0, 40)}`, write: !opts || opts.write !== false })
 }
 
 /** A few plain lines (terminal, notification, the conversation's text). */
@@ -361,7 +361,7 @@ function handle(method, p, params, body = {}) {
   try {
     if (method === 'GET' && p === '/api/investigation') return { status: 200, json: { investigation: get(q('id')) } }
     if (method === 'GET' && p === '/api/investigate/presets') return { status: 200, json: { presets: Object.entries(PRESETS).map(([id, t]) => ({ id, ...t })) } }
-    if (method === 'POST' && p === '/api/investigation/export') return { status: 200, json: exportInvestigation(body.id, body.format) }
+    if (method === 'POST' && p === '/api/investigation/export') return { status: 200, json: exportInvestigation(body.id, body.format, { write: body.write !== false }) }
     return null
   } catch (err) { return { status: 400, json: { error: err.message } } }
 }
