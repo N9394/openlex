@@ -36,7 +36,7 @@ const RULES = [
   [/cannot reach the engine|engine is not running|registry is stale|did not start/i, {
     what: 'OpenLex is not running in the background.',
     why: 'It may have stopped or not started yet.',
-    todo: 'Restart this app; if it keeps happening, see the log file.',
+    todo: 'Run `openlex serve` (or restart the desktop app / Word add-in); if it keeps happening, see the log file.',
   }],
   [/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|timed? ?out|network|socket hang up|fetch failed/i, {
     what: 'The AI service could not be reached.',
