@@ -8,6 +8,7 @@ import CommandPalette from './CommandPalette'
 import { initTheme } from '../lib/theme'
 import { needsSetup, setupSkipped } from '../pages/Setup'
 import { useWindowWidth, useWindowHeight, NARROW_APP } from '../lib/viewport'
+import ProvenanceBar from './ProvenanceBar'
 import {
   MessageSquare,
   FolderOpen,
@@ -219,9 +220,12 @@ export default function Layout() {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 min-w-0 min-h-0 overflow-auto">
-        <Outlet />
-      </main>
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-clip">
+        <ProvenanceBar />
+        <main className="flex-1 min-w-0 min-h-0 overflow-auto">
+          <Outlet />
+        </main>
+      </div>
       </div>
     </div>
   )
