@@ -1,6 +1,7 @@
 {
   "errorBoundary": {
     "title": "Something went wrong in this part of the app",
+    "generic": "An unexpected error occurred. This conversation is not changed by it.",
     "next": "What to do next: try again. If it keeps happening, restart the app and open Help — your conversations and documents are kept by the engine on this computer."
   },
   "common": {
@@ -1262,7 +1263,7 @@
       "badKey": "The AI service did not accept your key. Check the key with /model (the gear next to the service).",
       "rate": "The AI service says the account has reached its limit. Try again in a minute, or check your plan.",
       "engine": "OpenLex is not running in the background. Restart this app; if it keeps happening, see the log file.",
-      "network": "The AI service could not be reached. Check the internet connection (or that the firm server is running) and try again.",
+      "network": "Something needed for this answer could not be reached. Check the internet connection (or that the firm server is running), then try again.",
       "noLocal": "No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.",
       "notReady": "The AI is not ready. Check it with /model.",
       "privileged": "This matter is privileged, so its documents stay on this computer. Type /privileged off first if that is really intended.",

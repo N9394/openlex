@@ -46,6 +46,7 @@ test('streaming is visible and stoppable by keyboard, without relying on motion'
   assert.match(tsx, /data-testid="stop-button" aria-keyshortcuts="Escape"/, 'composer stop')
   assert.match(tsx, /data-testid="answer-stop-button" aria-keyshortcuts="Escape"/, 'answer stop (a real button, not a text link)')
   assert.match(tsx, /e\.key !== 'Escape' || e\.defaultPrevented \|\| perm \|\| check \|\| panelSetup/, 'global Esc-stop yields to dialogs and handled keys')
+  assert.match(tsx, /document\.querySelector\('\[role="dialog"\], \[role="alertdialog"\], \[data-testid="palette"\], \[role="listbox"\]'\)/, 'global Esc-stop yields to any open dialog/palette/menu in the DOM, not only Esc targeted inside one')
 })
 
 test('chat and boundary errors use friendly three-part copy, never the raw message', () => {
@@ -62,15 +63,16 @@ test('chat and boundary errors use friendly three-part copy, never the raw messa
   const boundary = read('src/components/ErrorBoundary.tsx')
   assert.match(boundary, /role="alert"/)
   assert.match(boundary, /friendly\(this\.state\.error\)/)
-  assert.ok(!boundary.includes('this.state.error?.message'), 'raw error message is not rendered')
-  assert.ok(en.errorBoundary.title && en.errorBoundary.next, 'en errorBoundary copy')
-  assert.ok(de.errorBoundary.title && de.errorBoundary.next, 'de errorBoundary copy')
+  assert.ok(!/\{\s*this\.state\.error/.test(boundary), 'raw error is never interpolated into the JSX')
+  assert.match(boundary, /plain === clipped/, 'unrecognised errors (friendly() passthrough) fall back to the generic sentence, never the raw line')
+  assert.ok(en.errorBoundary.title && en.errorBoundary.next && en.errorBoundary.generic, 'en errorBoundary copy')
+  assert.ok(de.errorBoundary.title && de.errorBoundary.next && de.errorBoundary.generic, 'de errorBoundary copy')
 })
 
 test('browser fetch failures map to the plain-words network copy', () => {
   const turn = read('src/lib/turn.ts')
   assert.match(turn, /failed to fetch\|load failed/i)
-  assert.match(read('src/pages/Research.tsx'), /a\.act = \{ \.\.\.a\.act, failed: true \}/, 'catch-path errors do not read as "Done" in the summary line')
+  assert.match(read('src/pages/Research.tsx'), /a\.act = \{ \.\.\.a\.act, failed: true, steps: a\.act\.steps\.map\(\(s\) => \(s\.status === 'now' \? \{ \.\.\.s, failed: true \} : s\)\) \}/, 'catch-path errors mark the activity and its current step failed (no "Done" summary, no check on the last step)')
 })
 
 test('command notices carry a symbol (not colour alone) and plain-words errors', () => {
@@ -82,24 +84,37 @@ test('command notices carry a symbol (not colour alone) and plain-words errors',
 
 test('rendered ErrorBoundary fallback: what + plain reason + next step, no raw secret', async () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-eb-'))
-  const entry = path.join(out, 'entry.tsx')
-  fs.writeFileSync(entry, `
-    import { renderToStaticMarkup } from 'react-dom/server'
-    import ErrorBoundary from ${JSON.stringify(path.join(root, 'src/components/ErrorBoundary.tsx'))}
-    export const renderFallback = (msg: string) => {
-      const eb: any = new ErrorBoundary({ children: null } as any)
-      eb.state = { hasError: true, error: new Error(msg) }
-      return renderToStaticMarkup(eb.render())
-    }
-  `)
-  await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'cjs', outfile: path.join(out, 'bundle.cjs'), jsx: 'automatic', nodePaths: [path.join(root, 'node_modules')], logLevel: 'error' })
-  const { renderFallback } = createRequire(import.meta.url)(path.join(out, 'bundle.cjs'))
-  const html = renderFallback('401 invalid key secret-xyz-123')
-  assert.match(html, /role="alert"/)
-  assert.match(html, /Something went wrong in this part of the app/, 'what happened')
-  assert.match(html, /did not accept your key/, 'friendly plain-words reason (turn.err.badKey)')
-  assert.match(html, /What to do next: try again/, 'what to do next')
-  assert.match(html, /Try again/, 'retry action')
-  assert.ok(!html.includes('secret-xyz-123'), 'the raw key/message never reaches the page')
-  assert.ok(!html.includes('401 invalid'), 'the raw status/message is not shown')
+  try {
+    const entry = path.join(out, 'entry.tsx')
+    fs.writeFileSync(entry, `
+      import { renderToStaticMarkup } from 'react-dom/server'
+      import ErrorBoundary from ${JSON.stringify(path.join(root, 'src/components/ErrorBoundary.tsx'))}
+      export { friendly } from ${JSON.stringify(path.join(root, 'src/lib/turn.ts'))}
+      export const renderFallback = (msg: string) => {
+        const eb: any = new ErrorBoundary({ children: null } as any)
+        eb.state = { hasError: true, error: new Error(msg) }
+        return renderToStaticMarkup(eb.render())
+      }
+    `)
+    await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'cjs', outfile: path.join(out, 'bundle.cjs'), jsx: 'automatic', nodePaths: [path.join(root, 'node_modules')], logLevel: 'error' })
+    const { renderFallback, friendly } = createRequire(import.meta.url)(path.join(out, 'bundle.cjs'))
+    const html = renderFallback('401 invalid key secret-xyz-123')
+    assert.match(html, /role="alert"/)
+    assert.match(html, /Something went wrong in this part of the app/, 'what happened')
+    assert.match(html, /did not accept your key/, 'friendly plain-words reason (turn.err.badKey)')
+    assert.match(html, /What to do next: try again/, 'what to do next')
+    assert.match(html, /Try again/, 'retry action')
+    assert.ok(!html.includes('secret-xyz-123'), 'the raw key/message never reaches the page')
+    assert.ok(!html.includes('401 invalid'), 'the raw status/message is not shown')
+    // An error friendly() does not recognise must not leak its raw first
+    // line through the boundary fallback either: generic sentence instead.
+    const unknown = renderFallback('Cannot read properties of undefined (reading secret-token-999)')
+    assert.match(unknown, /An unexpected error occurred/, 'unrecognised errors get the generic reason')
+    assert.ok(!unknown.includes('secret-token-999'), 'unrecognised raw message never reaches the page')
+    assert.ok(!unknown.includes('Cannot read properties'), 'no raw TypeError text in the boundary')
+    // Behavioural pin for the fetch-failure mapping (not just the regex).
+    assert.match(friendly(new Error('Failed to fetch')), /could not be reached/, 'browser fetch failures map to the network copy')
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true })
+  }
 })

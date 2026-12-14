@@ -166,6 +166,7 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
         await page.getByRole('button', { name: /New conversation/ }).click({ timeout: 10000 })
         await page.waitForSelector('[data-testid=empty-setup-cta]', { timeout: 15000 })
       }
+      let delayingChat = null, abortingChat = null
       try {
         await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(300)
         await newConversation()
@@ -175,7 +176,7 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
         await checkAt(page, `${where0}/empty`)
         await shot(page, tag, '05-chat-empty-ctas')
 
-        const delayingChat = async (route) => { await new Promise((r) => setTimeout(r, 6000)); await route.continue().catch(() => {}) }
+        delayingChat = async (route) => { await new Promise((r) => setTimeout(r, 20000)); await route.continue().catch(() => {}) }
         await page.route('**/__engine/api/chat', delayingChat)
         await page.fill('[data-testid=question]', 'Is a two-year non-compete enforceable?')
         await page.keyboard.press('Enter')
@@ -189,11 +190,23 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
         await page.emulateMedia({ reducedMotion: 'reduce' })
         await page.waitForTimeout(150)
         const motionReduced = await page.evaluate(() => { const d = document.querySelector('[data-testid=streaming-status] span'); return d ? getComputedStyle(d).animationName : 'missing' })
+        if (motion !== 'pulse') fail(where0, `status dot does not animate with motion allowed (animation-name=${motion})`)
         if (motionReduced !== 'none') fail(where0, `status dot still animates under reduced motion (animation-name=${motionReduced})`)
-        else ok(where0, `reduced motion: status dot animation off (was "${motion}" with motion allowed)`)
+        else ok(where0, `reduced motion: status dot animation off (pulse with motion allowed)`)
         await shot(page, tag, '08-chat-streaming-reduced-motion')
         await page.emulateMedia({ reducedMotion: 'no-preference' })
-        await page.focus('[data-testid=question]')
+        // Esc closes the topmost layer only: with the command palette open,
+        // Esc must close the palette and NOT stop the streaming answer.
+        await openPalette(page)
+        await page.keyboard.press('Escape')
+        const paletteGone = await page.locator('[data-testid=palette]').waitFor({ state: 'hidden', timeout: 5000 }).then(() => true).catch(() => false)
+        const stillStreaming = await page.locator('[data-testid=streaming-status]').isVisible().catch(() => false)
+        if (paletteGone && stillStreaming) ok(where0, 'Esc with palette open closes the palette only (answer keeps streaming)')
+        else fail(where0, `Esc with palette open: paletteGone=${paletteGone} stillStreaming=${stillStreaming}`)
+        await page.waitForTimeout(300)
+        // Stop from the keyboard with focus OUTSIDE the question field:
+        // this exercises the page-level Esc handler, not the textarea one.
+        await page.evaluate(() => (document.activeElement)?.blur())
         await page.keyboard.press('Escape')
         try {
           await page.waitForSelector('text=Stopped by you', { timeout: 8000 })
@@ -204,7 +217,7 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
         await resetChat(page, WEB_PORT).catch(() => fail(where0, 'resetChat failed'))
         await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(300)
         await newConversation()
-        const abortingChat = async (route) => { await route.abort('connectionfailed') }
+        abortingChat = async (route) => { await route.abort('connectionfailed') }
         await page.route('**/__engine/api/chat', abortingChat)
         await page.fill('[data-testid=question]', 'Is a two-year non-compete enforceable?')
         await page.keyboard.press('Enter')
@@ -212,7 +225,7 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
         try {
           await page.waitForSelector('[data-testid=chat-error]', { timeout: 15000 })
           const errText = await page.locator('[data-testid=chat-error]').innerText()
-          if (/could not be written/.test(errText) && /What to do next/.test(errText)) ok(where0, 'chat error: three-part copy (what / why / next)')
+          if (/could not be written/.test(errText) && /could not be reached/.test(errText) && /What to do next/.test(errText)) ok(where0, 'chat error: three-part copy (what / why / next)')
           else fail(where0, `chat error copy incomplete: ${errText.slice(0, 120)}`)
           await shot(page, tag, '07-chat-error')
           await checkAt(page, `${where0}/error`)
@@ -227,6 +240,12 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
         for (let i = errors.length - 1; i >= 0; i--) if (errors[i].includes('ERR_CONNECTION_FAILED')) errors.splice(i, 1)
       } catch (e) {
         fail(where0, `chat-states step failed: ${String(e.message).split('\n')[0]}`)
+      } finally {
+        // Never leak a delayed/aborting route or reduced-motion emulation
+        // into the later audit legs if this block throws mid-way.
+        if (delayingChat) await page.unroute('**/__engine/api/chat', delayingChat).catch(() => {})
+        if (abortingChat) await page.unroute('**/__engine/api/chat', abortingChat).catch(() => {})
+        await page.emulateMedia({ reducedMotion: 'no-preference' }).catch(() => {})
       }
     }
 

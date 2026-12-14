@@ -1,6 +1,7 @@
 {
   "errorBoundary": {
     "title": "In diesem Teil der App ist etwas schiefgelaufen",
+    "generic": "Ein unerwarteter Fehler ist aufgetreten. Dieses Gespräch wird dadurch nicht verändert.",
     "next": "Nächster Schritt: Erneut versuchen. Bleibt es bestehen, starten Sie die App neu und öffnen Sie die Hilfe — Gespräche und Dokumente werden von der Engine auf diesem Computer aufbewahrt."
   },
   "common": {
@@ -1262,7 +1263,7 @@
       "badKey": "Der KI-Dienst hat Ihren Schlüssel nicht angenommen. Prüfen Sie den Schlüssel mit /model (Zahnrad neben dem Dienst).",
       "rate": "Der KI-Dienst meldet, dass das Konto sein Limit erreicht hat. Versuchen Sie es in einer Minute erneut oder prüfen Sie Ihren Tarif.",
       "engine": "OpenLex läuft nicht im Hintergrund. Starten Sie diese App neu; wenn das Problem bleibt, sehen Sie in der Protokolldatei nach.",
-      "network": "Der KI-Dienst ist nicht erreichbar. Prüfen Sie die Internetverbindung (oder ob der Kanzleiserver läuft) und versuchen Sie es erneut.",
+      "network": "Etwas, das für diese Antwort nötig ist, konnte nicht erreicht werden. Prüfen Sie die Internetverbindung (oder ob der Kanzleiserver läuft) und versuchen Sie es erneut.",
       "noLocal": "Auf diesem Computer ist noch kein KI-Modell installiert. Laden Sie eines mit /model herunter (Auf diesem Computer) oder nutzen Sie einen Cloud-Dienst.",
       "notReady": "Die KI ist nicht bereit. Prüfen Sie sie mit /model.",
       "privileged": "Diese Akte ist als vertraulich gekennzeichnet; ihre Dokumente bleiben daher auf diesem Computer. Geben Sie zuerst /privileged off ein, falls das wirklich beabsichtigt ist.",

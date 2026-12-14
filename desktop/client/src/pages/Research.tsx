@@ -445,7 +445,7 @@ export default function Research() {
       stopped = !!r?.stopped
     } catch (err) {
       failed = true
-      patch((a) => { a.error = friendly(err); if (a.act) a.act = { ...a.act, failed: true } })
+      patch((a) => { a.error = friendly(err); if (a.act) a.act = { ...a.act, failed: true, steps: a.act.steps.map((s) => (s.status === 'now' ? { ...s, failed: true } : s)) } })
     }
     flush()
     patch((a) => {
@@ -465,13 +465,17 @@ export default function Research() {
   const stop = () => { if (running) engine()?.stop?.(running) }
 
   // Esc stops a running answer from anywhere on this page (P1-3 keyboard stop),
-  // except when a dialog owns Esc (permission/redaction/panel setup, any open
-  // dialog) or the field/menu already handled it (defaultPrevented).
+  // except when something above owns Esc: a permission/redaction/panel dialog,
+  // any open dialog, the command palette or the "/" menu — the topmost layer
+  // closes first, the answer is not stopped as well. Guard on what is open in
+  // the DOM (registration order alone is not enough: dialog handlers are
+  // bubble-phase and may run after this one), or when the key was already
+  // handled (defaultPrevented, e.g. Esc in the question field).
   useEffect(() => {
     if (!running) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || perm || check || panelSetup) return
-      if ((e.target as HTMLElement | null)?.closest?.('[role="dialog"], [role="alertdialog"]')) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-testid="palette"], [role="listbox"]')) return
       e.preventDefault()
       stop()
     }
@@ -594,7 +598,7 @@ export default function Research() {
       }, streamId)
       stopped = !!r?.stopped
     } catch (err) {
-      patch((a) => { a.error = friendly(err); if (a.act) a.act = { ...a.act, failed: true } })
+      patch((a) => { a.error = friendly(err); if (a.act) a.act = { ...a.act, failed: true, steps: a.act.steps.map((s) => (s.status === 'now' ? { ...s, failed: true } : s)) } })
     }
     patch((a) => {
       a.act = endActivity(a.act!, Date.now(), stopped)
