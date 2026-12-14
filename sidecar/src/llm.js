@@ -89,7 +89,7 @@ async function prepare(p, kind) {
   const decision = policy.check(p, matter)
   if (!decision.allowed) {
     policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason: decision.reason })
-    const err = new Error(`Blocked by data policy: ${decision.reason}. Change it in Settings → Data policy (or "openlex policy"), or switch to a local model.`)
+    const err = new Error(`Blocked by data policy: ${decision.reason}. Change it in Settings › Data policy (or "openlex policy"), or switch to a local model.`)
     err.code = 'POLICY_BLOCKED'
     throw err
   }
@@ -100,7 +100,7 @@ async function prepare(p, kind) {
     const e = new Error(blocked.en); e.code = 'MODEL_BLOCKED'; e.de = blocked.de; throw e
   }
   const key = await secrets.getKey(p.id)
-  if (p.needsKey && !key) { const e = new Error(`${p.label}: no API key set (Settings → Model provider)`); e.code = 'NO_KEY'; throw e }
+  if (p.needsKey && !key) { const e = new Error(`${p.label}: no API key set (Settings › Model provider)`); e.code = 'NO_KEY'; throw e }
   // The monthly limit for online AI (spend.js): stop before anything is sent.
   try { require('./spend').check(p) } catch (err) {
     policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason: 'monthly spending limit reached' })
@@ -250,7 +250,7 @@ async function testProvider(id) {
     return { ok: r.ok, sample: r.models?.[0] || null, error: r.error || null }
   }
   const key = await secrets.getKey(p.id)
-  if (p.needsKey && !key) { const e = new Error(`${p.label}: no API key set (Settings → Model provider)`); e.code = 'NO_KEY'; throw e }
+  if (p.needsKey && !key) { const e = new Error(`${p.label}: no API key set (Settings › Model provider)`); e.code = 'NO_KEY'; throw e }
   const adapter = ADAPTERS[p.kind]
   if (!adapter) throw new Error(`provider kind not supported: ${p.kind}`)
   try {

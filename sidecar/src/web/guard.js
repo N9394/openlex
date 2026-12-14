@@ -107,7 +107,7 @@ function checkWeb(host, call) {
   const matter = policy.currentMatter()
   const decision = policy.check({ id: 'web', local: false }, matter)
   policy.audit({ provider: 'web', model: host, matter, call, decision: decision.allowed ? 'allowed' : 'blocked', ...(decision.allowed ? {} : { reason: decision.reason }) })
-  return decision.allowed ? null : `BLOCKED by data policy: ${decision.reason}. Web access needs "web" allowed in Settings → Data policy.`
+  return decision.allowed ? null : `BLOCKED by data policy: ${decision.reason}. Web access needs "web" allowed in Settings › Data policy.`
 }
 
 /** Firm hooks at the before_web decision point (hooks.js). Returns null when allowed, else a message. */

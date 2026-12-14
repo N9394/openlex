@@ -13,7 +13,7 @@ const { normalizeMessages, httpError, sseEvents, timeoutSignal } = require('./co
 const native = require('./native_tools')
 
 function endpoint(p) {
-  if (!p.baseUrl) throw new Error(`${p.label}: no endpoint URL configured (Settings → Model provider)`)
+  if (!p.baseUrl) throw new Error(`${p.label}: no endpoint URL configured (Settings › Model provider)`)
   if (p.kind === 'azure') {
     return `${p.baseUrl}/chat/completions?api-version=${encodeURIComponent(p.apiVersion || '2024-10-21')}`
   }

@@ -46,7 +46,7 @@ function buildBody(p, messages, opts, stream) {
 }
 
 async function post(p, key, body, opts) {
-  if (!key) throw new Error(`${p.label}: no API key configured (Settings → Model provider)`)
+  if (!key) throw new Error(`${p.label}: no API key configured (Settings › Model provider)`)
   // Vertex AI supplies its own URL (rawPredict / streamRawPredict) and an
   // OAuth bearer token instead of an Anthropic API key.
   const url = p.vertex ? p.vertex.url(body.stream) : `${p.baseUrl}/v1/messages`

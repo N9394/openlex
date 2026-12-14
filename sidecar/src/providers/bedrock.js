@@ -57,7 +57,7 @@ function sigv4({ method, url, body, region, creds, now = new Date(), service = '
 function endpoint(p) {
   const region = p.region || 'eu-central-1'
   const base = p.baseUrl || `https://bedrock-runtime.${region}.amazonaws.com`
-  if (!p.model) throw new Error(`${p.label}: no model id configured (Settings → Model provider)`)
+  if (!p.model) throw new Error(`${p.label}: no model id configured (Settings › Model provider)`)
   return { url: `${base}/model/${encodeURIComponent(p.model)}/converse`, region }
 }
 
@@ -81,7 +81,7 @@ function buildBody(p, messages, opts) {
 }
 
 async function complete(p, key, messages, opts = {}) {
-  if (!key) throw new Error(`${p.label}: no AWS credentials set (Settings → Model provider)`)
+  if (!key) throw new Error(`${p.label}: no AWS credentials set (Settings › Model provider)`)
   const { url, region } = endpoint(p)
   const body = JSON.stringify(buildBody(p, messages, opts))
   const creds = parseCreds(key)

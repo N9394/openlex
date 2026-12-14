@@ -1605,6 +1605,38 @@ test('error words: Settings crumb is › in Unicode and plain ASCII in the error
       assert.ok(line.includes('Settings ›'), `${t}: explain line names Settings with the crumb: "${line}"`)
       assert.ok(!line.includes('→'), `${t}: no literal arrow in explain line`)
     }
+    // Engine sources build the strings friendly() explains (llm.js NO_KEY,
+    // server.js SSE, ...): shipped shape carries ›, the rules still fire,
+    // and no → rides along in parts/details.
+    const noKeyParts = binFriendly.errorParts('Claude: no API key set (Settings › Model provider)')
+    assert.strictEqual(noKeyParts.todo, 'Add it in Settings › Which AI.')
+    assert.ok(noKeyParts.details.includes('Settings › Model provider'), `llm NO_KEY details: "${noKeyParts.details}"`)
+    assert.ok(!JSON.stringify(noKeyParts).includes('→'), 'llm NO_KEY parts arrow-free')
+    const sse = 'local engine unavailable: model not installed — run setup to download lotus-x (Settings › Download model) — Settings › Download model, then retry'
+    assert.ok(!JSON.stringify(api.errorParts(sse)).includes('→'), 'SSE-shaped parts arrow-free')
+    assert.ok(!api.friendly(sse).includes('→'), 'SSE-shaped friendly line arrow-free')
+    // Source census over all of sidecar/src: every remaining
+    // 'Settings →' / 'Einstellungen →' sits on a comment line.
+    // (Single-line forms only — a breadcrumb split across lines or
+    // built by concatenation is outside this census.)
+    const srcRoot = path.join(__dirname, '..', 'src')
+    const srcFiles = []
+    const walkSrc = (dir) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name)
+        if (e.isDirectory()) walkSrc(p)
+        else if (e.name.endsWith('.js')) srcFiles.push(p)
+      }
+    }
+    walkSrc(srcRoot)
+    for (const file of srcFiles) {
+      const rel = path.relative(path.join(__dirname, '..'), file)
+      fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+        if (!line.includes('Settings →') && !line.includes('Einstellungen →')) return
+        const s = line.trimStart()
+        assert.ok(s.startsWith('//') || s.startsWith('*') || s.startsWith('/*'), `${rel}:${i + 1}: Settings arrow only in comments: "${line.trim()}"`)
+      })
+    }
     // Untouched by the ASCII look: identity.
     assert.strictEqual(theme.asciiText('a → b › c ↑↓'), 'a → b › c ↑↓')
     // The plain CLI seam: --ascii sets OPENLEX_ASCII=1, read at call time.

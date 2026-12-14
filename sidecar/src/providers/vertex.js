@@ -63,7 +63,7 @@ async function accessToken(key, opts = {}) {
     token = await new Promise((resolve, reject) => {
       // Windows: gcloud is gcloud.cmd, which Node only runs through the shell (fixed arguments).
       execFile('gcloud', ['auth', 'print-access-token'], { timeout: 20000, windowsHide: true, shell: process.platform === 'win32' }, (err, out) => {
-        if (err) return reject(new Error('Vertex AI: no service-account key stored and `gcloud auth print-access-token` failed — run `gcloud auth login` or add a key in Settings → Model provider'))
+        if (err) return reject(new Error('Vertex AI: no service-account key stored and `gcloud auth print-access-token` failed — run `gcloud auth login` or add a key in Settings › Model provider'))
         resolve(String(out).trim())
       })
     })
@@ -81,7 +81,7 @@ function host(region) {
 
 /** Provider descriptor in the shape anthropic.js / openai.js expect. */
 function target(p, key) {
-  if (!p.project) throw new Error(`${p.label}: no GCP project id configured (Settings → Model provider)`)
+  if (!p.project) throw new Error(`${p.label}: no GCP project id configured (Settings › Model provider)`)
   if (!p.model) throw new Error(`${p.label}: no model configured`)
   const region = p.region || 'europe-west1'
   const root = `${p.baseUrl || host(region)}/v1/projects/${encodeURIComponent(p.project)}/locations/${region}`
