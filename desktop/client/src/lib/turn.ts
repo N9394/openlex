@@ -144,7 +144,7 @@ export function applyEvent(act: Activity, ev: any, now = Date.now(), health?: Fr
       if (ev.online && ev.onlineTo && !a.online.includes(ev.onlineTo)) a.online.push(ev.onlineTo)
       const c = ev.detail && ev.detail.clause
       if (c && !a.clauses.some((x) => x.index === c.index && x.heading === c.heading)) a.clauses.push({ index: c.index, heading: c.heading || '' })
-      push(a, text, now, { ...(ev.failed ? { failed: true } : {}), ...(ev.kind === 'writing' || ev.kind === 'retry' ? { phase: 'writing' } : {}) })
+      push(a, text, now, { ...(ev.failed || ev.kind === 'tool_failed' ? { failed: true } : {}), ...(ev.kind === 'writing' || ev.kind === 'retry' ? { phase: 'writing' } : {}) })
       return a
     }
     case 'text': {
@@ -213,11 +213,17 @@ export function judgeLine(act: Pick<Activity, 'judge'> | null | undefined) {
   return j.reason === 'off' ? tr('judgeOff', 'not double-checked (switched off in Settings)') : tr('judgeNothing', 'not double-checked (no sources to check against)')
 }
 
-/** The one line after an answer: "✓ Done in 12 s · 6 steps · checked by a second pass". */
-export function summaryLine(act: Activity) {
+/** The one line after an answer: "✓ Done in 12 s · 6 steps · checked by a second pass".
+ *  With `findings` (an analyse turn): "Fertig/Done" only when findings were
+ *  actually rendered (count > 0, shown in the line); a zero-findings run
+ *  reads as ended early, never as finished (F-06). */
+export function summaryLine(act: Activity, findings?: number) {
   const took = duration((act.endedAt || act.startedAt) - act.startedAt)
   const j = judgeLine(act)
-  return act.stopped ? `⏹ ${tr('stoppedAfter', 'Stopped after {{took}}', { took })}` : act.failed ? `! ${tr('endedEarly', 'Ended early after {{took}}', { took })}` : `✓ ${tr('doneIn', 'Done in {{took}}', { took })} · ${tr('steps', '{{count}} steps', { count: act.steps.length })}${j ? ` · ${j}` : ''}`
+  if (act.stopped) return `⏹ ${tr('stoppedAfter', 'Stopped after {{took}}', { took })}`
+  if (act.failed || findings === 0) return `! ${tr('endedEarly', 'Ended early after {{took}}', { took })}`
+  const found = findings !== undefined ? ` · ${tr('analysesCount', '{{count}} analyses', { count: findings })}` : ''
+  return `✓ ${tr('doneIn', 'Done in {{took}}', { took })} · ${tr('steps', '{{count}} steps', { count: act.steps.length })}${found}${j ? ` · ${j}` : ''}`
 }
 
 /** The Stop explained: what was kept, and that nothing more is sent. */

@@ -618,6 +618,7 @@ export default function Research() {
     setNow(t0)
     const patch = (fn: (a: Message) => void) => setMessages((m) => m.map((x) => { if (x.id !== aid) return x; const c = { ...x }; fn(c); return c }))
     let stopped = false
+    let analysesSeen = 0
     try {
       const r = await e.stream('/api/analyse', {
         message, sessionId: sid, interactive: true,
@@ -627,23 +628,35 @@ export default function Research() {
       }, (ev) => {
         const at = Date.now()
         patch((a) => { a.act = applyEvent(a.act!, ev, at, modelHealthRef.current) })
-        if (ev.type === 'analysis') patch((a) => { a.analyses = [...(a.analyses || []), ev.analysis] })
+        if (ev.type === 'analysis') { analysesSeen++; patch((a) => { a.analyses = [...(a.analyses || []), ev.analysis] }) }
         else if (ev.type === 'step' && ev.step === 'plan') patch((a) => { a.reading = ev.plain })
         else if (ev.type === 'error' && !ev.recoverable) patch((a) => failLine(a, ev.message))
         else if (ev.type === 'permission') setPerm(ev)
       }, streamId)
       stopped = !!r?.stopped
     } catch (err) {
-      patch((a) => failLine(a, err))
+      // A thrown stream error must fail the activity too — otherwise the
+      // steps all read done and the summary claims "Done" (F-06).
+      const rawMsg = err instanceof Error ? err.message : String(err)
+      patch((a) => { if (!a.error) a.act = applyEvent(a.act!, { type: 'error', message: rawMsg }, Date.now(), modelHealthRef.current); if (!a.error) failLine(a, err); else a.error = a.error || friendly(err, modelHealthRef.current) })
     }
     patch((a) => {
+      // No findings rendered and no error seen ⇒ the run failed quietly:
+      // say so on the same error surface as chat, and fail the activity.
+      if (!stopped && !(a.analyses || []).length && !a.error) {
+        const msg = t('analysis.noFindings', 'The analysis produced no findings — the model gave no usable answer. Nothing was written.')
+        a.act = applyEvent(a.act!, { type: 'error', message: msg }, Date.now(), modelHealthRef.current)
+        a.error = friendly(msg, modelHealthRef.current)
+      }
       a.act = endActivity(a.act!, Date.now(), stopped)
       if (stopped) a.stopNote = stopSentence(a.act)
     })
     setPerm(null)
     setRunning(null)
     loadList(matterId)
-    try { (window as any).lexvault?.notify?.('OpenLex', t('chat.analysisReady', 'The document analysis is ready — click to view.')) } catch { /* optional */ }
+    if (analysesSeen > 0) {
+      try { (window as any).lexvault?.notify?.('OpenLex', t('chat.analysisReady', 'The document analysis is ready — click to view.')) } catch { /* optional */ }
+    }
   }
 
   const copy = async (m: Message) => {
@@ -996,7 +1009,7 @@ function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, 
           {!running && act && !m.stored && (
             <div className="text-xs text-antique">
               <button type="button" onClick={toggleSteps} className="inline-flex items-center gap-1 py-1 hover:text-cream" aria-expanded={openSteps}>
-                {summaryLine(act)} {openSteps ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                {summaryLine(act, m.analyses || m.analysisIds ? (m.analyses?.length || 0) + (m.analysisIds?.length || 0) : undefined)} {openSteps ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
               </button>
               {openSteps && (
                 <ol className="mt-1 ml-1 space-y-0.5">

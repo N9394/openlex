@@ -660,14 +660,16 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         let input
         if (args.file) input = { file: String(args.file) }
         else {
-          if (!String(doc?.text || '').trim()) return { output: 'ERROR: no open document — pass file (a document in the matter folders)' }
+          if (!String(doc?.text || '').trim()) throw new Error('no open document — pass file (a document in the matter folders)')
           const bound = require('./matters').forDoc(doc.docId)?.docs?.find((d) => d.docId === doc.docId)
           input = { text: doc.text, name: bound?.title || 'Word document' }
         }
         const r = await an.runAnalyse({ matterId, ...input, strict: true }) // the model names the file: only the matter's places
         return { output: `ANALYSIS (verified quotes only; the lawyer can open the full report):\n${r.summary}\n\nSaved: ${r.files.join(', ')}` }
       } catch (e) {
-        return { output: `ERROR: ${e.message}` }
+        // Rethrow so the agent loop marks a failed step (tool_failed) —
+        // returning an ERROR string alone let the panel read "Done" (F-06).
+        throw e
       }
     }
 

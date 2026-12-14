@@ -1608,8 +1608,6 @@ async function handle(req, res) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       let folderDir
       try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
-      const ready = await engineReady()
-      if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       const matterId = body.matterId || null
@@ -1634,12 +1632,28 @@ async function handle(req, res) {
         sendSse(res, e)
       }
       const steps = require('./analysis').stepWords
+      // The record starts before the engine check so a dead engine lands
+      // in it as failed — panel and KI-Protokoll must agree (F-06).
+      const ready = await engineReady()
+      if (!ready?.ok) {
+        const msg = `model unavailable: ${ready.reason}`
+        out({ type: 'error', message: msg })
+        rec.finish({ error: msg })
+        return res.end()
+      }
       try {
         const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterId, () => require('./analysis').runAnalyse({
           matterId, attachments, files, text: body.text, name: body.name, focus: body.focus, signal: ac.signal,
           onProgress: (ev) => out({ type: 'step', kind: 'analyse', plain: steps(ev), ...ev }),
         })))))))
         for (const a of r.analyses) out({ type: 'analysis', analysis: a })
+        // Zero analyses rendered ⇒ honest failure, never a bare `done` (F-06).
+        if (!r.analyses.length && !ac.signal.aborted) {
+          const msg = 'The analysis produced no findings — the model gave no usable answer. No report was written.'
+          out({ type: 'error', message: msg })
+          rec.finish({ error: msg })
+          return res.end()
+        }
         const text = r.analyses.map((a) => require('./analysis').brief(a)).join('\n\n')
         if (body.sessionId && r.analyses.length) {
           const { Session } = require('./session')
@@ -1648,8 +1662,10 @@ async function handle(req, res) {
         out({ type: 'done', stopped: ac.signal.aborted, files: r.files, stats: r.stats })
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
       } catch (err) {
-        out({ type: 'error', message: err.message })
-        rec.finish({ error: err.message })
+        // User stop mid-analysis is 'stopped' in panel and record alike —
+        // never reclassify it as a failure (F-06 review major).
+        if (ac.signal.aborted) rec.finish({ aborted: true })
+        else { out({ type: 'error', message: err.message }); rec.finish({ error: err.message }) }
       }
       return res.end()
     }

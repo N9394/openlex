@@ -1196,6 +1196,7 @@
     "stoppedAfter": "Angehalten nach {{took}}",
     "endedEarly": "Vorzeitig beendet nach {{took}}",
     "doneIn": "Fertig in {{took}}",
+    "analysesCount": "{{count}} Analysen",
     "answerSoFar": "die bisherige Antwort ({{words}})",
     "stoppedByYou": "Von Ihnen angehalten.",
     "kept": "Erhalten: {{list}}.",
@@ -1326,6 +1327,7 @@
   },
   "analysis": {
     "choose": "Wählen Sie das zu analysierende Dokument (Word, PDF, Excel, E-Mail oder Text) – oder ziehen Sie es hierher.",
+    "noFindings": "Die Analyse hat keine Befunde ergeben — das Modell hat keine verwertbare Antwort gegeben. Es wurde nichts geschrieben.",
     "savedAt": "Gespeichert",
     "savedIn": "Auch im Aktenordner gespeichert",
     "show": "anzeigen",
