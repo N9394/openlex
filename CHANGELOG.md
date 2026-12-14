@@ -5,6 +5,7 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Fixed
+- **Desktop app: programmatic smooth scrolling now honours reduced motion too.** The CSS reduced-motion rules cannot reach `scrollIntoView({behavior: 'smooth'})` jumps (investigate results, document risk/clause jump links, redaction-check and analysis-card focus moves); those now go through one helper that asks for instant scrolling when the operating system says "reduce motion", and keeps smooth scrolling otherwise.
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
 
 ### Security

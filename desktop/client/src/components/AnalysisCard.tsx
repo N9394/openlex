@@ -10,6 +10,7 @@ import { BookOpen, ChevronDown, ChevronUp, Download, FileSpreadsheet, FileText, 
 import { engine } from '../lib/commands'
 import { download, findQuote } from '../lib/attach'
 import { clip, friendly } from '../lib/turn'
+import { scrollBehavior } from '../lib/scroll'
 import i18n, { languageName } from '../i18n'
 
 type Level = 'high' | 'medium' | 'low'
@@ -221,7 +222,7 @@ function DocumentReader({ attachmentId, analysis, onClose }: { attachmentId: str
 
   useEffect(() => {
     if (focus === null) return
-    boxRef.current?.querySelector(`[data-mark="${focus}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    boxRef.current?.querySelector(`[data-mark="${focus}"]`)?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
   }, [focus])
 
   const pieces: React.ReactNode[] = []
