@@ -183,10 +183,10 @@ function ItemView({ item, onChanged, onDeleted, openChat }: { item: Item; onChan
     <div className="rounded-card border border-tobacco bg-leather p-4 space-y-3" data-testid="saved-view">
       <div className="flex items-start justify-between gap-3">
         {editing ? <input value={title} onChange={(e) => setTitle(e.target.value)} className="input flex-1 !py-1.5" /> : <h2 className="font-serif text-xl text-parchment">{item.title}</h2>}
-        <div className="flex gap-2 shrink-0 text-antique">
-          <button type="button" onClick={() => patch({ favorite: !item.favorite })} title={t('saved.favorite', 'Favourite')} className="hover:text-accent"><Star size={16} fill={item.favorite ? 'currentColor' : 'none'} /></button>
-          <button type="button" onClick={copy} title={t('saved.copy', 'Copy the text')} className="hover:text-cream"><Copy size={16} /></button>
-          <button type="button" onClick={remove} title={t('saved.delete', 'Delete')} className="hover:text-red-400"><Trash2 size={16} /></button>
+        <div className="flex gap-1 shrink-0 text-antique">
+          <button type="button" onClick={() => patch({ favorite: !item.favorite })} title={t('saved.favorite', 'Favourite')} aria-label={t('saved.favorite', 'Favourite')} className="p-1 min-w-[24px] min-h-[24px] inline-flex items-center justify-center hover:text-accent"><Star size={16} fill={item.favorite ? 'currentColor' : 'none'} /></button>
+          <button type="button" onClick={copy} title={t('saved.copy', 'Copy the text')} aria-label={t('saved.copy', 'Copy the text')} className="p-1 min-w-[24px] min-h-[24px] inline-flex items-center justify-center hover:text-cream"><Copy size={16} /></button>
+          <button type="button" onClick={remove} title={t('saved.delete', 'Delete')} aria-label={t('saved.delete', 'Delete')} className="p-1 min-w-[24px] min-h-[24px] inline-flex items-center justify-center hover:text-red-400"><Trash2 size={16} /></button>
         </div>
       </div>
       <div className="text-xs text-antique">{t(`saved.kind.${item.kind}`, item.kind)} · {new Date(item.createdAt).toLocaleString(i18n.language || undefined, { dateStyle: 'short', timeStyle: 'short' })}{item.tags.length && !editing ? ` · ${item.tags.map((g) => `#${g}`).join(' ')}` : ''}</div>

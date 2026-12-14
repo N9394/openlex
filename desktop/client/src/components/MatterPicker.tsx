@@ -32,6 +32,8 @@ export const mattersBridge = (): MattersBridge | null =>
 export const matterName = (m: Matter) => `${m.number ? `${m.number} · ` : ''}${m.title}`
 
 /** The matters and the active one, kept fresh (Word, /matter, the palette). */
+const LAST_MATTER_KEY = 'openlex:lastMatterId'
+
 export function useMatters() {
   const [matters, setMatters] = useState<Matter[]>([])
   const [active, setActive] = useState<string>('')
@@ -40,8 +42,20 @@ export function useMatters() {
     if (!b) return
     try {
       const r = await b.list()
-      setMatters(r.matters || [])
-      setActive(r.active || '')
+      const list = r.matters || []
+      setMatters(list)
+      let next = r.active || ''
+      if (!next) {
+        try {
+          const last = localStorage.getItem(LAST_MATTER_KEY) || ''
+          if (last && list.some((m: Matter) => m.id === last)) {
+            next = last
+            await b.setActive(last)
+          }
+        } catch { /* ignore */ }
+      }
+      if (next) { try { localStorage.setItem(LAST_MATTER_KEY, next) } catch { /* ignore */ } }
+      setActive(next)
     } catch { /* engine not ready */ }
   }, [])
   useEffect(() => {
@@ -52,6 +66,7 @@ export function useMatters() {
   }, [refresh])
   const choose = useCallback(async (id: string | null) => {
     setActive(id || '')
+    try { if (id) localStorage.setItem(LAST_MATTER_KEY, id); else localStorage.removeItem(LAST_MATTER_KEY) } catch { /* ignore */ }
     await mattersBridge()?.setActive(id)
     window.dispatchEvent(new CustomEvent('openlex:matter-changed'))
   }, [])

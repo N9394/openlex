@@ -16,6 +16,8 @@ function paint() {
   const dark = p === 'dark' || (p === 'system' && !!media()?.matches)
   document.documentElement.classList.toggle('dark', dark)
   document.documentElement.style.fontSize = { s: '14px', m: '16px', l: '18px' }[textSize()]
+  // Keep the Windows title-bar overlay legible in both themes.
+  try { (window as any).lexvault?.setTitleBarTheme?.({ dark }) } catch { /* web */ }
 }
 
 export function setThemePref(p: ThemePref) { set('theme', p); paint() }
