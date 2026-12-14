@@ -179,7 +179,8 @@ function checkFiles(resources, arch) {
   const noOnnx = fs.existsSync(path.join(resources, 'engine/onnx-runtime.json'))
   const onnx = noOnnx ? ['engine/onnx-runtime.json'] : [`${ortBin}/onnxruntime_binding.node`, 'engine/node_modules/onnxruntime-common/package.json', 'engine/node_modules/@huggingface/tokenizers/package.json']
   const must = ['app.asar', 'engine/src/server.js', 'engine/package.json', 'engine/node_modules', 'engine/add-in/taskpane.html', ...onnx,
-    'engine/skills', 'engine/playbooks', 'client/index.html', `bin/qdrant-${id}${ext}`, `bin/llama-server-${id}${ext}`, 'hardware-tiers.json']
+    'engine/skills', 'engine/playbooks', 'engine/tui/cli.mjs', 'engine/tui/index.mjs', 'engine/bin/openlex.js', 'engine/bin/printers.js',
+    'client/index.html', `bin/qdrant-${id}${ext}`, `bin/llama-server-${id}${ext}`, 'hardware-tiers.json']
   for (const f of must) {
     if (!fs.existsSync(path.join(resources, f))) throw new Error(`missing in the packaged app: resources/${f}`)
   }

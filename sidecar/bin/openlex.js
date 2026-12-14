@@ -59,6 +59,29 @@ const { friendly } = require('./friendly')
 
 const esm = (f) => import(require('url').pathToFileURL(path.join(__dirname, '..', 'tui', f)).href)
 
+/**
+ * The terminal app's plain-command printers (tui/cli.mjs), when the TUI
+ * shipped with this engine. The plain commands must never *require* the
+ * TUI (audit F-35: an install without tui/ crashed ask/review/analyse/
+ * record on the missing module): when cli.mjs is absent — or present but
+ * fails to load for any reason — the plain fallback printers
+ * (bin/printers.js) take over and the commands simply work with plainer wording.
+ */
+const plainPrinters = require('./printers')
+let cliModuleCache
+async function cliModule() {
+  if (cliModuleCache !== undefined) return cliModuleCache
+  if (!fs.existsSync(path.join(__dirname, '..', 'tui', 'cli.mjs'))) return (cliModuleCache = null)
+  try { cliModuleCache = await esm('cli.mjs') } catch (err) {
+    // Present but unloadable (a piece of tui/ missing, a broken printer
+    // module): the plain commands must not die with the TUI's printers —
+    // note it on stderr (stdout stays clean) and use the plain fallback.
+    process.stderr.write(`note: could not load the terminal printers (${String(err.message || err).split('\n')[0]}); using plain output.\n`)
+    cliModuleCache = null
+  }
+  return cliModuleCache
+}
+
 function parseArgs(argv) {
   const out = { _: [] }
   for (let i = 0; i < argv.length; i++) {
@@ -109,7 +132,8 @@ async function readFileText(file) {
 
 async function runWorkflow(type, body, opts) {
   let result = null
-  const printer = opts.json ? null : (await esm('cli.mjs')).workPrinter(type)
+  const cli = opts.json ? null : await cliModule()
+  const printer = opts.json ? null : (cli ? cli.workPrinter(type) : plainPrinters.workPrinter(type))
   await request('POST', '/api/workflows/run', { type, ...body }, {
     onEvent: (ev) => {
       if (opts.json) { console.log(JSON.stringify(ev)); return }
@@ -208,13 +232,51 @@ function printPermissions(r) {
 
 const USAGE = (() => { const lines = fs.readFileSync(__filename, 'utf8').split('\n'); const end = lines.findIndex((l) => l.includes('Finds the engine')) - 1; return lines.slice(3, end).map((l) => l.replace(/^ \* ?/, '')).join('\n') })()
 
+const TUI_ENTRY = path.join(__dirname, '..', 'tui', 'index.mjs')
+
+/**
+ * Why the terminal app cannot start, in plain German, naming the missing
+ * component and the repair step (audit F-34). Deliberately ASCII-only: Umlauts
+ * and typographic punctuation mojibake on legacy-codepage Windows consoles,
+ * and a failure message nobody can read helps nobody.
+ */
+function tuiMissingMessage() {
+  return [
+    'Die Terminal-App (TUI) fehlt in dieser Installation: die Datei tui/index.mjs wurde nicht mitgeliefert.',
+    'Reparatur: OpenLex neu installieren - die TUI-Dateien gehoeren zum Installer und werden dann mit installiert.',
+    'Die Textbefehle gehen auch ohne TUI, zum Beispiel: openlex ask "...", openlex record, openlex analyse DATEI.',
+  ].join('\n')
+}
+
 /** The terminal app (tui/, ES modules: Ink + React) loaded on demand. */
-async function startTui(a = {}) {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('the terminal app needs an interactive terminal — run `openlex help` for the commands')
-  const { run } = await esm('index.mjs')
-  // The working folder: --folder DIR, else the folder the app was started in (checked in the app).
-  const folder = a.folder === false ? null : path.resolve(typeof a.folder === 'string' ? a.folder : process.cwd())
-  await run({ folder })
+async function startTui(a = {}, io = {}) {
+  const stdin = io.stdin || process.stdin
+  const stdout = io.stdout || process.stdout
+  const stderr = io.stderr || process.stderr
+  if (!stdin.isTTY || !stdout.isTTY) throw new Error('the terminal app needs an interactive terminal — run `openlex help` for the commands')
+  // In a terminal the answer to "the TUI is not here" is this message —
+  // never a help dump (audit F-34). (io.entry overrides only this existence
+  // check — the tests' seam for the missing-TUI path; esm() below still
+  // loads the real entry.)
+  if (!fs.existsSync(io.entry || TUI_ENTRY)) {
+    stderr.write(`openlex: ${tuiMissingMessage()}\n`)
+    process.exitCode = 1
+    return
+  }
+  try {
+    const { run } = await esm('index.mjs')
+    // The working folder: --folder DIR, else the folder the app was started in (checked in the app).
+    const folder = a.folder === false ? null : path.resolve(typeof a.folder === 'string' ? a.folder : process.cwd())
+    await run({ folder })
+  } catch (err) {
+    // Missing pieces of the TUI → the repair message. A TUI that is present
+    // but broken rethrows to the generic friendly() line in main(): that
+    // failure is a bug to see, not a packaging gap to paper over (unlike
+    // the printers above, whose absence must never kill a plain command).
+    if (err.code !== 'ERR_MODULE_NOT_FOUND') throw err
+    stderr.write(`openlex: ${tuiMissingMessage()}\n`)
+    process.exitCode = 1
+  }
 }
 
 async function main() {
@@ -309,7 +371,8 @@ async function main() {
       const docId = `cli:${a.file ? path.resolve(a.file) : 'scratch'}`
       const where = await workingFolder(a)
       // Plain sentences, a spinner while it works, and where the data went (tui/cli.mjs).
-      const printer = a.json ? null : (await esm('cli.mjs')).askPrinter()
+      const cli = a.json ? null : await cliModule()
+      const printer = a.json ? null : (cli ? cli.askPrinter() : plainPrinters.askPrinter())
       // Only a person at a terminal can answer "may OpenLex …?"; scripts
       // (--json, pipes) fail closed unless --allow / --yes say otherwise.
       const interactive = !a.json && !!process.stdin.isTTY && !!process.stderr.isTTY
@@ -347,7 +410,7 @@ async function main() {
       return console.log(a.json ? JSON.stringify(r, null, 2) : r.text)
     }
     case 'record': {
-      const cli = await esm('cli.mjs')
+      const cli = (await cliModule()) || plainPrinters
       if (a['keep-months']) {
         const r = await request('POST', '/api/record/settings', { keepMonths: a['keep-months'] })
         if (a.json) return console.log(JSON.stringify(r, null, 2))
@@ -792,4 +855,8 @@ async function main() {
 }
 
 // Errors in plain words (bin/friendly.js), never a stack trace; usage lines are shown as they are.
-main().catch((err) => { console.error(`openlex: ${/^usage:/.test(err.message) ? err.message : friendly(err)}`); process.exitCode = 1 })
+if (require.main === module) {
+  main().catch((err) => { console.error(`openlex: ${/^usage:/.test(err.message) ? err.message : friendly(err)}`); process.exitCode = 1 })
+}
+
+module.exports = { startTui, tuiMissingMessage, cliModule }

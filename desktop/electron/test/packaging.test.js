@@ -159,10 +159,44 @@ test('the engine reads the Intel Mac note: "cannot run on this computer", not "n
   assert.match(read('scripts/prepare-resources.js'), /stage-onnx/)
 })
 
+test('the staged engine is the CLI tarball file set — including tui/ and bin/ (F-34/F-35)', () => {
+  const { copyEngineFiles } = require('../scripts/prepare-resources')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-engine-stage-'))
+  const sidecar = path.join(dir, 'sidecar')
+  const repo = path.join(dir, 'repo')
+  const engine = path.join(dir, 'engine')
+  for (const d of ['src', 'bin', 'tui', 'playbooks', 'skills']) fs.mkdirSync(path.join(sidecar, d), { recursive: true })
+  fs.mkdirSync(path.join(repo, 'add-in', 'lib'), { recursive: true })
+  fs.writeFileSync(path.join(sidecar, 'src', 'server.js'), '// engine')
+  fs.writeFileSync(path.join(sidecar, 'bin', 'openlex.js'), '// cli')
+  fs.writeFileSync(path.join(sidecar, 'bin', 'printers.js'), '// fallback printers (must land too)')
+  fs.writeFileSync(path.join(sidecar, 'bin', 'openlex-marker'), 'not js') // bin staging keeps *.js only
+  fs.writeFileSync(path.join(sidecar, 'tui', 'cli.mjs'), '// printers')
+  fs.writeFileSync(path.join(sidecar, 'tui', 'index.mjs'), '// tui entry')
+  fs.writeFileSync(path.join(sidecar, 'playbooks', 'review.md'), 'playbook')
+  fs.writeFileSync(path.join(sidecar, 'skills', 'analyse.md'), 'skill')
+  fs.writeFileSync(path.join(sidecar, 'package.json'), '{}')
+  fs.writeFileSync(path.join(sidecar, 'package-lock.json'), '{}')
+  fs.writeFileSync(path.join(repo, 'add-in', 'taskpane.html'), '<html>')
+  fs.writeFileSync(path.join(repo, 'add-in', 'lib', 'hub.js'), '// add-in lib')
+  copyEngineFiles(sidecar, engine, repo)
+  for (const f of ['src/server.js', 'bin/openlex.js', 'bin/printers.js', 'tui/cli.mjs', 'tui/index.mjs', 'playbooks/review.md', 'skills/analyse.md', 'package.json', 'package-lock.json', 'add-in/taskpane.html', 'add-in/lib/hub.js']) {
+    assert.ok(fs.existsSync(path.join(engine, f)), `staged engine has ${f}`)
+  }
+  assert.ok(!fs.existsSync(path.join(engine, 'bin', 'openlex-marker')), 'bin staging keeps only *.js')
+  // And the packaged-app smoke test refuses an app built without them.
+  assert.match(read('scripts/smoke-packaged.js'), /engine\/tui\/cli\.mjs/)
+  assert.match(read('scripts/smoke-packaged.js'), /engine\/tui\/index\.mjs/)
+  assert.match(read('scripts/smoke-packaged.js'), /engine\/bin\/openlex\.js/)
+  assert.match(read('scripts/smoke-packaged.js'), /engine\/bin\/printers\.js/, 'the fallback printers are pinned in the packaged app too')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 test('the CLI tarball has no ONNX runtime; its check says so', () => {
   const sh = fs.readFileSync(path.join(ROOT, '..', '..', 'scripts', 'package-cli.sh'), 'utf8')
   assert.match(sh, /npm ci --omit=dev --omit=optional/)
   const chk = fs.readFileSync(path.join(ROOT, '..', '..', 'scripts', 'check-cli-tarball.sh'), 'utf8')
+  assert.match(chk, /for f in sidecar\/tui\/\*\.mjs/, 'the tarball check refuses a tarball missing any tui/*.mjs (F-34)')
   assert.match(chk, /onnxruntime-node onnxruntime-common onnxruntime-web @huggingface\/tokenizers/)
   assert.match(chk, /"reason":"not-bundled"/)
   const lock = require('../../../sidecar/package-lock.json')
