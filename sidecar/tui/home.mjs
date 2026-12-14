@@ -62,11 +62,11 @@ export function Home({ note = null }) {
     ${!ready ? html`<${Note} kind="warn">The AI is not set up yet. Choose Settings → Which AI.<//>` : null}
     ${note ? html`<${Note} kind=${note.kind}>${note.text}<//>` : null}
     ${error ? html`<${Note} kind="bad">${error}<//>` : null}
-    ${ctx.folder ? html`<${Text} wrap="truncate-end"><${Text} dimColor>Working in <//>${fitPath(ctx.folder.short, Math.max(cols - 46, 16))}${ctx.folder.documents ? html`<${Text} dimColor>  ${sym.sep}  ${ctx.folder.documents} document${ctx.folder.documents === 1 ? '' : 's'} OpenLex can read<//>` : null}<//>` : null}
+    ${ctx.folder ? html`<${Text} wrap="truncate-end"><${Text} key="working-in" dimColor>Working in <//>${fitPath(ctx.folder.short, Math.max(cols - 46, 16))}${ctx.folder.documents ? html`<${Text} key="folder-documents" dimColor>  ${sym.sep}  ${ctx.folder.documents} document${ctx.folder.documents === 1 ? '' : 's'} OpenLex can read<//>` : null}<//>` : null}
     ${matters === null
       ? html`<${Spinner} label="Loading your matters…" />`
       : html`<${Box} flexDirection="column" marginTop=${ready && !note && !ctx.folder ? 0 : 1}>
-          ${empty ? html`<${Box} marginBottom=${1}><${Text}>No matters yet. Press <${Text} bold color=${color.accent}>N<//> to create your first matter${ctx.folder ? html` — or <${Text} bold color=${color.accent}>Q<//> to ask about this folder now` : ''}.<//><//>` : null}
+          ${empty ? html`<${Box} marginBottom=${1}><${Text}>No matters yet. Press <${Text} key="new-matter" bold color=${color.accent}>N<//> to create your first matter${ctx.folder ? html` — or <${Text} key="quick-question" bold color=${color.accent}>Q<//> to ask about this folder now` : ''}.<//><//>` : null}
           ${filter !== null ? html`<${TextField} value=${filter} onChange=${setFilter} onSubmit=${() => list[0] && choose({ value: list[0].id })} prefix="/ " noHelp placeholder="part of a matter or client name" />` : null}
           ${filter !== null && !list.length ? html`<${Text} dimColor>No matter matches “${filter}”.<//>` : null}
           <${Menu} items=${items} onSelect=${choose} maxVisible=${10} isActive=${filter === null || list.length > 0} />
