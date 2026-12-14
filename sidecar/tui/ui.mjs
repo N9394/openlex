@@ -1,6 +1,6 @@
 /**
  * Building blocks of the terminal app: the widgets every screen uses —
- * menu, text field, spinner, error box, and the frame (breadcrumbs on top,
+ * menu, text field, spinner, and the frame (breadcrumbs on top,
  * status bar and this screen's keys at the bottom). The look (colours by
  * role, symbols, accessible mode) is decided in theme.mjs.
  *
@@ -11,7 +11,7 @@ import React, { useContext, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, useStdout } from 'ink'
 import htm from 'htm'
 import { TypingContext, AppContext } from './context.mjs'
-import { sym, color, look, configure, asciiText } from './theme.mjs'
+import { sym, color, look, configure } from './theme.mjs'
 
 export { sym, color, look, configure }
 export const html = htm.bind(React.createElement)
@@ -185,22 +185,6 @@ export function Note({ kind = 'info', children }) {
   const c = kind === 'ok' ? color.ok : kind === 'bad' ? color.bad : kind === 'warn' ? color.warn : color.accent
   const label = look.accessible ? (kind === 'bad' ? 'error: ' : kind === 'warn' ? 'warning: ' : '') : ''
   return html`<${Text} wrap="wrap"><${Text} color=${c} bold>${mark} <//>${label}${children}<//>`
-}
-
-/**
- * An error in three parts: what happened · why · what to do; the raw
- * details only on request (d). `err` is { what, why, todo, details } (api.mjs errorParts).
- */
-export function ErrorBox({ err, isActive = false }) {
-  const [open, setOpen] = useState(false)
-  useInput((input) => { if (input === 'd' && err?.details) setOpen((o) => !o) }, { isActive: isActive && !!err?.details })
-  if (!err) return null
-  return html`<${Box} flexDirection="column" borderStyle=${look.accessible ? undefined : look.border} borderColor=${color.bad} paddingX=${look.accessible ? 0 : 1}>
-    <${Text} wrap="wrap"><${Text} color=${color.bad} bold>${sym.bad} ${look.accessible ? 'error: ' : ''}<//><${Text} bold>${asciiText(err.what)}<//><//>
-    ${err.why ? html`<${Text} wrap="wrap" dimColor>${asciiText(err.why)}<//>` : null}
-    ${err.todo ? html`<${Text} wrap="wrap">${asciiText(err.todo)}<//>` : null}
-    ${err.details && isActive ? html`<${Text} dimColor wrap="truncate-end">${open ? asciiText(err.details) : 'd: show details'}<//>` : null}
-  <//>`
 }
 
 /** "~/Clients/…/Alpine": a path shortened in the middle to fit `max`. */
