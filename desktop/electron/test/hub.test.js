@@ -39,7 +39,20 @@ test.before(async () => {
   })
   await until(() => fs.existsSync(path.join(DATA, 'run', 'sidecar.json')))
 })
-test.after(() => { sidecar?.kill(); fs.rmSync(DATA, { recursive: true, force: true }) })
+async function stopChild(proc, timeoutMs = 5000) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return
+  await new Promise((resolve) => {
+    const t = setTimeout(() => { try { proc.kill('SIGKILL') } catch {} resolve() }, timeoutMs)
+    proc.once('exit', () => { clearTimeout(t); resolve() })
+    try { proc.kill() } catch { clearTimeout(t); resolve() }
+  })
+}
+
+test.after(async () => {
+  await stopChild(sidecar)
+  // Windows keeps the stopped sidecar's sqlite/log handles open briefly: retry cleanup.
+  fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+})
 
 const { HubClient, readSidecar } = require('../main/hub-client')
 

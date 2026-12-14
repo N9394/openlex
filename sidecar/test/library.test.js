@@ -82,7 +82,20 @@ test.before(async () => {
   fs.writeFileSync(path.join(firm, '~$lockfile.docx'), 'word lock file')
   fs.writeFileSync(path.join(firm, 'Schiedsklausel.pdf'), require('../src/pdf').renderPdf([{ title: 'Schiedsklausel', rows: [['Art. 1', 'Alle Streitigkeiten werden durch ein Schiedsgericht in Wien nach den Wiener Regeln entschieden.']] }]))
 })
-test.after(() => { qd?.kill(); fs.rmSync(DATA, { recursive: true, force: true }) })
+async function stopChild(proc, timeoutMs = 5000) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return
+  await new Promise((resolve) => {
+    const t = setTimeout(() => { try { proc.kill('SIGKILL') } catch {} resolve() }, timeoutMs)
+    proc.once('exit', () => { clearTimeout(t); resolve() })
+    try { proc.kill() } catch { clearTimeout(t); resolve() }
+  })
+}
+
+test.after(async () => {
+  await stopChild(qd)
+  // Windows keeps the stopped qdrant process's storage handles open briefly: retry cleanup.
+  fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+})
 
 test('docx text extraction keeps paragraphs and decodes entities', { skip: !HAVE_QDRANT }, () => {
   const t = docxText(path.join(firm, 'Haftungsbeschränkung Muster.docx'))
