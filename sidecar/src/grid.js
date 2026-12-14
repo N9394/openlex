@@ -261,6 +261,11 @@ function needsRun(grid, doc, col, force) {
  */
 async function run(id, { documents, columns, force = false, onProgress, signal } = {}) {
   const grid = get(id)
+  // The grid knows its matter: establish the policy context here when the
+  // caller forgot to wrap, so the run is judged by the grid's own matter
+  // rule (a privileged grid denies cloud) instead of the default rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(grid.matterId, () => run(id, { documents, columns, force, onProgress, signal }))
   const docs = grid.documents.filter((d) => !documents?.length || documents.some((x) => x === d || path.basename(d) === x || nameOf(grid, d) === x))
   const wanted = new Set(columns?.length ? columns : grid.columns.map((c) => c.id))
   const lv = levels(grid.columns)

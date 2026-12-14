@@ -76,7 +76,7 @@ test('Bedrock: access keys are SigV4-signed, Converse body, region in the audit'
   policy.setRule(null, { mode: 'allow-list', providers: ['bedrock', 'vertex', 'openai'], regions: ['eu'] })
   settings.update({ provider: 'bedrock', overrides: { baseUrl: base, region: 'eu-central-1', model: 'eu.anthropic.claude-test-v1:0' } })
   settings.update({ active: 'bedrock' })
-  assert.strictEqual(await llm.chat([{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }], { maxTokens: 64 }), 'bedrock-ok')
+  assert.strictEqual(await policy.withMatter(null, () => llm.chat([{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }], { maxTokens: 64 })), 'bedrock-ok')
   const req = seen[seen.length - 1]
   assert.strictEqual(req.url, '/model/eu.anthropic.claude-test-v1%3A0/converse')
   assert.match(req.headers.authorization, /^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE\/\d{8}\/eu-central-1\/bedrock\/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=[0-9a-f]{64}$/)
@@ -89,7 +89,7 @@ test('Bedrock: access keys are SigV4-signed, Converse body, region in the audit'
 
 test('Bedrock: API key as bearer; native toolUse → text-JSON tool call', async () => {
   process.env.OPENLEX_KEY_BEDROCK = 'bedrock-api-key-123'
-  const out = await llm.chat([{ role: 'user', content: 'Miete?' }], { phase: 'planning' })
+  const out = await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'Miete?' }], { phase: 'planning' }))
   const req = seen[seen.length - 1]
   assert.strictEqual(req.headers.authorization, 'Bearer bedrock-api-key-123')
   assert.ok(req.body.toolConfig.tools.some((t) => t.toolSpec.name === 'search_law' && t.toolSpec.inputSchema.json.type === 'object'))
@@ -104,10 +104,10 @@ test('approved regions: a non-EU region or an unpinned provider is blocked befor
   saved.overrides.bedrock = { ...(saved.overrides.bedrock || {}), region: 'us-east-1' }
   fs.writeFileSync(settings.SETTINGS_PATH, JSON.stringify(saved))
   const before = seen.length
-  await assert.rejects(llm.chat([{ role: 'user', content: 'x' }]), (e) => e.code === 'POLICY_BLOCKED' && /us-east-1/.test(e.message))
+  await assert.rejects(policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'x' }])), (e) => e.code === 'POLICY_BLOCKED' && /us-east-1/.test(e.message))
   settings.update({ provider: 'openai', overrides: { baseUrl: base } })
   settings.update({ active: 'openai' })
-  await assert.rejects(llm.chat([{ role: 'user', content: 'x' }]), (e) => e.code === 'POLICY_BLOCKED' && /no pinned region/.test(e.message))
+  await assert.rejects(policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'x' }])), (e) => e.code === 'POLICY_BLOCKED' && /no pinned region/.test(e.message))
   assert.strictEqual(seen.length, before)
   settings.update({ provider: 'bedrock', overrides: { region: 'eu-central-1' } })
   assert.deepStrictEqual(policy.load().default.regions, ['eu'])
@@ -120,7 +120,7 @@ test('Vertex: service-account JWT → token; Claude via streamRawPredict in the 
   settings.update({ provider: 'vertex', overrides: { baseUrl: base, region: 'europe-west4', project: 'firm-proj', model: 'claude-test@2025' } })
   settings.update({ active: 'vertex' })
   const pieces = []
-  const r = await llm.chatWithReasoning([{ role: 'system', content: 'S' }, { role: 'user', content: 'hi' }], { onContent: (t) => pieces.push(t) })
+  const r = await policy.withMatter(null, () => llm.chatWithReasoning([{ role: 'system', content: 'S' }, { role: 'user', content: 'hi' }], { onContent: (t) => pieces.push(t) }))
   assert.strictEqual(r.content, 'vertex-claude')
   const tok = seen.find((x) => x.url === '/token')
   const jwt = new URLSearchParams(tok.body).get('assertion').split('.')
@@ -132,13 +132,13 @@ test('Vertex: service-account JWT → token; Claude via streamRawPredict in the 
   assert.strictEqual(req.body.anthropic_version, 'vertex-2023-10-16')
   assert.ok(!('model' in req.body))
   const tokens = seen.filter((x) => x.url === '/token').length
-  await llm.chat([{ role: 'user', content: 'again' }])
+  await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'again' }]))
   assert.strictEqual(seen.filter((x) => x.url === '/token').length, tokens, 'token is cached')
 })
 
 test('Vertex: Gemini goes through the OpenAI-compatible endpoint', async () => {
   settings.update({ provider: 'vertex', overrides: { model: 'google/gemini-2.5-pro' } })
-  assert.strictEqual(await llm.chat([{ role: 'user', content: 'x' }]), 'vertex-gemini-ok')
+  assert.strictEqual(await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'x' }])), 'vertex-gemini-ok')
   const req = seen[seen.length - 1]
   assert.strictEqual(req.url, '/v1/projects/firm-proj/locations/europe-west4/endpoints/openapi/chat/completions')
   assert.strictEqual(req.body.model, 'google/gemini-2.5-pro')

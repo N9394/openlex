@@ -259,6 +259,10 @@ function loadPlaybook(name) {
  * to edit; savePlaybook() stores it in the workspace playbooks/ folder.
  */
 async function draftPlaybook({ files = [], matterId = null, folder, title, focus = '' } = {}) {
+  // Entry knows its matter: establish the policy context here when the
+  // caller forgot to wrap, so model calls are judged by this matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => draftPlaybook({ files, matterId, folder, title, focus }))
   let docs = files.map((f) => path.resolve(String(f)))
   if (!docs.length) docs = listDocs(matterFolders(matterId, folder))
   if (!docs.length) throw new Error('No precedent documents: pass files, or a matter/folder with documents.')
@@ -301,6 +305,8 @@ function savePlaybook(name, playbook) {
 const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
 async function runReview({ matterId, folder, playbook: pbName, onProgress, signal } = {}) {
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => runReview({ matterId, folder, playbook: pbName, onProgress, signal }))
   const playbook = loadPlaybook(pbName)
   const docs = listDocs(matterFolders(matterId, folder))
   if (!docs.length) throw new Error('No documents: add a folder to the firm library for this matter, or pass a folder.')
@@ -359,6 +365,8 @@ function parseDate(d) {
 }
 
 async function runChronology({ matterId, folder, onProgress, signal } = {}) {
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => runChronology({ matterId, folder, onProgress, signal }))
   const docs = listDocs(matterFolders(matterId, folder))
   if (!docs.length) throw new Error('No documents: add a folder to the firm library for this matter, or pass a folder.')
   const events = []

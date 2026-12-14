@@ -88,6 +88,10 @@ function draftPrompt(instruction, sources, matterTitle, langName) {
  * With documents and no instruction (or "template"), the first document is the draft.
  */
 async function create({ matterId = null, instruction = '', attachments = [], files = [], title = '', sessionId = null, message = '', onProgress, signal } = {}) {
+  // Entry knows its matter: establish the policy context here when the
+  // caller forgot to wrap, so model calls are judged by this matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => create({ matterId, instruction, attachments, files, title, sessionId, message, onProgress, signal }))
   const sources = []
   if (Array.isArray(attachments) && attachments.length) for (const a of require('./attachments').load(attachments.slice(0, 10))) sources.push({ name: a.name, text: a.text, attachmentId: a.id })
   for (const f of (Array.isArray(files) ? files : []).slice(0, 10)) {
@@ -139,7 +143,10 @@ function countOf(text, value) {
   return n
 }
 
-async function variables(id, { signal } = {}) {
+async function variables(id, opts = {}) {
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) { let m = null; try { m = get(id).matterId } catch { /* get() below raises the real error */ } return policy.withMatter(m, () => variables(id, opts)) }
+  const { signal } = opts
   const d = get(id)
   const text = current(d)
   const out = []
@@ -202,7 +209,10 @@ function passageOf(text, section) {
   throw new Error('That passage is not in the current version of the draft (it may have changed). Select it again.')
 }
 
-async function revise(id, { instruction = '', section = '' } = {}) {
+async function revise(id, opts = {}) {
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) { let m = null; try { m = get(id).matterId } catch { /* get() below raises the real error */ } return policy.withMatter(m, () => revise(id, opts)) }
+  const { instruction = '', section = '' } = opts
   const d = get(id)
   const text = current(d)
   const inst = String(instruction || '').trim()
@@ -220,7 +230,10 @@ async function revise(id, { instruction = '', section = '' } = {}) {
   return { draft: d, before: p.text, after, whole: p.whole }
 }
 
-async function suggest(id, { section = '' } = {}) {
+async function suggest(id, opts = {}) {
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) { let m = null; try { m = get(id).matterId } catch { /* get() below raises the real error */ } return policy.withMatter(m, () => suggest(id, opts)) }
+  const { section = '' } = opts
   const d = get(id)
   const p = passageOf(current(d), section)
   const langName = langNameOf(p.text)
@@ -234,7 +247,10 @@ async function suggest(id, { section = '' } = {}) {
 
 const LAW_LANG = { AT: 'German', DE: 'German', CH: 'German', SK: 'Slovak', CZ: 'Czech', RO: 'Romanian', FR: 'French', GR: 'Greek', CY: 'Greek' }
 
-async function check(id, { section = '', jurisdiction = '' } = {}) {
+async function check(id, opts = {}) {
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) { let m = null; try { m = get(id).matterId } catch { /* get() below raises the real error */ } return policy.withMatter(m, () => check(id, opts)) }
+  const { section = '', jurisdiction = '' } = opts
   const an = require('./analysis')
   const d = get(id)
   const p = passageOf(current(d), section)

@@ -111,7 +111,7 @@ test('(d) a failed audit write blocks the cloud call before anything is sent', a
   chain.append = () => { throw new Error('audit storage full (test)') }
   const before = hits
   try {
-    await assert.rejects(llm.chat([{ role: 'user', content: 'hello' }], { maxTokens: 16 }), /audit storage full/)
+    await assert.rejects(policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'hello' }], { maxTokens: 16 })), /audit storage full/)
   } finally {
     chain.append = real
     chain.reset()
@@ -125,7 +125,7 @@ test('positive control: audit writes work again and the call goes through', asyn
   policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
   const before = hits
   const beforeLines = auditChatLines().length
-  assert.strictEqual(await llm.chat([{ role: 'user', content: 'hello' }], { maxTokens: 16 }), 'ok')
+  assert.strictEqual(await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'hello' }], { maxTokens: 16 })), 'ok')
   assert.strictEqual(hits, before + 1)
   const fresh = auditChatLines().slice(beforeLines)
   assert.strictEqual(fresh.length, 2, 'exactly one pre-send line and one outcome line')

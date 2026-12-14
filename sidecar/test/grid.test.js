@@ -148,6 +148,15 @@ test('rerun: only stale cells recompute; upstream change re-runs dependents; loc
   assert.strictEqual(grid.view(g.id).rows.find((r) => r.name === 'nda-beta.txt').cells[idx('term')].value, 'Three years (checked)', 'force never overwrites a locked cell')
 })
 
+test('unwrapped run on a privileged matter grid: grid establishes its matter context, cloud denied, nothing sent', async () => {
+  const priv = require('../src/matters').create({ title: 'Privileged grid', privileged: true })
+  const g = grid.create({ matterId: priv.id, title: 'privileged grid', columns: COLUMNS, documents: [path.join(folder, 'nda-acme.txt')] })
+  const before = prompts.length
+  const { stats } = await grid.run(g.id) // no withMatter: run() must establish the grid's own context
+  assert.strictEqual(prompts.length, before, 'nothing reached the cloud provider')
+  assert.ok(stats.errors.length > 0 && /this matter is privileged/.test(stats.errors.join(' ')), JSON.stringify(stats.errors))
+})
+
 test('export: xlsx (grid + sources sheet) and csv in the matter folder', async () => {
   const g = grid.list(matterId)[0]
   const { files } = grid.exportGrid(g.id)

@@ -99,7 +99,7 @@ test('OpenAI: agent phases send tools; streamed tool call → text-JSON the agen
   policy.setRule(null, { mode: 'allow-list', providers: ['openai', 'anthropic'] })
   settings.update({ provider: 'openai', overrides: { baseUrl: `${base}/v1`, model: 'gpt-test' } })
   settings.update({ active: 'openai' })
-  const r = await llm.chatWithReasoning([{ role: 'user', content: 'Gewährleistungsfrist?' }], { phase: 'planning' })
+  const r = await policy.withMatter(null, () => llm.chatWithReasoning([{ role: 'user', content: 'Gewährleistungsfrist?' }], { phase: 'planning' }))
   const req = seen[seen.length - 1].body
   assert.ok(req.tools.some((t) => t.type === 'function' && t.function.name === 'search_law'))
   assert.strictEqual(req.tool_choice, 'auto')
@@ -109,12 +109,12 @@ test('OpenAI: agent phases send tools; streamed tool call → text-JSON the agen
 })
 
 test('OpenAI: non-streaming tool call; no tools outside agent phases or on prose-streaming calls', async () => {
-  const out = await llm.chat([{ role: 'user', content: 'map' }], { phase: 'analyzing' })
+  const out = await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'map' }], { phase: 'analyzing' }))
   assert.strictEqual(parseToolCall(out).tool, 'get_document_map')
-  assert.strictEqual(await llm.chat([{ role: 'user', content: 'judge this' }]), 'plain')
+  assert.strictEqual(await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'judge this' }])), 'plain')
   assert.ok(!seen[seen.length - 1].body.tools, 'judge/workflow calls carry no tools')
   const pieces = []
-  await llm.chatWithReasoning([{ role: 'user', content: 'answer' }], { phase: 'writing', onContent: (t) => pieces.push(t) })
+  await policy.withMatter(null, () => llm.chatWithReasoning([{ role: 'user', content: 'answer' }], { phase: 'writing', onContent: (t) => pieces.push(t) }))
   assert.ok(!seen[seen.length - 1].body.tools, 'streamed prose answers carry no tools')
   assert.deepStrictEqual(pieces, ['plain'])
 })
@@ -122,7 +122,7 @@ test('OpenAI: non-streaming tool call; no tools outside agent phases or on prose
 test('provider setting nativeTools:false keeps the text-JSON protocol', async () => {
   settings.update({ provider: 'openai', overrides: { nativeTools: false } })
   try {
-    await llm.chat([{ role: 'user', content: 'x' }], { phase: 'planning' })
+    await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'x' }], { phase: 'planning' }))
     assert.ok(!seen[seen.length - 1].body.tools)
   } finally { settings.update({ provider: 'openai', overrides: { nativeTools: true } }) }
 })
@@ -130,13 +130,13 @@ test('provider setting nativeTools:false keeps the text-JSON protocol', async ()
 test('Anthropic: tool_use (streamed and not) → text-JSON; preamble text dropped', async () => {
   settings.update({ provider: 'anthropic', overrides: { baseUrl: base, model: 'claude-test' } })
   settings.update({ active: 'anthropic' })
-  const r = await llm.chatWithReasoning([{ role: 'system', content: 'S' }, { role: 'user', content: 'review' }], { phase: 'analyzing' })
+  const r = await policy.withMatter(null, () => llm.chatWithReasoning([{ role: 'system', content: 'S' }, { role: 'user', content: 'review' }], { phase: 'analyzing' }))
   const req = seen[seen.length - 1].body
   assert.ok(req.tools.some((t) => t.name === 'propose_suggestions' && t.input_schema.type === 'object'))
   assert.deepStrictEqual(req.tool_choice, { type: 'auto', disable_parallel_tool_use: true })
   const call = parseToolCall(r.content)
   assert.strictEqual(call.tool, 'propose_suggestions')
   assert.strictEqual(call.args.suggestions[0].summary, 'Cap missing')
-  const out = await llm.chat([{ role: 'user', content: 'find' }], { phase: 'planning' })
+  const out = await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'find' }], { phase: 'planning' }))
   assert.deepStrictEqual(JSON.parse(out), { tool: 'mcp__dms__find', args: { q: 'Acme' } })
 })
