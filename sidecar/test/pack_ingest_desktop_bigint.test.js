@@ -23,6 +23,14 @@
  * Harness adapted from the sidecar pack_ingest tests (PR #123/#128): stubbed
  * global.fetch (Qdrant) + child_process spawnSync primed so untar "extracts"
  * a staged fixture pack. No network, no real tar/zstd.
+ *
+ * Fixture: chunks-int64-desktop.parquet (pyarrow int64 chunk_id 42/0/
+ * 9007199254740993, other columns strings, uncompressed; regenerate with
+ * pa.array([...], pa.int64()) + pq.write_table(..., compression=None) —
+ * byte-exactness not required, stagePack hashes actual bytes). The reader
+ * exercised is sidecar's installed hyparquet; desktop/electron pins an
+ * older hyparquet — the fix is a typeof-guarded loop, version-independent,
+ * and the BigInt return for int64 columns is documented hyparquet behaviour.
  */
 
 const test = require('node:test')
@@ -56,14 +64,17 @@ function fakeSpawnSync(cmd, args) {
 // require cache are restored after, like the sidecar pack_ingest harness.
 function loadDesktopPackIngest(t) {
   if (!stagedModulePath) {
-    stagedModuleDir = fs.mkdtempSync(path.join(__dirname, '.tmp-desktop-pack-'))
-    stagedModulePath = path.join(stagedModuleDir, 'pack_ingest.js')
-    fs.copyFileSync(DESKTOP_PACK_INGEST, stagedModulePath)
+    const dir = fs.mkdtempSync(path.join(__dirname, '.tmp-desktop-pack-'))
+    stagedModuleDir = dir
+    // Register cleanup before the copy so a failed copy cannot leak the dir.
     t.after(() => {
-      try { fs.rmSync(stagedModuleDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* gone */ }
-      stagedModuleDir = null
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* gone */ }
+      if (stagedModuleDir === dir) stagedModuleDir = null
       stagedModulePath = null
     })
+    const stagedPath = path.join(dir, 'pack_ingest.js')
+    fs.copyFileSync(DESKTOP_PACK_INGEST, stagedPath)
+    stagedModulePath = stagedPath
   }
   // The staged bytes must be exactly the current desktop file.
   assert.deepEqual(fs.readFileSync(stagedModulePath), fs.readFileSync(DESKTOP_PACK_INGEST))
