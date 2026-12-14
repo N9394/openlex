@@ -150,51 +150,43 @@ def lextreme(a):
 
 
 # ── synthetic redaction candidates on public texts ────────────────────────
-FIRST = {"de": ["Johann", "Maria", "Stefan", "Petra", "Lukas", "Anna"], "en": ["James", "Emily", "Robert", "Sarah"], "cs": ["Jan", "Jana", "Petr", "Lucie"],
-         "sk": ["Ján", "Zuzana", "Peter", "Mária"], "pl": ["Piotr", "Anna", "Tomasz", "Zofia"], "ro": ["Andrei", "Ioana", "Mihai", "Elena"],
-         "hu": ["László", "Katalin", "Gábor", "Éva"], "fr": ["Pierre", "Claire", "Julien", "Sophie"]}
-LAST = {"de": ["Gruber", "Huber", "Wagner", "Steiner", "Moser"], "en": ["Miller", "Taylor", "Walker", "Hughes"], "cs": ["Novák", "Dvořáková", "Svoboda", "Černá"],
-        "sk": ["Kováč", "Horváthová", "Varga", "Tóth"], "pl": ["Kowalski", "Nowak", "Wiśniewska", "Zieliński"], "ro": ["Popescu", "Ionescu", "Dumitru", "Stan"],
-        "hu": ["Nagy", "Kovács", "Szabó", "Tóth"], "fr": ["Martin", "Bernard", "Dubois", "Laurent"]}
-ORG_FORM = {"de": "GmbH", "en": "Ltd", "cs": "s.r.o.", "sk": "s.r.o.", "pl": "sp. z o.o.", "ro": "S.R.L.", "hu": "Kft.", "fr": "SARL"}
-STREET = {"de": "Hauptstraße 12, 1010 Wien", "en": "12 High Street, London", "cs": "Národní 12, 110 00 Praha", "sk": "Hlavná 12, 811 01 Bratislava",
-          "pl": "ul. Długa 12, 00-001 Warszawa", "ro": "Strada Mare 12, București", "hu": "Fő utca 12, 1011 Budapest", "fr": "12 rue de la Paix, 75002 Paris"}
-OPTIONS = {"person": "the name of a natural person", "organisation": "the name of a company, authority or other organisation",
-           "address": "a postal address or part of one", "id_number": "an identifying number (ID card, passport, tax, social security, account, register or file number)",
-           "other_personal": "other information about an identifiable person (date of birth, health, a unique role or event)",
-           "not_personal": "not personal data (a legal term, a statute, a place name used generally, an ordinary word)"}
-CAP_RE = re.compile(r"(?<![.!?]\s)(?<!^)\b(\w*[A-ZÄÖÜÁČĎÉĚÍŇÓŘŠŤÚŮÝŽĽĹŔÔŁŚŹŻĆŃĂÂÎȘȚŐŰ][\wäöüáčďéěíňóřšťúůýžľĺŕôłśźżćńăâîșțőű-]{3,})\b")
-
-
-def context(text, start, end, w=240):
-    a, b = max(0, start - w), min(len(text), end + w)
-    return f"{'…' if a else ''}{text[a:start]}⟦{text[start:end]}⟧{text[end:b]}{'…' if b < len(text) else ''}"
-
+# (legacy simple generator kept for reference; realistic generator lives in
+# redaction_data.py and is used by redaction()/redaction_stats().)
 
 def redaction(a):
-    out = []
-    for line in open(a.corpus, encoding="utf-8"):
-        doc = json.loads(line)
-        src, lang, text = need(doc["source"]), doc.get("lang", "de"), doc["text"]
-        for para in [p for p in text.split("\n") if 200 <= len(p) <= 3000][: a.per_doc]:
-            kind = RNG.choice(["person", "organisation", "address", "id_number"])
-            ln = lang if lang in FIRST else "de"
-            value = {"person": f"{RNG.choice(FIRST[ln])} {RNG.choice(LAST[ln])}", "organisation": f"{RNG.choice(LAST[ln])} {ORG_FORM[ln]}",
-                     "address": STREET[ln], "id_number": f"{RNG.randint(100000, 999999)}/{RNG.randint(1000, 9999)}"}[kind]
-            # Put the invented value into a sentence boundary of a real public paragraph.
-            cut = para.find(". ", len(para) // 3)
-            cut = cut + 2 if cut > 0 else len(para)
-            lead = {"person": "Vertreten durch", "organisation": "Vertragspartner ist die", "address": "Anschrift:", "id_number": "Az."}[kind] if ln == "de" else {"person": "Represented by", "organisation": "The counterparty is", "address": "Address:", "id_number": "Ref."}[kind]
-            sent = f"{lead} {value}. "
-            mixed = para[:cut] + sent + para[cut:]
-            s = cut + len(lead) + 1
-            out.append({"task": "redaction", "lang": lang, "source": src, "type": "choice", "state": context(mixed, s, s + len(value)),
-                        "instructions": f'What is the text marked ⟦ ⟧ ("{value}")?', "criteria": OPTIONS, "answer": kind})
-            # Hard negatives: capitalised words of the real public text (legal terms, institutions in general use).
-            for m in list(CAP_RE.finditer(para))[:2]:
-                out.append({"task": "redaction", "lang": lang, "source": src, "type": "choice", "state": context(para, m.start(1), m.end(1)),
-                            "instructions": f'What is the text marked ⟦ ⟧ ("{m.group(1)}")?', "criteria": OPTIONS, "answer": "not_personal"})
-    return out
+    "Generate realistic redaction training/dev examples from a public corpus."
+    import redaction_data as rd
+    corpus = rd.load_corpus(a.corpus, REG)
+    return rd.build_examples(corpus, seed=a.seed, per_doc=a.per_doc)
+
+
+def redaction_stats(a):
+    "Offline sample stats (no dataset downloads). Uses --corpus or seed files."
+    import redaction_data as rd
+    if a.corpus:
+        corpus = rd.load_corpus(a.corpus, REG)
+    else:
+        # offline fixture: build a tiny corpus from existing seed files only
+        corpus = []
+        seed_dir = HERE / "seed"
+        for p in sorted(seed_dir.glob("*.jsonl")):
+            rd.reject_gold_path(p)
+            for line in p.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                state = row.get("state") or row.get("text") or ""
+                lang = row.get("lang") or "en"
+                if len(state) < 40:
+                    state = (state + " ") * 5
+                corpus.append({"source": row.get("source", "openlex_seed"), "lang": lang, "text": state})
+        if not corpus:
+            raise SystemExit("no corpus and no seed files found")
+    examples = rd.build_examples(corpus, seed=a.seed, per_doc=a.per_doc)
+    print(rd.render_stats_table(examples))
+    print()
+    print(f"total={len(examples)} seed={a.seed} per_doc={a.per_doc}")
+    return examples
 
 
 # ── synthetic injection on public texts ───────────────────────────────────
@@ -348,8 +340,8 @@ def seed(a):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("dataset", choices=["cuad", "ledgar", "unfair_tos", "multi_eurlex", "lextreme", "redaction", "injection", "seed", "kev_clean"])
-    p.add_argument("--out", required=True)
+    p.add_argument("dataset", choices=["cuad", "ledgar", "unfair_tos", "multi_eurlex", "lextreme", "redaction", "redaction_stats", "injection", "seed", "kev_clean"])
+    p.add_argument("--out", default=None)
     p.add_argument("--revision", default=None, help="pin the Hugging Face dataset revision")
     p.add_argument("--langs", nargs="+", default=["de", "en", "cs", "sk", "pl", "ro", "hu", "fr"])
     p.add_argument("--descriptors", default=None, help="JSON {label id: name} for MultiEURLEX")
@@ -359,10 +351,16 @@ def main(argv=None):
     p.add_argument("--per-doc", type=int, default=20)
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--max-options", type=int, default=20, help="kev_clean: options shown per BANKING77 question (gold + random others)")
+    p.add_argument("--seed", type=int, default=13, help="deterministic seed for synthetic generators")
     a = p.parse_args(argv)
-    rows = globals()[a.dataset](a)
-    n = write_jsonl(a.out, rows)
-    print(f"{a.dataset}: {n} examples → {a.out}")
+    if a.dataset != "redaction_stats" and not a.out:
+        p.error("--out is required")
+    rows = globals()[a.dataset.replace('-', '_')](a)
+    if a.out:
+        n = write_jsonl(a.out, rows)
+        print(f"{a.dataset}: {n} examples → {a.out}")
+    elif a.dataset != "redaction_stats":
+        print(f"{a.dataset}: {len(rows)} examples")
 
 
 if __name__ == "__main__":
