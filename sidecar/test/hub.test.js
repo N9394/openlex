@@ -40,7 +40,9 @@ test("ensureToken: creates 64-hex token file and is idempotent", () => {
   assert.match(r.t1, /^[a-f0-9]{64}$/);
   assert.equal(r.t2, r.t1);
   assert.equal(r.raw, r.t1);
-  assert.equal(r.mode, "600");
+  // Windows ACLs ignore chmod 0o600 — the token file reports mode 666 there.
+  if (process.platform === "win32") assert.equal(r.mode, "666");
+  else assert.equal(r.mode, "600");
   assert.equal(r.len, 64);
 });
 
