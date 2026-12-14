@@ -6,6 +6,7 @@ import {
   Brain, AlertTriangle, CheckCircle2, XCircle, Minus, FileText,
   Loader2, Globe, Scale, RefreshCw, ShieldX, FileDown, Compass, MessageSquare, Download
 } from 'lucide-react'
+import EmptyState from '../components/EmptyState'
 import { api, apiBase } from '../lib/api'
 
 // ── Types ──────────────────────────────────────────────────────
@@ -805,11 +806,7 @@ export default function Audit() {
             <Loader2 size={24} className="animate-spin text-accent mx-auto" />
           </div>
         ) : filteredTrail.length === 0 ? (
-          <div className="text-center py-12">
-            <ClipboardList size={48} className="mx-auto text-antique mb-4" />
-            <div className="text-cream-dark mb-2">{t('audit.noEvents')}</div>
-            <p className="text-antique text-sm">{t('audit.adjustFilters')}</p>
-          </div>
+          <EmptyState icon={ClipboardList} title={t('audit.noEvents')} body={t('audit.adjustFilters')} />
         ) : (
           <div className="space-y-2">
             {filteredTrail.map(entry => (
@@ -1046,7 +1043,7 @@ export default function Audit() {
                       </div>
                     ))
                   ) : nliVers.length === 0 ? (
-                    <p className="text-antique text-xs">{t('audit.noClaimVerifications')}</p>
+                    <EmptyState compact title={t('audit.noClaimVerifications')} />
                   ) : (
                     /* Fallback: show raw NLI verifications for older entries */
                     nliVers.map((v, i) => (
@@ -1101,7 +1098,7 @@ export default function Audit() {
                 <div className="px-4 pb-3">
                   <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
                   {sources.length === 0 ? (
-                    <p className="text-antique text-xs">{t('audit.noSourcesRecorded')}</p>
+                    <EmptyState compact title={t('audit.noSourcesRecorded')} />
                   ) : (
                     sources.map((s, i) => (
                       <div key={i} className="border border-tobacco/50 rounded-button px-3 py-2">
@@ -1128,7 +1125,7 @@ export default function Audit() {
                 <div className="px-4 pb-3">
                   <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                   {ragSearches.length === 0 ? (
-                    <p className="text-antique text-xs">{t('audit.noSearchData')}</p>
+                    <EmptyState compact title={t('audit.noSearchData')} />
                   ) : (
                     ragSearches.map((r, i) => (
                       <div key={i} className="border border-tobacco/50 rounded-button p-3">
@@ -1175,7 +1172,7 @@ export default function Audit() {
                 <div className="px-4 pb-3">
                   <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
                   {llmCalls.length === 0 ? (
-                    <p className="text-antique text-xs">{t('audit.noLlmData')}</p>
+                    <EmptyState compact title={t('audit.noLlmData')} />
                   ) : (
                     llmCalls.map((c, i) => (
                       <div key={i} className="border border-tobacco/50 rounded-button px-3 py-2">

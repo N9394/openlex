@@ -39,6 +39,7 @@
     "none": "None",
     "selectAll": "Select all",
     "clear": "Clear",
+    "clearSearch": "Clear search",
     "settings": "Settings",
     "logout": "Logout",
     "login": "Login",

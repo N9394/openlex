@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ClipboardList } from 'lucide-react'
 import { RecordList } from '../components/ChatCommands'
+import EmptyState from '../components/EmptyState'
 import { engine } from '../lib/commands'
 
 export default function Record() {
@@ -21,7 +22,7 @@ export default function Record() {
     window.addEventListener('openlex:matter-changed', on)
     return () => window.removeEventListener('openlex:matter-changed', on)
   }, [])
-  if (!engine()) return <div className="p-8 text-antique">{t('record.needsApp', 'The AI record is available in the desktop app.')}</div>
+  if (!engine()) return <div className="p-8"><EmptyState icon={ClipboardList} title={t('record.needsApp', 'The AI record is available in the desktop app.')} /></div>
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-4" data-testid="record-page">
       <div>

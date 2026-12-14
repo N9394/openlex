@@ -14,7 +14,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
-import { Check, Download, Lock, X } from 'lucide-react'
+import { Check, ClipboardList, Download, Lock, X } from 'lucide-react'
+import EmptyState from './EmptyState'
 import { ModelPicker, PickerProvider } from './ModelPicker'
 import AgentEditor from './AgentEditor'
 import { useWordLink } from '../lib/hub'
@@ -485,7 +486,7 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
   return (
     <div>
       <p className="mb-3 text-antique">{data.matterId ? t('commands.thisMatter', 'This matter.') : t('commands.allMatters', 'All matters.')} {!recent && data.line}</p>
-      {!data.entries.length && <p className="text-antique">{t('commands.recordEmpty', 'Nothing recorded yet. Each question and each larger piece of work is listed here: when, which AI and where it ran, what was looked up online — never the content.')}</p>}
+      {!data.entries.length && <EmptyState compact icon={ClipboardList} title={t('record.title', 'AI record')} body={t('commands.recordEmpty', 'Nothing recorded yet. Each question and each larger piece of work is listed here: when, which AI and where it ran, what was looked up online — never the content.')} />}
       <ul className="space-y-0.5">
         {data.entries.map((x, i) => (
           <li key={i}>
