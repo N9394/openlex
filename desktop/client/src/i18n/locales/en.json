@@ -1140,7 +1140,8 @@
     "judgeNote": "Second pass",
     "questionLabel": "Your question",
     "privilegedShort": "privileged",
-    "nDocs": "{{n}} documents"
+    "nDocs": "{{n}} documents",
+    "emptyHint": "Write a question or attach a document first."
   },
   "turn": {
     "once": "once",
@@ -1253,7 +1254,10 @@
       "noLocal": "No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.",
       "notReady": "The AI is not ready. Check it with /model.",
       "privileged": "This matter is privileged, so its documents stay on this computer. Type /privileged off first if that is really intended.",
-      "other": "Something went wrong."
+      "other": "Something went wrong.",
+      "ipc": "This action could not be completed. Restart the app and try again.",
+      "rawBody": "The service returned an unexpected response. Check the connection or settings and try again.",
+      "emptyFile": "This file is empty. Choose a file with content."
     },
     "act": {
       "write_file": "saving files",
@@ -1795,7 +1799,15 @@
     "notDownloaded": "Not downloaded",
     "testInference": "Test inference",
     "testRetrieval": "Test retrieval",
-    "testing": "Testing…"
+    "testing": "Testing…",
+    "llmRuntime": "LLM runtime",
+    "cpuFallback": "GPU start failed — running on CPU",
+    "inferenceOk": "Inference OK in {{s}}s",
+    "inferenceFailed": "Inference failed",
+    "inferenceFailedAfter": "Inference failed after {{s}}s",
+    "logTail": "Engine log (last lines)",
+    "retrievalTitle": "End-to-end retrieval test",
+    "queryPlaceholder": "query..."
   },
   "hub": {
     "appOnly": "The OpenLex hub is available in the desktop app.",

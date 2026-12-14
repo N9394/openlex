@@ -5,6 +5,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Fixed
+- **Desktop errors (F-21/F-22/F-24/F-27):** raw engine/IPC/HTTP-body errors in Diagnose (KI testen/Suche testen), update check, and attachment flows are mapped to one localized DE/EN message via the friendly-error path (no leaked JSON/HTTP bodies). Empty send shows a hint.
+
+### Fixed
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
 
 ### Security

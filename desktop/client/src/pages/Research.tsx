@@ -377,7 +377,7 @@ export default function Research() {
   // ── asking ──
   const send = async (raw: string) => {
     const typed = raw.trim()
-    if (!typed && !files.length) return
+    if (!typed && !files.length) return sys(t('chat.emptyHint', 'Write a question or attach a document first.'), 'warn')
     if (commands.intercept(typed)) return
     const e = engine()
     if (!e?.stream) return sys(t('chat.noEngine', 'The chat needs the OpenLex engine, which runs with the desktop app.'), 'warn')

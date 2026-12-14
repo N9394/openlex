@@ -386,7 +386,11 @@ export function friendly(err: unknown) {
   if (/model not installed|local engine unavailable/i.test(m)) return tr('err.noLocal', 'No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.')
   if (/model unavailable|not loaded|no model|llama/i.test(m)) return tr('err.notReady', 'The AI is not ready. Check it with /model.')
   if (/privileged/i.test(m)) return tr('err.privileged', 'This matter is privileged, so its documents stay on this computer. Type /privileged off first if that is really intended.')
+  if (/Error invoking remote method|No handler registered|ipcRenderer/i.test(m)) return tr('err.ipc', 'This action could not be completed. Restart the app and try again.')
+  if (/\bempty\b.*file|file is empty|0 bytes|no text found/i.test(m)) return tr('err.emptyFile', 'This file is empty. Choose a file with content.')
+  // Hide raw HTTP/JSON bodies (diagnostics/model errors sometimes leak these).
   const first = m.split('\n')[0].replace(/^Error:\s*/, '')
+  if (/^[\[{]/.test(first.trim()) || /"error"\s*:|<html|<!doctype/i.test(first)) return tr('err.rawBody', 'The service returned an unexpected response. Check the connection or settings and try again.')
   return first.length > 160 ? `${first.slice(0, 157)}…` : first || tr('err.other', 'Something went wrong.')
 }
 

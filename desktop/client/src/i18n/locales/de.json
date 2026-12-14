@@ -1140,7 +1140,8 @@
     "judgeNote": "Zweiter Durchgang",
     "questionLabel": "Ihre Frage",
     "privilegedShort": "vertraulich",
-    "nDocs": "{{n}} Dokumente"
+    "nDocs": "{{n}} Dokumente",
+    "emptyHint": "Schreiben Sie zuerst eine Frage oder hängen Sie ein Dokument an."
   },
   "turn": {
     "once": "einmal",
@@ -1253,7 +1254,10 @@
       "noLocal": "Auf diesem Computer ist noch kein KI-Modell installiert. Laden Sie eines mit /model herunter (Auf diesem Computer) oder nutzen Sie einen Cloud-Dienst.",
       "notReady": "Die KI ist nicht bereit. Prüfen Sie sie mit /model.",
       "privileged": "Diese Akte ist als vertraulich gekennzeichnet; ihre Dokumente bleiben daher auf diesem Computer. Geben Sie zuerst /privileged off ein, falls das wirklich beabsichtigt ist.",
-      "other": "Etwas ist schiefgegangen."
+      "other": "Etwas ist schiefgegangen.",
+      "ipc": "Diese Aktion konnte nicht abgeschlossen werden. Starten Sie die App neu und versuchen Sie es erneut.",
+      "rawBody": "Der Dienst hat eine unerwartete Antwort geliefert. Prüfen Sie Verbindung oder Einstellungen und versuchen Sie es erneut.",
+      "emptyFile": "Diese Datei ist leer. Wählen Sie eine Datei mit Inhalt."
     },
     "act": {
       "write_file": "Dateien speichern",
@@ -1854,7 +1858,15 @@
     "notDownloaded": "Nicht heruntergeladen",
     "testInference": "KI testen",
     "testRetrieval": "Suche testen",
-    "testing": "Wird getestet…"
+    "testing": "Wird getestet…",
+    "llmRuntime": "KI-Laufzeit",
+    "cpuFallback": "GPU-Start fehlgeschlagen — läuft auf CPU",
+    "inferenceOk": "KI-Test erfolgreich in {{s}} s",
+    "inferenceFailed": "KI-Test fehlgeschlagen",
+    "inferenceFailedAfter": "KI-Test nach {{s}} s fehlgeschlagen",
+    "logTail": "Engine-Protokoll (letzte Zeilen)",
+    "retrievalTitle": "Ende-zu-Ende-Suchtest",
+    "queryPlaceholder": "Suchbegriff..."
   },
   "hub": {
     "appOnly": "Der OpenLex-Hub ist Teil der Desktop-App.",

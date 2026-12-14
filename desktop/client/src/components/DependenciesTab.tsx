@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { friendly } from '../lib/turn'
 import { CheckCircle, AlertTriangle, Cpu, Database, Brain, Server, RefreshCw, Search } from 'lucide-react'
 
 type DepStatus = {
@@ -70,7 +71,7 @@ function LLMTestPanel() {
     try {
       const r = await (window as any).lexvault.testLLM()
       setResult(r)
-    } catch (e: any) { setResult({ ok: false, error: e?.message || String(e) }) }
+    } catch (e: any) { setResult({ ok: false, error: friendly(e) }) }
     finally { setRunning(false) }
   }
 
@@ -78,9 +79,9 @@ function LLMTestPanel() {
     <div className="mt-3 bg-obsidian/30 rounded p-3 text-sm">
       <div className="flex items-center justify-between gap-3 mb-2">
         <div className="text-cream">
-          LLM runtime
+          {t('diag.llmRuntime', 'LLM runtime')}
           {state?.fellBackToCpu && (
-            <span className="ml-2 text-yellow-500 text-xs">⚠ GPU spawn failed — running on CPU</span>
+            <span className="ml-2 text-yellow-500 text-xs">⚠ {t('diag.cpuFallback', 'GPU start failed — running on CPU')}</span>
           )}
         </div>
         <button
@@ -96,18 +97,18 @@ function LLMTestPanel() {
         <div className="mt-2 text-xs">
           {result.ok ? (
             <div className="text-forest">
-              ✓ Inference OK in {(result.elapsed / 1000).toFixed(1)}s — &ldquo;{(result.response || '').slice(0, 80)}&rdquo;
+              ✓ {t('diag.inferenceOk', 'Inference OK in {{s}}s', { s: (result.elapsed / 1000).toFixed(1) })} — &ldquo;{(result.response || '').slice(0, 80)}&rdquo;
             </div>
           ) : (
             <div className="text-red-400">
-              ✗ Inference failed{result.elapsed ? ` after ${(result.elapsed / 1000).toFixed(1)}s` : ''} — {result.error?.slice(0, 200) || `HTTP ${result.status}`}
+              ✗ {result.elapsed ? t('diag.inferenceFailedAfter', 'Inference failed after {{s}}s', { s: (result.elapsed / 1000).toFixed(1) }) : t('diag.inferenceFailed', 'Inference failed')} — {friendly(result.error || (result.status ? `HTTP ${result.status}` : ''))}
             </div>
           )}
         </div>
       )}
       {state?.logTail && (
         <details className="mt-2">
-          <summary className="cursor-pointer text-antique text-xs">llama-server log tail</summary>
+          <summary className="cursor-pointer text-antique text-xs">{t('diag.logTail', 'Engine log (last lines)')}</summary>
           <pre className="mt-2 text-xs font-mono text-cream/80 max-h-64 overflow-auto whitespace-pre-wrap">{state.logTail}</pre>
         </details>
       )}
@@ -124,13 +125,13 @@ function RetrievalTestPanel({ entitled }: { entitled: string[] }) {
   const run = async () => {
     setRunning(true); setResult(null)
     try { setResult(await (window as any).lexvault.testRetrieval({ jurisdiction, query })) }
-    catch (e: any) { setResult({ error: e?.message || String(e) }) }
+    catch (e: any) { setResult({ error: friendly(e) }) }
     finally { setRunning(false) }
   }
   return (
     <div className="mt-3 bg-obsidian/30 rounded p-3 text-sm">
       <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-        <div className="text-cream">End-to-end retrieval test</div>
+        <div className="text-cream">{t('diag.retrievalTitle', 'End-to-end retrieval test')}</div>
         <button onClick={run} disabled={running}
           className="px-3 py-1 bg-accent/20 text-accent rounded text-xs font-medium hover:bg-accent/30 disabled:opacity-50 flex items-center gap-1">
           {running ? <RefreshCw size={12} className="animate-spin" /> : <Search size={12} />}
@@ -143,7 +144,7 @@ function RetrievalTestPanel({ entitled }: { entitled: string[] }) {
           {entitled.map(c => <option key={c} value={c}>{c}</option>)}
         </select>
         <input className="flex-1 bg-obsidian/60 text-cream text-xs rounded px-2 py-1 border border-tobacco/40"
-          value={query} onChange={e => setQuery(e.target.value)} placeholder="query..."/>
+          value={query} onChange={e => setQuery(e.target.value)} placeholder={t('diag.queryPlaceholder', 'query...')}/>
       </div>
       {result && (
         <div className="text-xs space-y-1 font-mono">
@@ -154,7 +155,7 @@ function RetrievalTestPanel({ entitled }: { entitled: string[] }) {
                   (s.count != null ? ` count=${s.count}` : '') +
                   (s.dim != null ? ` dim=${s.dim}` : '') +
                   (s.result_count != null ? ` hits=${s.result_count} top="${(s.first_source || '').slice(0, 50)}" score=${(s.first_score || 0).toFixed(3)}` : '')
-                : (s.error || `HTTP ${s.status} ${s.body || ''}`).slice(0, 200)}
+                : friendly(s.error || (s.status ? `HTTP ${s.status}` : ''))}
             </div>
           ))}
           {result.diagnosis && (
