@@ -15,7 +15,7 @@ export const ENGINE_PORT = Number(process.env.E2E_ENGINE_PORT || 18271)
 const MODEL_PORT = ENGINE_PORT + 1
 export const WEB_PORT = ENGINE_PORT + 2
 
-const ANSWER = '**Short answer:** under § 879 ABGB a two-year non-compete is enforceable only if it is reasonable.\n\n| Point | Assessment |\n|---|---|\n| Duration | two years: likely too long |\n| Territory | EU-wide: likely too wide |\n\nArbeitnehmerschutzvorschriftenumsetzungsgesetzesnovellierungsverordnung.'
+export const ANSWER = '**Short answer:** under § 879 ABGB a two-year non-compete is enforceable only if it is reasonable.\n\n| Point | Assessment |\n|---|---|\n| Duration | two years: likely too long |\n| Territory | EU-wide: likely too wide |\n\nArbeitnehmerschutzvorschriftenumsetzungsgesetzesnovellierungsverordnung.'
 
 /**
  * opts.answer(prompt, body) → the fake model's reply (default: a fixed answer);
