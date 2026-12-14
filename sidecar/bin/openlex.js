@@ -149,7 +149,8 @@ async function workingFolder(a, { implicit = true } = {}) {
   const explicit = typeof a.folder === 'string'
   if (!explicit && !implicit) return {}
   const dir = path.resolve(explicit ? a.folder : process.cwd())
-  const info = await request('GET', `/api/folder?path=${encodeURIComponent(dir)}`)
+  let info
+  try { info = await request('GET', `/api/folder?path=${encodeURIComponent(dir)}`) } catch (err) { if (explicit) throw err; return {} }
   if (!info.ok) {
     if (explicit) throw new Error(info.error)
     return {}

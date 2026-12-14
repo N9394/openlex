@@ -573,7 +573,7 @@ async function handle(req, res) {
       const out = (e) => { rec.see(e); sendSse(res, e) }
       try {
         const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterId, () => run({
-          matterId, folder: folderDir || undefined, playbook: body.playbook, signal: ac.signal,
+          matterId, strict: true, folder: folderDir || undefined, playbook: body.playbook, signal: ac.signal,
           file: body.file, target: body.target, glossary: body.glossary, fileA: body.fileA, fileB: body.fileB, rate: body.rate !== false,
           files: Array.isArray(body.files) ? body.files : undefined, ...(wordDoc || {}),
           onProgress: (ev) => out({ type: 'progress', ...ev }),
@@ -1255,7 +1255,7 @@ async function handle(req, res) {
           for (const f of (Array.isArray(body.files) ? body.files : []).filter((x) => typeof x === 'string').slice(0, 50)) {
             try {
               require('./workspace').setBase(require('./agent-config').load().workspace)
-              const r = await require('./read').readDocument({ file: require('./workflows_docs').resolveDoc(matterId, f), name: path.basename(f) }, { ocr: false })
+              const r = await require('./read').readDocument({ file: require('./workflows_docs').resolveDoc(matterId, f, { strict: true }), name: path.basename(f) }, { ocr: false })
               items.push({ name: r.name, text: r.text })
             } catch { /* not readable here: the run reports it */ }
           }
@@ -1633,7 +1633,7 @@ async function handle(req, res) {
       const steps = require('./analysis').stepWords
       try {
         const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterId, () => require('./analysis').runAnalyse({
-          matterId, attachments, files, text: body.text, name: body.name, focus: body.focus, signal: ac.signal,
+          matterId, strict: true, attachments, files, text: body.text, name: body.name, focus: body.focus, signal: ac.signal,
           onProgress: (ev) => out({ type: 'step', kind: 'analyse', plain: steps(ev), ...ev }),
         })))))))
         for (const a of r.analyses) out({ type: 'analysis', analysis: a })
