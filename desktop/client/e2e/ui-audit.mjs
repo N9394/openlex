@@ -158,6 +158,29 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       await resetChat(page, WEB_PORT).catch(() => fail(where, 'resetChat failed'))
       await openPalette(page)
       await page.waitForTimeout(500)
+      // P1-1 palette a11y: footer hint, polite count live region, non-colour
+      // selected-row bar; ArrowDown moves the selection.
+      const pal = await page.evaluate(() => {
+        const live = document.querySelector('[data-testid=palette-count]')
+        const sel = document.querySelector('[data-testid=palette-item][data-selected]')
+        const footer = live ? live.nextElementSibling : null
+        return {
+          liveText: live ? live.textContent.trim() : null,
+          livePolite: live ? live.getAttribute('aria-live') : null,
+          footerText: footer ? footer.textContent.trim() : null,
+          selBarPx: sel ? parseFloat(getComputedStyle(sel).borderLeftWidth) : 0,
+          selIndex: sel ? sel.getAttribute('data-index') : null,
+        }
+      })
+      if (!pal.livePolite || pal.livePolite !== 'polite') fail(where, `palette live region missing/not polite: ${pal.livePolite}`)
+      if (!pal.liveText || !/results|Ergebnisse|No results|Keine/.test(pal.liveText)) fail(where, `palette count not announced: ${pal.liveText}`)
+      if (!pal.footerText || !/Esc/.test(pal.footerText)) fail(where, `palette footer hint missing: ${pal.footerText}`)
+      if (!(pal.selBarPx >= 3)) fail(where, `selected palette row has no non-colour bar (border-left ${pal.selBarPx}px)`)
+      await page.keyboard.press('ArrowDown')
+      await page.waitForTimeout(200)
+      const sel2 = await page.evaluate(() => document.querySelector('[data-testid=palette-item][data-selected]')?.getAttribute('data-index'))
+      if (sel2 === null || sel2 === undefined) fail(where, 'ArrowDown left no palette row selected')
+      else if (pal.selIndex !== null && sel2 === pal.selIndex) fail(where, `ArrowDown did not move palette selection (still ${sel2})`)
       await checkAt(page, where)
       if (w === dialogSizes[0][0]) await shot(page, tag, '03-cmd-k')
       await page.keyboard.press('Escape')

@@ -1600,10 +1600,12 @@
     "title": "Suche",
     "placeholder": "Akten, Gespräche, Gespeichertes, Dokumente, Befehle durchsuchen",
     "nothing": "Nichts gefunden für „{{q}}“.",
-    "keys": "↑↓ wählen · ↵ öffnen · Esc schließen",
+    "keys": "↑↓ bewegen · Enter öffnen · Esc schließen",
     "matters": "Akten",
     "moreHint": "Prüfraster, Pläne, Aktenschreibtisch, Hub",
-    "helpHint": "Befehle, Anleitungen, Diagnose"
+    "helpHint": "Befehle, Anleitungen, Diagnose",
+    "count": "{{count}} Ergebnisse",
+    "nothingShort": "Keine Ergebnisse"
   },
   "law": {
     "several": "Mehrere Länder",

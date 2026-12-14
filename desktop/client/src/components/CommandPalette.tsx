@@ -148,7 +148,7 @@ export default function CommandPalette() {
                   const i = results.indexOf(item)
                   return (
                     <button key={item.key} type="button" data-index={i} onClick={() => go(item)} onMouseMove={() => setSelected(i)}
-                      className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors ${i === selected ? 'bg-accent/10' : 'hover:bg-leather/30'}`} data-testid="palette-item">
+                      className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors border-l-[3px] ${i === selected ? 'bg-accent/10 border-accent' : 'border-transparent hover:bg-leather/30'}`} data-testid="palette-item" data-selected={i === selected || undefined}>
                       <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${i === selected ? 'bg-accent/20 text-accent' : 'bg-obsidian text-antique'}`}>{item.icon}</div>
                       <div className="flex-1 min-w-0">
                         <div className="text-sm font-medium text-cream truncate">{item.title}</div>
@@ -160,7 +160,8 @@ export default function CommandPalette() {
               </div>
             ))}
           </div>
-          <div className="px-4 py-2.5 border-t border-tobacco bg-obsidian/30 text-xs text-antique/60">{t('palette.keys', '↑↓ choose · ↵ open · esc close')}</div>
+          <div aria-live="polite" role="status" className="sr-only" data-testid="palette-count">{results.length ? t('palette.count', '{{count}} results', { count: results.length }) : t('palette.nothingShort', 'No results')}</div>
+          <div className="px-4 py-2.5 border-t border-tobacco bg-obsidian/30 text-xs text-antique/60">{t('palette.keys', '↑↓ move · Enter open · Esc close')}</div>
         </div>
       </div>
     </div>,

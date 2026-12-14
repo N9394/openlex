@@ -1596,10 +1596,12 @@
     "title": "Search",
     "placeholder": "Search matters, conversations, saved items, documents, commands",
     "nothing": "Nothing found for “{{q}}”.",
-    "keys": "↑↓ choose · ↵ open · esc close",
+    "keys": "↑↓ move · Enter open · Esc close",
     "matters": "Matters",
     "moreHint": "review grid, plans, matter desk, hub",
-    "helpHint": "commands, guides, diagnostics"
+    "helpHint": "commands, guides, diagnostics",
+    "count": "{{count}} results",
+    "nothingShort": "No results"
   },
   "panel": {
     "debateN": "Debate, {{n}} rounds",
