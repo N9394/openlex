@@ -120,7 +120,7 @@
     const mark = (s) => (s === 'done' ? '✓' : s === 'failed' ? '!' : '▸')
     const from = running ? Math.max(n - max, 0) : n
     const steps = act.steps.slice(from).map((s) => ({ text: s.text, status: s.status, current: s.status === 'now', mark: mark(s.status) }))
-    const summary = running ? '' : act.stopped ? `⏹ Stopped after ${took}` : act.failed ? `! Ended early after ${took}` : `✓ Done in ${took} · ${words.plural(n, 'step')}`
+    const summary = running ? '' : act.failed ? `! Ended early after ${took}` : act.stopped ? `⏹ Stopped after ${took}` : `✓ Done in ${took} · ${words.plural(n, 'step')}`
     return { running, steps, earlier: running ? from : 0, summary, label: running ? `Working… ${took} so far` : summary }
   }
 

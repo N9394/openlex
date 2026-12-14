@@ -1,7 +1,7 @@
 "use strict"
 /**
  * What OpenLex did for each request, in a form a front end can explain to
- * a lawyer: what was asked, what was looked at, where the data went and
+ * a lawyer: when, what kind of request, what was looked at, where data went and
  * the result. One JSONL file per matter (~/.lexvault/activity/<matter>.jsonl),
  * served by GET /api/activity (the last MAX_RECORDS) and, merged with the
  * audit log, by the AI record (record.js, GET /api/record). Lines are
@@ -11,9 +11,12 @@
  * Each request gets an id (`rid`); rec.run(fn) makes the audit lines written
  * inside it carry the same id, so the AI record can group them.
  *
- * Metadata only: the question (the conversation session stores it
- * already), clause headings, law citations, search words, web hosts,
- * file names, the AI services used. Never document text or the answer.
+ * Metadata only: when, which window, the kind of request, clause
+ * headings, law citations, search words, web hosts, file names, the AI
+ * services used and the outcome. Never the question text (the
+ * conversation session stores the exchange already; the record must not
+ * duplicate content — the "never the content" promise, F-11), never
+ * document text or the answer.
  *
  * toolDetail() is also what the agent puts on its `step` events, so a
  * front end can say "Searching Austrian law: “Gewährleistung Frist”"
@@ -74,10 +77,23 @@ const fileFor = (matterId) => path.join(DIR, `${String(matterId || 'none').repla
  * Start recording one request. `see(event)` takes every event sent to the
  * front end; `finish(result)` writes the record (best effort).
  */
+/**
+ * The one outcome definition for a run, shared with the chat (turn.ts
+ * runOutcome): 'failed' when the run ended with an error, else 'stopped'
+ * when the user stopped it, else 'done'. Failed wins over stopped so the
+ * record and the chat line can never disagree about precedence.
+ */
+function outcomeOf({ error = '', failed = false, aborted = false, stopped = false } = {}) {
+  return error || failed ? 'failed' : aborted || stopped ? 'stopped' : 'done'
+}
+
 function start({ matterId = null, kind = 'question', asked = '', client = null, files = [] } = {}) {
   const t0 = Date.now()
   const rid = `r_${t0.toString(36)}${require('crypto').randomBytes(3).toString('hex')}`
-  const rec = { at: new Date(t0).toISOString(), rid, ...(matterId ? { matter: String(matterId).slice(0, 80) } : {}), kind, asked: clip(asked, 200), ...(client ? { client: clip(client, 20) } : {}), ...(files.length ? { files: files.map((f) => path.basename(String(f)).slice(0, 80)).slice(0, 10) } : {}), looked: [], sources: [], data: [], suggestions: 0 }
+  // `asked` is accepted for the callers' convenience but deliberately NOT
+  // stored: the record is metadata only (F-11). The session keeps the text.
+  void asked
+  const rec = { at: new Date(t0).toISOString(), rid, ...(matterId ? { matter: String(matterId).slice(0, 80) } : {}), kind, ...(client ? { client: clip(client, 20) } : {}), ...(files.length ? { files: files.map((f) => path.basename(String(f)).slice(0, 80)).slice(0, 10) } : {}), looked: [], sources: [], data: [], suggestions: 0 }
   const seenLook = new Set()
   const look = (item) => {
     const key = JSON.stringify(item)
@@ -104,7 +120,10 @@ function start({ matterId = null, kind = 'question', asked = '', client = null, 
     else if (e.type === 'progress' && e.name) look({ document: clip(e.name, 80) })
     else if (e.type === 'progress' && e.document) look({ document: clip(e.document, 80) })
     else if (e.type === 'done' && e.stopped) stopped = true
-    else if (e.type === 'error') failed = clip(e.message, 200)
+    // A recoverable error (one part failed, the run goes on) is not a
+    // failed run — the same rule the chat applies (turn.ts), so the
+    // record and the chat agree on the outcome (F-11).
+    else if (e.type === 'error' && !e.recoverable) failed = clip(e.message, 200)
   }
   // extra: metadata a kind of request adds (a panel: which agents, which AI services — never what was said).
   const finish = ({ aborted = false, files: out = [], error = '', extra = null } = {}) => {
@@ -113,7 +132,7 @@ function start({ matterId = null, kind = 'question', asked = '', client = null, 
         ...rec,
         data: rec.data.map(({ key, ...x }) => x),
         ms: Date.now() - t0,
-        result: error || failed ? 'failed' : (aborted || stopped) ? 'stopped' : 'done',
+        result: outcomeOf({ error, failed, aborted, stopped }),
         ...(error || failed ? { error: clip(error || failed, 200) } : {}),
         ...(out.length ? { saved: out.filter(Boolean).map((f) => path.basename(String(f)).slice(0, 80)).slice(0, 10) } : {}),
         ...(extra && extra.panel ? { panel: panelMeta(extra.panel) } : {}),
@@ -150,6 +169,7 @@ function list(matterId, limit = 20) {
       try {
         const { prev, h, ...r } = JSON.parse(l)
         if (r.chain) continue // a chain marker, not a request
+        delete r.asked // lines written before F-11 stored the question text; never served again
         out.push(r)
       } catch { /* skip a broken line */ }
     }
@@ -159,4 +179,4 @@ function list(matterId, limit = 20) {
   }
 }
 
-module.exports = { toolDetail, start, list, fileFor, MAX_RECORDS, DIR }
+module.exports = { toolDetail, start, list, fileFor, outcomeOf, MAX_RECORDS, DIR }
