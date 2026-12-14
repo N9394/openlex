@@ -119,7 +119,7 @@ export default function MaDashboard() {
         </div>
         <button
           onClick={() => setCreating(true)}
-          className="btn-primary flex items-center gap-2"
+          className="btn-secondary flex items-center gap-2"
         >
           <Plus size={16} /> {t('ma.newDeal')}
         </button>

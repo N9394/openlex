@@ -29,7 +29,7 @@ export default function Record() {
         <p className="text-antique text-sm">{t('record.intro', 'What the AI did — each question and each larger piece of work: when, which AI and where it ran, what was looked up online. Never the content. The same record as /record in the chat, the terminal app and Word.')}</p>
       </div>
       <div className="flex gap-2 text-sm">
-        <button type="button" onClick={() => setAll(false)} className={!all ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'} disabled={!matter}>{matter ? t('record.thisMatter', 'This matter: {{title}}', { title: matter }) : t('record.noMatter', 'No matter chosen')}</button>
+        <button type="button" onClick={() => setAll(false)} className={!all && matter ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'} disabled={!matter}>{matter ? t('record.thisMatter', 'This matter: {{title}}', { title: matter }) : t('record.noMatter', 'No matter chosen')}</button>
         <button type="button" onClick={() => setAll(true)} className={all || !matter ? 'btn-primary !py-1.5' : 'btn-secondary !py-1.5'}>{t('record.all', 'All matters')}</button>
       </div>
       {note && <p className={`text-sm ${note.kind === 'bad' ? 'text-red-400' : 'text-forest'}`} role="status">{note.text}</p>}

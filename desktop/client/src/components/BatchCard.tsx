@@ -85,7 +85,7 @@ export default function BatchCard({ attachments = [], matterId, onStarted, kind 
         {estimate?.skipped ? <p className="text-xs text-amber-400">! {t('batch.skippedFiles', '{{n}} files are skipped (too large or unreadable).', { n: estimate.skipped })}</p> : null}
         {estimate && estimate.needsConfirm && !job && !cancelled && (
           <div className="flex gap-2 pt-1">
-            <button type="button" className="btn-primary !py-1.5 text-sm" onClick={start} data-testid="batch-start">{t('batch.startRun', 'Start')}</button>
+            <button type="button" className="btn-secondary !py-1.5 text-sm" onClick={start} data-testid="batch-start">{t('batch.startRun', 'Start')}</button>
             <button type="button" className="btn-secondary !py-1.5 text-sm" onClick={() => setCancelled(true)}>{t('batch.cancel', 'Not now')}</button>
           </div>
         )}

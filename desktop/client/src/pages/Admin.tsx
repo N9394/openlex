@@ -263,7 +263,7 @@ export default function Admin() {
                 <button
                   onClick={() => handleAcceptInvite(inv.id)}
                   disabled={acceptingInvite === inv.id}
-                  className="btn-primary"
+                  className="btn-secondary"
                 >
                   {acceptingInvite === inv.id ? t('admin.joining') : t('admin.accept')}
                 </button>

@@ -610,7 +610,7 @@ export default function Research() {
       {/* Conversations of this matter, from every window */}
       <aside className={`${sidebarCollapsed ? 'w-0 border-r-0' : 'w-72 border-r'} border-tobacco flex flex-col transition-[width] duration-200 overflow-hidden bg-deep-brown flex-shrink-0 ${narrowChat ? 'absolute inset-y-0 left-0 z-30 shadow-2xl' : ''}`} aria-hidden={sidebarCollapsed} data-testid="conversation-list">
         <div className="h-[72px] px-4 border-b border-tobacco flex items-center">
-          <button onClick={() => { startNew(); if (narrowChat) setListOpen(false) }} disabled={!!running} className="w-full btn-primary flex items-center justify-center gap-2 !py-2">
+          <button onClick={() => { startNew(); if (narrowChat) setListOpen(false) }} disabled={!!running} className="w-full btn-secondary flex items-center justify-center gap-2 !py-2">
             <Plus size={18} />
             {t('chat.new', 'New conversation')}
           </button>

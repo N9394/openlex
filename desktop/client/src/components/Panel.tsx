@@ -232,7 +232,7 @@ export default function PanelCard({ run, id, onPermission }: { run?: PanelRun; i
           {estimate.capReached ? <div className="text-red-400 text-xs">✗ {t('panel.capReached', 'This month\'s limit for online AI is reached. Use agents on this computer, or raise the limit.')}</div>
             : estimate.overCap ? <div className="text-amber-400 text-xs">! {t('panel.overCap', 'This may go over your monthly limit; the panel stops when the limit is reached and keeps what was said.')}</div> : null}
           <div className="flex gap-2">
-            {!estimate.capReached && <button type="button" className="btn-primary !py-1.5 text-xs" onClick={start} data-testid="panel-start">{t('panel.start', 'Start the panel (about €{{eur}})', { eur: estimate.eur.toFixed(2) })}</button>}
+            {!estimate.capReached && <button type="button" className="btn-secondary !py-1.5 text-xs" onClick={start} data-testid="panel-start">{t('panel.start', 'Start the panel (about €{{eur}})', { eur: estimate.eur.toFixed(2) })}</button>}
             <button type="button" className="btn-secondary !py-1.5 text-xs" onClick={() => setPhase('cancelled')}>{t('common.cancel', 'Cancel')}</button>
           </div>
         </div>

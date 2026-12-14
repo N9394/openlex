@@ -102,7 +102,7 @@ export default function MaPartyEditor({ dealId, parties, onUpdate }: Props) {
             </select>
           </div>
           <div className="flex gap-2">
-            <button onClick={handleAdd} disabled={loading || !form.name.trim()} className="btn-primary text-sm">
+            <button onClick={handleAdd} disabled={loading || !form.name.trim()} className="btn-secondary text-sm">
               {loading ? 'Adding...' : 'Add'}
             </button>
             <button onClick={() => setAdding(false)} className="btn-secondary text-sm">Cancel</button>

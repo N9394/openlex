@@ -81,7 +81,7 @@ export default function Saved() {
           <p className="text-antique text-sm">{matter ? t('saved.inMatter', 'Kept with {{title}} — in every window.', { title: matter.title }) : t('saved.noMatter', 'Without a matter. Choose a matter in the sidebar to see what is kept with it.')}</p>
         </div>
         <div className="flex gap-2 shrink-0">
-          <button type="button" onClick={() => setAdding(true)} className="btn-primary !py-1.5 text-sm inline-flex items-center gap-1"><Plus size={14} /> {t('saved.new', 'New note or clause')}</button>
+          <button type="button" onClick={() => setAdding(true)} className="btn-secondary !py-1.5 text-sm inline-flex items-center gap-1"><Plus size={14} /> {t('saved.new', 'New note or clause')}</button>
           <button type="button" onClick={() => fileRef.current?.click()} className="btn-secondary !py-1.5 text-sm inline-flex items-center gap-1"><FileUp size={14} /> {t('saved.addFile', 'Add a document')}</button>
           <input ref={fileRef} type="file" className="hidden" accept=".docx,.pdf,.xlsx,.eml,.txt,.md,.csv,.html,.rtf" onChange={(e) => upload(e.target.files)} />
         </div>
