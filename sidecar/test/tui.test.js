@@ -1581,9 +1581,8 @@ test('empty states fit 80x24 in plain ASCII (P2-2 ASCII leg)', async () => {
   }
 })
 
-test('error words: Settings crumb is › in Unicode and plain ASCII in the error box', async () => {
+test('error words: Settings crumb is › in Unicode and plain ASCII on the live error surface', async () => {
   const theme = await import('../tui/theme.mjs')
-  const ui = await import('../tui/ui.mjs')
   const api = await import('../tui/api.mjs')
   const binFriendly = require('../bin/friendly.js')
   const explain = require('../src/explain.js')
@@ -1650,24 +1649,32 @@ test('error words: Settings crumb is › in Unicode and plain ASCII in the error
     const errPrefs = api.errorParts('NO_KEY: no API key set (Settings → Model provider)')
     assert.strictEqual(errPrefs.todo, 'Add it in Settings > Which AI.')
     assert.ok(errPrefs.details.includes('Settings > Model provider'), `details converted: "${errPrefs.details}"`)
-    // ASCII mode: the error box frame is printable ASCII end to end, and
-    // the todo reaches the lawyer as "Settings > Which AI".
+    // ASCII mode: the LIVE error surface — matter.mjs feeds
+    // api.errorParts output into the transcript's inline err render
+    // (matter.mjs:340,348) — is printable ASCII end to end, and the todo
+    // reaches the lawyer as "Settings > Which AI". (The former ErrorBox
+    // component had no production callers; its frame pin is retired with
+    // it — this arm pins the path users actually see.)
     process.env.OPENLEX_ASCII = '1'
     theme.configure({}, { tty: false })
     assert.strictEqual(theme.look.ascii, true)
     assert.strictEqual(theme.asciiText('a → b › c ↑↓'), 'a > b > c ^v')
     const err = api.errorParts('NO_KEY: no API key set (Settings → Model provider)')
     assert.strictEqual(err.todo, 'Add it in Settings > Which AI.')
-    const r = show(h(ui.ErrorBox, { err, isActive: true }))
-    try {
-      const f = await waitFor(r, 'There is no key')
-      capture('error box (ASCII)', f)
-      assert.match(flat(f), /Settings > Which AI/)
-      const lines = String(f).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n')
-      for (const l of lines) assert.match(l, /^[\x20-\x7e]*$/, `error box line printable ASCII: "${l}"`)
-    } finally {
-      try { r.unmount() } catch { /* already gone */ }
-    }
+    // Same live render, discriminating setup: prefs-only ASCII (env unset,
+    // so bin crumbText cannot convert) — only the api seam conversion can
+    // make the transcript's inline err lines printable ASCII here.
+    delete process.env.OPENLEX_ASCII
+    theme.configure({ ascii: true }, { tty: false })
+    assert.strictEqual(theme.look.ascii, true)
+    const errLive = api.errorParts('NO_KEY: no API key set (Settings → Model provider)')
+    assert.strictEqual(errLive.todo, 'Add it in Settings > Which AI.')
+    const mt = await import('../tui/matter.mjs')
+    const lines = mt.transcript([{ role: 'ai', err: errLive, suggestions: [] }], 80).map((l) => l.segs.map((s) => s.t).join(''))
+    const joined = lines.join('\n')
+    assert.match(joined, /There is no key/)
+    assert.match(joined, /Settings > Which AI/)
+    for (const l of lines) assert.match(l, /^[\x20-\x7e]*$/, `matter error line printable ASCII: "${l}"`)
   } finally {
     for (const k of ['NO_COLOR', 'COLORTERM', 'COLORFGBG', 'OPENLEX_ASCII', 'OPENLEX_ACCESSIBLE']) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k] }
     theme.configure({}, { tty: false })
