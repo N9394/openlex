@@ -166,7 +166,7 @@ export function NewMatterForm({ onDone, onCancel }: { onDone: (m: Matter) => voi
   const field = 'input w-full !py-2 text-sm'
   return (
     <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); create() }} data-testid="new-matter-form">
-      <input autoFocus className={field} placeholder={t('matters.name', 'Name of the matter')} aria-label={t('matters.name', 'Name of the matter')} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+      <input autoFocus className={field} placeholder={t('matters.name', 'Name of the matter')} aria-label={t('matters.name', 'Name of the matter')} value={form.title} onChange={(e) => { setForm({ ...form, title: e.target.value }); if (error) setError('') }} />
       <input className={field} placeholder={t('matters.client', 'Client (optional)')} aria-label={t('matters.client', 'Client (optional)')} value={form.client} onChange={(e) => setForm({ ...form, client: e.target.value })} />
       <input className={field} placeholder={t('matters.number', 'Matter number (optional)')} aria-label={t('matters.number', 'Matter number (optional)')} value={form.number} onChange={(e) => setForm({ ...form, number: e.target.value })} />
       <input className={field} placeholder={t('matters.hide', 'Names to hide from online AI (optional, comma-separated)')} aria-label={t('matters.hide', 'Names to hide from online AI (optional, comma-separated)')} value={form.hide} onChange={(e) => setForm({ ...form, hide: e.target.value })} />

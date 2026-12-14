@@ -211,7 +211,9 @@
     "multiJurisdictionDb": "Multi-Jurisdiktions-Datenbank",
     "saveDescription": "Speichern Sie die letzte Recherche-Antwort im Tresor zur späteren Nutzung.",
     "sendToWord": "An Word senden (an der Cursorposition einfügen)",
-    "attachFolder": "Ordner anhängen (alle Dokumente darin)"
+    "attachFolder": "Ordner anhängen (alle Dokumente darin)",
+    "emptyQuickHelp": "Nichts hier gehört zu einer Akte. Wählen Sie in der Seitenleiste eine Akte, um das Gespräch dort weiterzuführen.",
+    "emptyMatterHelp": "Ihre Dokumente, das Recht, ein Entwurf. Dieses Gespräch ist in Word dasselbe."
   },
   "navigator": {
     "title": "Smart Legal Navigator",
@@ -1582,7 +1584,8 @@
       "analysis": "Analyse",
       "investigation": "Untersuchung",
       "diligence": "Due Diligence"
-    }
+    },
+    "needsTitleAndText": "Titel und Text ausfüllen."
   },
   "record": {
     "needsApp": "Das KI-Protokoll gibt es in der Desktop-App.",

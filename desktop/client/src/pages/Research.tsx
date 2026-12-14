@@ -27,7 +27,7 @@ import {
   endActivity, friendly, judgeLine, mark, permission, sourcesNote, startActivity, stopSentence, summaryLine,
 } from '../lib/turn'
 import { healthFromStatus, type ModelHealth } from '../lib/modelHealth'
-import { Attachment, attachFile, chipDetail, refusal } from '../lib/attach'
+import { Attachment, attachFile, attachPicked, chipDetail, refusal } from '../lib/attach'
 import AnalysisCard from '../components/AnalysisCard'
 import BatchCard from '../components/BatchCard'
 import SourceKeyCard from '../components/SourceKeyCard'
@@ -317,7 +317,7 @@ export default function Research() {
       sys(name === 'diligence'
         ? t('tools.chooseRoom', 'Choose the data room folder (or attach its documents): OpenLex reads them on this computer, then starts the review.')
         : t('tools.chooseDocs', 'Choose the documents to investigate (or a folder, or drop them here): then the investigation starts.'), 'info')
-      ;(name === 'diligence' ? folderRef : fileRef).current?.click()
+      if (name === 'diligence') folderRef.current?.click(); else void attachNative()
       return
     }
     if (name === 'draft' && !arg.trim() && !att.length) {
@@ -516,6 +516,29 @@ export default function Research() {
 
   // Attach: the engine reads the file on this computer (Word, PDF with text
   // recognition for scans, Excel, e-mail, text) and keeps it for this conversation.
+  const attachNative = async (opts?: { folder?: boolean }) => {
+    if (opts?.folder) { folderRef.current?.click(); return }
+    const pick = (window as any).lexvault?.pickFiles
+    if (!pick) { fileRef.current?.click(); return }
+    const r = await pick({ multiple: true })
+    if (!r?.ok || !r.files?.length) return
+    const arr = r.files as { name: string; data: string; size: number }[]
+    if (arr.length > 10) { setFlash(t('research.maxFiles', 'You can attach at most 10 files at once.')); return }
+    const sid = sidRef.current
+    for (const pf of arr) {
+      const no = refusal({ name: pf.name, size: pf.size })
+      if (no) { setFlash(no); continue }
+      if (files.some((x) => x.name === pf.name && x.bytes === pf.size)) { setFlash(t('research.duplicate', '{{name}} is already attached.', { name: pf.name })); continue }
+      setAttaching((n) => [...n, pf.name])
+      try {
+        const a = await attachPicked(pf, { matterId, sessionId: sid })
+        setFiles((prev) => prev.some((x) => x.name === a.name && x.bytes === a.bytes) ? prev : [...prev, a])
+        setFlash(null)
+      } catch (err) { setFlash(friendly(err)) }
+      finally { setAttaching((n) => n.filter((x) => x !== pf.name)) }
+    }
+  }
+
   const attach = async (list: FileList | File[] | null) => {
     const picked = Array.from(list || [])
     if (fileRef.current) fileRef.current.value = ''
@@ -834,7 +857,7 @@ export default function Research() {
           <div className="flex gap-3 items-end">
             <input ref={fileRef} type="file" multiple accept=".docx,.pdf,.xlsx,.eml,.txt,.md,.csv,.json,.xml,.html,.rtf" className="hidden" onChange={(e) => attach(e.target.files)} data-testid="attach-input" />
             <input ref={folderRef} type="file" multiple className="hidden" onChange={(e) => attach(e.target.files ? Array.from(e.target.files).filter((f) => !refusal(f)) : null)} {...({ webkitdirectory: '', directory: '' } as any)} />
-            <button type="button" onClick={() => fileRef.current?.click()} disabled={!!running} className="text-antique hover:text-cream transition-colors p-1.5 mb-1.5" aria-label={t('research.attachFile', 'Attach documents (Word, PDF, Excel, e-mail, text) — or drop them here')} title={t('research.attachFile', 'Attach documents (Word, PDF, Excel, e-mail, text) — or drop them here')}>
+            <button type="button" onClick={() => { void attachNative() }} disabled={!!running} className="text-antique hover:text-cream transition-colors p-1.5 mb-1.5" aria-label={t('research.attachFile', 'Attach documents (Word, PDF, Excel, e-mail, text) — or drop them here')} title={t('research.attachFile', 'Attach documents (Word, PDF, Excel, e-mail, text) — or drop them here')}>
               <Paperclip size={18} />
             </button>
             <button type="button" onClick={() => folderRef.current?.click()} disabled={!!running} className="text-antique hover:text-cream transition-colors p-1.5 mb-1.5" aria-label={t('research.attachFolder', 'Attach a folder (every document in it)')} title={t('research.attachFolder', 'Attach a folder (every document in it)')}>

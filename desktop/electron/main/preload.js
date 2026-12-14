@@ -134,6 +134,11 @@ contextBridge.exposeInMainWorld('lexvault', {
   // Renderer: const buf = await blob.arrayBuffer(); lexvault.saveFile({suggestedName: '...', bytes: buf})
   saveFile: (opts) => ipcRenderer.invoke('lexvault:saveFile', opts),
 
+  // Pick documents to attach via the native open dialog (defaults to Documents /
+  // last-used folder, labels accepted types). Returns { ok, cancelled?, files? }
+  // where each file is { name, data(base64), size, path }.
+  pickFiles: (opts) => ipcRenderer.invoke('lexvault:pickFiles', opts || {}),
+
   // OpenLex hub — offline link with the Word plugin (main/hub-client.js).
   //   hub.status()                 → { connected, sidecar }
   //   hub.sendToWord(text, meta)   → insert-text handoff into the open Word doc
