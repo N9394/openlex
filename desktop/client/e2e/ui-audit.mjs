@@ -18,7 +18,7 @@
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startStack, BRIDGE, WEB_PORT, ENGINE_PORT, ROOT } from './stack.mjs'
+import { startStack, ANSWER, BRIDGE, WEB_PORT, ENGINE_PORT, ROOT } from './stack.mjs'
 import { PLATFORMS, platformContextOptions, platformInitScript, CHECK_JS, collectPageErrors, resetChat } from './audit-lib.mjs'
 
 const args = process.argv.slice(2)
@@ -307,15 +307,22 @@ async function runPlatformPass(browser, st, platformId) {
 // failed): the answer step dismisses the redaction card by its button text.
 const OFFICE = `
 window.Office = { HostType: { Word: 'Word' }, EventType: { DocumentSelectionChanged: 'sel', OfficeThemeChanged: 'theme' }, CoercionType: { Text: 'text' }, AsyncResultStatus: { Succeeded: 'succeeded' },
-  context: { officeTheme: null, requirements: { isSetSupported: () => true }, document: { addHandlerAsync: () => {}, getSelectedDataAsync: (t, cb) => cb && cb({ status: 'succeeded', value: '' }) } },
+  context: { officeTheme: null, requirements: { isSetSupported: () => true }, document: { addHandlerAsync: (ev, cb) => { if (ev === 'sel') window.__selChanged = cb }, getSelectedDataAsync: (t, cb) => cb && cb({ status: 'succeeded', value: window.__selText || '' }) } },
   onReady: (cb) => { setTimeout(() => cb({ host: 'Word' }), 50); return Promise.resolve({ host: 'Word' }) } }
 window.Word = { run: async (fn) => fn({ document: { body: { text: 'SERVICE AGREEMENT', load() {}, paragraphs: { items: [{ text: 'SERVICE AGREEMENT', styleBuiltIn: 'Title', load() {} }], load() {} } } }, sync: async () => {} }) }`
+
+// The marker question gets a propose_suggestions reply so the Changes view
+// holds a real card; every other prompt gets the canned answer.
+const PROPOSE_MARKER = 'AUDITPROPOSE7f3'
+const wordAnswer = (prompt) => prompt.includes(PROPOSE_MARKER)
+  ? JSON.stringify({ tool: 'propose_suggestions', args: { suggestions: [{ summary: 'Audit fixture: shorten the non-compete duration', severity: 'medium', type: 'flag-favoring', proposed_text: 'The non-compete obligation lasts for a maximum of twelve months from the termination of the employment.', anchor: { text: 'two years' } }] } })
+  : ANSWER
 
 async function runWordPass(browser) {
   let st = null
   const errors = []
   try {
-    st = await startStack()
+    st = await startStack({ answer: wordAnswer })
     // P1-4: the pane's supported range is 320–450px; both bounds are
     // measured (overflow, hit targets, status word+symbol) in both themes.
     for (const [tag, theme, widths] of [['word-light', 'light', [320, 450]], ['word-dark', 'dark', [320, 450]]]) {
@@ -324,6 +331,9 @@ async function runWordPass(browser) {
       try {
         ctx = await browser.newContext({ viewport: { width: widths[0], height: 800 }, ...platformContextOptions(process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux') })
         await ctx.route('**/office.js', (r) => r.fulfill({ contentType: 'text/javascript', body: OFFICE }))
+        // Report the desktop app running so the pane's own hub poll shows
+        // the app pill (setAppLinked) — the app itself cannot run here.
+        await ctx.route('**/api/hub/info', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ peers: { app: { running: true } } }) }))
         await ctx.addInitScript(platformInitScript(process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux'))
         await ctx.addInitScript(`try { localStorage.setItem('openlex-theme', '${theme}') } catch {}`)
         const page = await ctx.newPage()
@@ -449,6 +459,66 @@ async function runWordPass(browser) {
           await shot(page, tag, 'w11-record')
           await page.click('#view-record .back').catch(() => {})
           await page.waitForTimeout(300)
+        }
+        if (tag === 'word-light') {
+          // Remaining views + forced-visible targets (light pass; target
+          // sizes are theme-independent): the selection hint through the
+          // real readSelection (stub-captured handler + controlled text),
+          // the app pill via the hub-info route, a real suggestion card
+          // in Changes (marker question -> propose_suggestions), and the
+          // scanned Outline tree — all measured at the 320/450 bounds.
+          await page.setViewportSize({ width: 320, height: 800 }); await page.waitForTimeout(300)
+          const pill = await page.evaluate(() => {
+            const p = document.querySelector('#appPill')
+            if (!p || p.hidden) return null
+            const r = p.getBoundingClientRect()
+            return { w: Math.round(r.width), h: Math.round(r.height) }
+          })
+          if (!pill || pill.h < 24 || pill.w < 24) fail(`${tag}/app-pill`, `forced-visible app pill missing or under 24px: ${JSON.stringify(pill)}`)
+          else ok(`${tag}/app-pill`, `app pill visible at 320px (${pill.w}x${pill.h})`)
+          await measurePane(`${tag}/app-pill 320px`)
+          await page.evaluate(() => { window.__selText = 'The employee shall not compete for two years after termination.' })
+          await page.evaluate(() => { if (window.__selChanged) window.__selChanged() })
+          const hintActs = page.locator('#hint .hint-act')
+          await hintActs.first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+          const hintRects = await hintActs.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { label: e.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height) } }))
+          if (hintRects.length < 3 || hintRects.some((r) => r.h < 24 || r.w < 24)) fail(`${tag}/hint`, `selection hint acts missing/under 24px: ${JSON.stringify(hintRects)}`)
+          else ok(`${tag}/hint`, `selection hint shows ${hintRects.length} acts >=24px at 320px (${hintRects.map((r) => r.label).join(' / ')})`)
+          await measurePane(`${tag}/hint 320px`)
+          await shot(page, tag, 'w13-hint')
+          await page.evaluate(() => { window.__selText = '' })
+          await page.evaluate(() => { if (window.__selChanged) window.__selChanged() })
+          await page.waitForTimeout(700)
+          const hintHidden = await page.evaluate(() => document.querySelector('#hint')?.hidden ?? true)
+          if (!hintHidden) fail(`${tag}/hint`, 'selection hint still visible after clearing the selection')
+          else ok(`${tag}/hint`, 'selection hint withdrawn on empty selection')
+          // Changes: marker question -> suggestion card -> Changes view.
+          await page.fill('#input', 'Suggest a shorter duration for the non-compete AUDITPROPOSE7f3')
+          await page.click('#send')
+          const sendBtn2 = page.getByRole('button', { name: /Send with these hidden|Mit diesen Verdeckungen senden/ })
+          if (await sendBtn2.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)) await sendBtn2.click()
+          await page.waitForSelector('#sugList .sug', { timeout: ANSWER_TIMEOUT_MS, state: 'attached' }).then(() => ok(`${tag}/changes`, 'suggestion card reached #sugList')).catch(() => fail(`${tag}/changes`, 'no suggestion card in #sugList'))
+          await page.click('#menuBtn'); await page.waitForTimeout(400)
+          await page.fill('#menuSearch', 'changes'); await page.keyboard.press('Enter'); await page.waitForTimeout(800)
+          await checkAt(page, `${tag}/changes`)
+          await measurePane(`${tag}/changes 320px`)
+          await shot(page, tag, 'w14-changes')
+          await page.setViewportSize({ width: 450, height: 800 }); await page.waitForTimeout(350)
+          await measurePane(`${tag}/changes 450px`)
+          await page.click('#view-changes .back'); await page.waitForTimeout(300)
+          // Outline: menu -> Read the document again -> tree nodes.
+          await page.setViewportSize({ width: 320, height: 800 }); await page.waitForTimeout(300)
+          await page.click('#menuBtn'); await page.waitForTimeout(400)
+          await page.fill('#menuSearch', 'outline'); await page.keyboard.press('Enter'); await page.waitForTimeout(800)
+          await page.click('#scanDoc'); await page.waitForTimeout(1200)
+          const nodeCount = await page.locator('#doctree .node').count()
+          if (!nodeCount) fail(`${tag}/outline`, 'no outline nodes after document scan')
+          else ok(`${tag}/outline`, `document scan rendered ${nodeCount} outline node(s)`)
+          await measurePane(`${tag}/outline 320px`)
+          await shot(page, tag, 'w15-outline')
+          await page.setViewportSize({ width: 450, height: 800 }); await page.waitForTimeout(350)
+          await measurePane(`${tag}/outline 450px`)
+          await page.click('#view-outline .back'); await page.waitForTimeout(300)
         }
         await page.keyboard.press('Escape'); await page.waitForTimeout(300)
       } catch (e) {
