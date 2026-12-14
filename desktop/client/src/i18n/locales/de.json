@@ -1258,6 +1258,7 @@
       "notReady": "Die KI ist nicht bereit. Prüfen Sie sie mit /model.",
       "modelDown": "{{name}} ist installiert, antwortet aber gerade nicht ({{reason}}). Öffnen Sie das Modellmenü (/model), um zu prüfen oder ein anderes Modell zu wählen.",
       "privileged": "Diese Akte ist als vertraulich gekennzeichnet; ihre Dokumente bleiben daher auf diesem Computer. Geben Sie zuerst /privileged off ein, falls das wirklich beabsichtigt ist.",
+      "draftNeed": "Sagen Sie, was entworfen werden soll — zum Beispiel: /draft eine Vertraulichkeitsvereinbarung zwischen zwei Unternehmen nach österreichischem Recht — oder hängen Sie ein Dokument an, das bearbeitet werden soll.",
       "other": "Etwas ist schiefgegangen."
     },
     "act": {
@@ -1382,6 +1383,7 @@
     "chooseRoom": "Wählen Sie den Ordner des Datenraums (oder hängen Sie seine Dokumente an): OpenLex liest sie auf diesem Computer und beginnt dann die Prüfung.",
     "chooseDocs": "Wählen Sie die Dokumente für die Untersuchung (oder einen Ordner, oder ziehen Sie sie hierher): Danach beginnt die Untersuchung.",
     "askQuestion": "Geben Sie Ihre Frage nach /investigate ein — oder eines von: haftung, kündigung, pflichten, vorteile.",
+    "draftHint": "Was soll ich entwerfen? z. B. /draft eine Vertraulichkeitsvereinbarung zwischen zwei Unternehmen nach österreichischem Recht — oder hängen Sie ein Dokument an, das ich bearbeiten soll.",
     "level": {
       "high": "hoch",
       "medium": "mittel",
@@ -1501,6 +1503,9 @@
     "fillHint": "Geben Sie den neuen Wert ein; jedes Vorkommen wird ersetzt. Mit [ECKIGEN KLAMMERN] entsteht eine Vorlage.",
     "fillIn": "Einsetzen",
     "aiNote": "Von der KI geschrieben — lesen Sie ihn vollständig, bevor Sie ihn verwenden. Es werden keine Gesetzesstellen aus dem Gedächtnis zitiert.",
+    "storedMatter": "In dieser Akte gespeichert",
+    "quickDraft": "Schnellentwurf",
+    "openFolder": "Ordner öffnen",
     "writingFirst": "Der erste Entwurf wird geschrieben… (das kann eine Minute dauern)",
     "opening": "Das Dokument wird als Entwurf geöffnet…",
     "status": {
@@ -1845,7 +1850,7 @@
     "wrong": "Etwas stimmt nicht",
     "wrongText": "Diagnose und was Sie dem Support schicken.",
     "commands": "Befehle im Chat",
-    "commandsIntro": "Tippen Sie / ins Fragefeld oder drücken Sie {{key}}, um alles zu durchsuchen. Klicken Sie auf einen Befehl, um ihn auszuführen.",
+    "commandsIntro": "Tippen Sie / ins Fragefeld oder drücken Sie {{key}}, um alles zu durchsuchen. Klicken Sie auf einen Befehl, um ihn auszuführen — /analyse, /investigate, /diligence und /draft öffnen sich im Fragefeld, damit Sie sie vervollständigen können.",
     "noCommands": "Die Befehle erscheinen, sobald die OpenLex-Engine läuft.",
     "diagnostics": "Diagnose",
     "diagIntro": "Der technische Zustand der OpenLex-Teile auf diesem Computer. Der Support fragt eventuell danach.",

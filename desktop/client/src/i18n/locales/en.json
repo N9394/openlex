@@ -1258,6 +1258,7 @@
       "notReady": "The AI is not ready. Check it with /model.",
       "modelDown": "{{name}} is installed but is not answering right now ({{reason}}). Open the model menu (/model) to check it or choose another model.",
       "privileged": "This matter is privileged, so its documents stay on this computer. Type /privileged off first if that is really intended.",
+      "draftNeed": "Say what to draft — for example: /draft a non-disclosure agreement between two companies, Austrian law — or attach a document to work on.",
       "other": "Something went wrong."
     },
     "act": {
@@ -1378,6 +1379,7 @@
     "chooseRoom": "Choose the data room folder (or attach its documents): OpenLex reads them on this computer, then starts the review.",
     "chooseDocs": "Choose the documents to investigate (or a folder, or drop them here): then the investigation starts.",
     "askQuestion": "Type your question after /investigate — or one of: liability, exit, obligations, advantages.",
+    "draftHint": "What should I draft? e.g. /draft a non-disclosure agreement between two companies, Austrian law — or attach a document to work on.",
     "level": {
       "high": "high",
       "medium": "medium",
@@ -1497,6 +1499,9 @@
     "fillHint": "Type the new value; every occurrence is replaced. Use [BRACKETS] to make a template.",
     "fillIn": "Fill in",
     "aiNote": "Written by AI — read it in full before you use it. No statutes are cited from memory.",
+    "storedMatter": "Stored in this matter",
+    "quickDraft": "Quick draft",
+    "openFolder": "Open folder",
     "writingFirst": "Writing the first draft… (this can take a minute)",
     "opening": "Opening the document as a draft…",
     "status": {
@@ -1786,7 +1791,7 @@
     "wrong": "Something is wrong",
     "wrongText": "Diagnostics and what to send to support.",
     "commands": "Commands in the chat",
-    "commandsIntro": "Type / in the question field, or press {{key}} to search everything. Click a command to run it.",
+    "commandsIntro": "Type / in the question field, or press {{key}} to search everything. Click a command to run it — /analyse, /investigate, /diligence and /draft open in the question field for you to complete.",
     "noCommands": "The commands appear when the OpenLex engine runs.",
     "diagnostics": "Diagnostics",
     "diagIntro": "The technical state of this computer's OpenLex parts. Support may ask you for it.",

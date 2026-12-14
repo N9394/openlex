@@ -1881,6 +1881,8 @@ async function handle(req, res) {
       if (body.path) {
         try { target = ws.resolve(body.path) } catch { /* keep base */ }
       }
+      // A draft's folder may not exist yet (nothing exported): create it so Open folder lands somewhere real.
+      try { require('fs').mkdirSync(target, { recursive: true }) } catch { /* the reveal below is best-effort */ }
       const { execFile } = require('child_process')
       if (process.platform === 'darwin') execFile('open', ['-R', target], () => {})
       else execFile('explorer.exe', ['/select,', target], () => {})
