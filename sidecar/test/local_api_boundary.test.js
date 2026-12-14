@@ -1,10 +1,11 @@
 "use strict"
 /**
  * Local API boundary (P0 security audit slice, a6fc3206f40f).
- * Enumerates listeners and pins: 127.0.0.1-only binding, auth/token handling
- * (none — loopback + request guard is the boundary), CORS, path traversal +
- * symlink escape, and request size limits. Offline; spawns the engine on a
- * temp port with fake model/qdrant endpoints.
+ * Enumerates listeners and pins: 127.0.0.1-only binding, the request guard
+ * (host/origin/fetch-metadata), hub-token gating of writes (POST /api/* —
+ * see local_api_auth.test.js), CORS, path traversal + symlink escape, and
+ * request size limits. Offline; spawns the engine on a temp port with fake
+ * model/qdrant endpoints.
  */
 const test = require('node:test')
 const assert = require('assert')
@@ -57,13 +58,13 @@ test('listener enumeration (source): engine binds 127.0.0.1; oauth loopback bind
   assert.match(supSrc, /listen\(PORTS\.llm,\s*'127\.0\.0\.1'/, 'desktop llm proxy must bind loopback only')
 })
 
-test('auth/token handling: no bearer token required or issued (loopback + request guard is the boundary)', async () => {
+test('reads (GET) stay open to local programs; the hub token is never issued in a response', async () => {
   const e = await startEngine()
   try {
     const noAuth = await call(e.port, '/api/status')
     assert.strictEqual(noAuth.status, 200)
     const withBogus = await call(e.port, '/api/status', { headers: { Authorization: 'Bearer nope' } })
-    assert.strictEqual(withBogus.status, 200, 'local loopback request is not gated by a bearer token')
+    assert.strictEqual(withBogus.status, 200, 'reads are not token-gated; writes (POST) are — see local_api_auth.test.js')
     assert.doesNotMatch(noAuth.raw, /"token"\s*:/)
   } finally { await e.stop() }
 })
@@ -119,10 +120,19 @@ test('static symlink escape is refused', async () => {
 test('request body size limit is enforced', async () => {
   const e = await startEngine()
   try {
+    // Send the hub token: without it the POST gate answers 401 before the
+    // body is read (local_api_auth.test.js), which would mask the size check.
+    // With the token the request reaches body reading and must be refused.
+    let token = ''
+    for (let i = 0; i < 50 && !token; i++) {
+      try { token = fs.readFileSync(path.join(e.DATA, 'run', 'hub.token'), 'utf8').trim() } catch { /* engine writes it on boot */ }
+      if (!token) await new Promise((r) => setTimeout(r, 40))
+    }
+    assert.match(token, /^[a-f0-9]{64}$/, 'hub token file exists in the engine data dir')
     const big = 'x'.repeat(6 * 1024 * 1024)
     let r
     try {
-      r = await call(e.port, '/api/policy', { method: 'POST', body: { a: big } })
+      r = await call(e.port, '/api/policy', { method: 'POST', body: { a: big }, headers: { Authorization: `Bearer ${token}` } })
     } catch (err) {
       // Server may destroy the oversized connection before a response is flushed.
       assert.match(String(err.code || err.message), /ECONNRESET|EPIPE|body too large/i)
