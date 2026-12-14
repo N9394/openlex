@@ -25,6 +25,7 @@ import {
   Activity, Basis, LawSource, ModelUse, WINDOW_WORDS, applyEvent, basedOn, checkLine, basisText, clip, dataLine, duration,
   endActivity, friendly, judgeLine, mark, permission, sourcesNote, startActivity, stopSentence, summaryLine,
 } from '../lib/turn'
+import { healthFromStatus, type ModelHealth } from '../lib/modelHealth'
 import { Attachment, attachFile, chipDetail, refusal } from '../lib/attach'
 import AnalysisCard from '../components/AnalysisCard'
 import BatchCard from '../components/BatchCard'
@@ -95,6 +96,16 @@ export default function Research() {
   const location = useLocation()
   const wordLink = useWordLink()
   const hasEngine = !!engine()?.stream
+  // The one model-health object (F-04/F-23): chat errors name the selected
+  // model and its reason from the same source as chip/dialog/Diagnose.
+  const modelHealthRef = useRef<ModelHealth | null>(null)
+  const loadHealth = useCallback(() => { engine()?.call('GET', '/api/status').then((st) => { modelHealthRef.current = healthFromStatus(st) }).catch(() => {}) }, [])
+  useEffect(() => {
+    loadHealth()
+    window.addEventListener('openlex:setup-changed', loadHealth)
+    window.addEventListener('focus', loadHealth)
+    return () => { window.removeEventListener('openlex:setup-changed', loadHealth); window.removeEventListener('focus', loadHealth) }
+  }, [loadHealth])
 
   const [matter, setMatter] = useState<Matter | null>(null)
   const [agents, setAgents] = useState<Agent[]>([])
@@ -219,7 +230,7 @@ export default function Research() {
       nearBottom.current = true
     } catch (err) {
       if (gen !== loadGen.current) return
-      setMessages([{ id: nextId(), role: 'sys', kind: 'bad', content: friendly(err) }])
+      setMessages([{ id: nextId(), role: 'sys', kind: 'bad', content: friendly(err, modelHealthRef.current) }])
     }
   }, [setMessages])
 
@@ -368,7 +379,7 @@ export default function Research() {
     try {
       return await runRedactionCheck({ ...body, messageName: t('redaction.yourQuestion', 'Your question'), ...(matterId ? { matterId } : {}) }, (review) => new Promise((resolve) => setCheck({ review, resolve })), /^de/i.test(i18n.language || '') ? 'de' : 'en', setScanning)
     } catch (err) {
-      sys(friendly(err), 'bad')
+      sys(friendly(err, modelHealthRef.current), 'bad')
       return null
     }
   }
@@ -376,6 +387,7 @@ export default function Research() {
 
   // ── asking ──
   const send = async (raw: string) => {
+    loadHealth() // fresh health, so a down local model is named in errors (F-23)
     const typed = raw.trim()
     if (!typed && !files.length) return
     if (commands.intercept(typed)) return
@@ -423,20 +435,20 @@ export default function Research() {
       const r = await e.stream('/api/chat', body, (ev) => {
         const at = Date.now()
         if (ev.type === 'text') {
-          if (!gotText) patch((a) => { a.act = applyEvent(a.act!, ev, at) })
+          if (!gotText) patch((a) => { a.act = applyEvent(a.act!, ev, at, modelHealthRef.current) })
           gotText = true
           buf += ev.text || ''
           if (!timer) timer = setTimeout(flush, 60)
           return
         }
         flush()
-        patch((a) => { a.act = applyEvent(a.act!, ev, at) })
+        patch((a) => { a.act = applyEvent(a.act!, ev, at, modelHealthRef.current) })
         if (ev.type === 'suggestion') patch((a) => { a.suggestions = [...(a.suggestions || []), ev.suggestion] })
         else if (ev.type === 'warning') patch((a) => { a.notes = [...(a.notes || []), String(ev.message || '')] })
         else if (ev.type === 'strategy') patch((a) => { a.reading = String(ev.text || '') })
         else if (ev.type === 'withheld') patch((a) => { a.notes = [...(a.notes || []), t('chat.withheld', 'Your firm\'s rules held this answer back{{why}}. Do not rely on the text above.', { why: ev.message ? `: ${ev.message}` : '' })] })
         else if (ev.type === 'skill_suggestion' && ev.name) patch((a) => { a.tip = t('chat.skillTip', 'Your firm\'s instructions “{{title}}” may fit — type /{{name}} followed by your question to use them.', { title: ev.title || ev.name, name: ev.name }) })
-        else if (ev.type === 'error' && !ev.recoverable) { failed = true; patch((a) => { a.error = friendly(ev.message) }) }
+        else if (ev.type === 'error' && !ev.recoverable) { failed = true; patch((a) => { a.error = friendly(ev.message, modelHealthRef.current) }) }
         else if (ev.type === 'permission') setPerm(ev)
         else if (ev.type === 'permission_result' && ev.by !== 'lawyer') {
           setPerm((p: any) => { if (p?.id === ev.id) sys(`${permission.settled(ev)}: ${p.summary}`, 'warn'); return p?.id === ev.id ? null : p })
@@ -445,7 +457,7 @@ export default function Research() {
       stopped = !!r?.stopped
     } catch (err) {
       failed = true
-      patch((a) => { a.error = friendly(err) })
+      patch((a) => { a.error = friendly(err, modelHealthRef.current) })
     }
     flush()
     patch((a) => {
@@ -469,7 +481,7 @@ export default function Research() {
     try {
       const r = await engine()!.call('POST', '/api/permissions/answer', { id: req.id, decision })
       sys(permission.answered(req, decision, r?.saved), decision === 'deny' ? 'warn' : 'ok')
-    } catch (err) { sys(friendly(err), 'bad') }
+    } catch (err) { sys(friendly(err, modelHealthRef.current), 'bad') }
   }
 
   const deleteConversation = async (c: Conversation) => {
@@ -478,7 +490,7 @@ export default function Research() {
       await engine()!.call('POST', '/api/session/clear', { sessionId: c.id })
       const list = await loadList(matterId)
       if (c.id === sessionId) openConversation(list[0]?.id || null)
-    } catch (err) { sys(friendly(err), 'bad') }
+    } catch (err) { sys(friendly(err, modelHealthRef.current), 'bad') }
   }
 
   // Attach: the engine reads the file on this computer (Word, PDF with text
@@ -501,7 +513,7 @@ export default function Research() {
         done.push(a)
         setFiles((cur) => [...cur.filter((x) => !sameDoc(x, a)), a])
       } catch (err) {
-        sys(`${f.name}: ${friendly(err)}`, 'bad')
+        sys(`${f.name}: ${friendly(err, modelHealthRef.current)}`, 'bad')
       } finally {
         setAttaching((cur) => cur.filter((n) => n !== f.name))
       }
@@ -570,15 +582,15 @@ export default function Research() {
         ...(att.length ? { attachments: att.map((f) => f.id), ...(named ? { focus: named } : {}) } : { files: [named] }),
       }, (ev) => {
         const at = Date.now()
-        patch((a) => { a.act = applyEvent(a.act!, ev, at) })
+        patch((a) => { a.act = applyEvent(a.act!, ev, at, modelHealthRef.current) })
         if (ev.type === 'analysis') patch((a) => { a.analyses = [...(a.analyses || []), ev.analysis] })
         else if (ev.type === 'step' && ev.step === 'plan') patch((a) => { a.reading = ev.plain })
-        else if (ev.type === 'error' && !ev.recoverable) patch((a) => { a.error = friendly(ev.message) })
+        else if (ev.type === 'error' && !ev.recoverable) patch((a) => { a.error = friendly(ev.message, modelHealthRef.current) })
         else if (ev.type === 'permission') setPerm(ev)
       }, streamId)
       stopped = !!r?.stopped
     } catch (err) {
-      patch((a) => { a.error = friendly(err) })
+      patch((a) => { a.error = friendly(err, modelHealthRef.current) })
     }
     patch((a) => {
       a.act = endActivity(a.act!, Date.now(), stopped)
@@ -597,7 +609,7 @@ export default function Research() {
     if (ok) { setCopied(m.id); setTimeout(() => setCopied(null), 2000) }
   }
   const toWord = async (m: Message) => {
-    try { await wordLink.sendToWord(m.content, { source: 'Research' }); setSentToWord(m.id); setTimeout(() => setSentToWord(null), 2000) } catch (err) { sys(friendly(err), 'bad') }
+    try { await wordLink.sendToWord(m.content, { source: 'Research' }); setSentToWord(m.id); setTimeout(() => setSentToWord(null), 2000) } catch (err) { sys(friendly(err, modelHealthRef.current), 'bad') }
   }
 
   const current = conversations.find((c) => c.id === sessionId)

@@ -1012,6 +1012,10 @@
     "orAlways": "Immer aktiv: Zero-Data-Retention, keine Anbieter, die Daten speichern oder zum Training nutzen, kein Ausweichen auf andere Anbieter.",
     "zdrSet": "Zero-Data-Retention aktivieren",
     "checkAgain": "Erneut prüfen",
+    "checking": "Wird geprüft…",
+    "checkedNow": "Gerade geprüft: {{result}}",
+    "portOwnedByOpenLex": "Port 11434 auf diesem Computer gehört zu OpenLex selbst — seinem eigenen lokalen KI-Dienst, nicht Ollama. Das Modell ist bereits vorhanden; es muss nichts heruntergeladen werden.",
+    "nothingFound": "kein lokales KI-Programm auf diesem Computer gefunden",
     "use": "{{name}} verwenden",
     "test": "Verbindung prüfen",
     "removeKey": "Schlüssel entfernen",
@@ -1252,6 +1256,7 @@
       "network": "Der KI-Dienst ist nicht erreichbar. Prüfen Sie die Internetverbindung (oder ob der Kanzleiserver läuft) und versuchen Sie es erneut.",
       "noLocal": "Auf diesem Computer ist noch kein KI-Modell installiert. Laden Sie eines mit /model herunter (Auf diesem Computer) oder nutzen Sie einen Cloud-Dienst.",
       "notReady": "Die KI ist nicht bereit. Prüfen Sie sie mit /model.",
+      "modelDown": "{{name}} ist installiert, antwortet aber gerade nicht ({{reason}}). Öffnen Sie das Modellmenü (/model), um zu prüfen oder ein anderes Modell zu wählen.",
       "privileged": "Diese Akte ist als vertraulich gekennzeichnet; ihre Dokumente bleiben daher auf diesem Computer. Geben Sie zuerst /privileged off ein, falls das wirklich beabsichtigt ist.",
       "other": "Etwas ist schiefgegangen."
     },

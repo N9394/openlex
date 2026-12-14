@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle, AlertTriangle, Cpu, Database, Brain, Server, RefreshCw, Search } from 'lucide-react'
+import { engine } from '../lib/commands'
+import { healthDetail, healthFromStatus, healthModelName, type ModelHealth } from '../lib/modelHealth'
 
 type DepStatus = {
   app: { version: string; platform: string; arch: string }
@@ -267,7 +269,9 @@ function normalise(d: any): DepStatus {
 }
 
 export default function DependenciesTab() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const lang = /^de/i.test(i18n.language || '') ? 'de' : 'en'
+  const [health, setHealth] = useState<ModelHealth | null>(null)
   const [dep, setDep] = useState<DepStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [packState, setPackState] = useState<Record<string, PackEvent>>({})
@@ -283,6 +287,8 @@ export default function DependenciesTab() {
         }
         const next = await w.lexvault.getDependencyStatus()
         if (!cancelled) { setDep(next ? normalise(next) : null); setError(next ? null : 'Status not available.') }
+        // The one model-health object (F-04/F-23): same source as chip/chat.
+        try { const st = await engine()?.call('GET', '/api/status'); if (!cancelled) setHealth(healthFromStatus(st)) } catch { /* dep status above still shows */ }
       } catch (e: any) {
         if (!cancelled) setError(e.message || String(e))
       }
@@ -313,8 +319,11 @@ export default function DependenciesTab() {
   if (error) return <div className="card text-red-400">{error}</div>
   if (!dep) return <div className="card text-antique">Loading…</div>
 
-  const modelStatus: 'ok' | 'busy' | 'down' =
-    dep?.model?.installed ? 'ok' : dep.model.state === 'downloading' ? 'busy' : 'down'
+  const modelStatus: 'ok' | 'warn' | 'busy' | 'down' = dep.model.state === 'downloading'
+    ? 'busy'
+    : health
+      ? health.reachable ? 'ok' : health.state === 'installed-not-running' ? 'warn' : 'down'
+      : dep?.model?.installed ? 'ok' : 'down'
   const modelDetail = dep.model.installed
     ? `${dep.hardware?.modelFilename || dep.model.filename} — ${formatBytes(dep.model.actualBytes || dep.hardware?.modelSizeBytes)}`
     : dep.model.state === 'downloading'
@@ -334,7 +343,7 @@ export default function DependenciesTab() {
         <div className="text-cream text-sm font-medium mb-2">{t('diag.hardware', "Hardware tier")}</div>
         <div className="bg-obsidian/30 rounded p-3 text-sm grid grid-cols-2 gap-2 font-mono">
           <div><span className="text-antique">Tier:</span> {dep.hardware?.tier || '—'}</div>
-          <div><span className="text-antique">Model:</span> {dep.hardware?.model || '—'}</div>
+          <div><span className="text-antique">Model:</span> {health ? (healthModelName(health) || '—') : dep.hardware?.model || '—'}</div>
           <div><span className="text-antique">Context:</span> {dep.hardware?.ctx?.toLocaleString() || '—'} tokens</div>
           <div><span className="text-antique">GPU layers:</span> {dep.hardware?.gpuLayers ?? '—'}</div>
           <div><span className="text-antique">Platform:</span> {dep.app.platform} {dep.app.arch}</div>
@@ -350,12 +359,13 @@ export default function DependenciesTab() {
             <Brain size={18} className="text-cream/70 flex-shrink-0" />
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-parchment text-sm">LLM model (qwen3.5:9b Q4_K_M)</span>
+                <span className="text-parchment text-sm">{health ? `LLM model (${healthModelName(health)}${health.sizeGb ? ` · ${health.sizeGb} GB` : ''})` : dep.model.filename ? `LLM model (${dep.model.filename})` : 'LLM model'}</span>
                 {modelStatus === 'ok' && <CheckCircle size={14} className="text-forest" />}
                 {modelStatus === 'busy' && <RefreshCw size={14} className="text-accent animate-spin" />}
+                {modelStatus === 'warn' && <AlertTriangle size={14} className="text-yellow-500" />}
                 {modelStatus === 'down' && <span className="inline-block w-2 h-2 rounded-full bg-red-500" />}
               </div>
-              <div className="text-antique text-xs">{modelDetail}</div>
+              <div className="text-antique text-xs">{dep.model.state === 'downloading' ? modelDetail : health ? healthDetail(health, lang) : modelDetail}</div>
               {dep.model.state === 'downloading' && (
                 <div className="mt-1 w-full h-1 bg-obsidian/40 rounded overflow-hidden">
                   <div className="h-full bg-accent transition-all" style={{ width: `${dep.model.pct}%` }} />

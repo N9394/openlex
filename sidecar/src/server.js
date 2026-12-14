@@ -429,10 +429,13 @@ async function handle(req, res) {
 
     if (req.method === 'GET' && p === '/api/status') {
       const llm = await llmPing()
+      // One health object for chip/chat/dialog/Diagnose (F-04/F-05/F-23):
+      // selected model, size, port owner, reachability and reason.
+      const modelHealth = await localModels.health(llm).catch(() => null)
       const qd = await qdrantPing()
       const embHealth = await embeddings.appHealth()
       return sendJson(res, 200, {
-        model: { loaded: llm.ok, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: activeProvider().id, local: !!activeProvider().local, region: activeProvider().region || null, display: describeProvider.label({ ...activeProvider(), model: activeProvider().model || activeProvider().defaultModel || null }, { localModel: localModels.currentName() }) },
+        model: { loaded: llm.ok, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: activeProvider().id, local: !!activeProvider().local, region: activeProvider().region || null, display: describeProvider.label({ ...activeProvider(), model: activeProvider().model || activeProvider().defaultModel || null }, { localModel: modelHealth?.modelId || localModels.currentName() }), health: modelHealth },
         llamaState,
         modelFile: resolveModelPath(),
         qdrant: qd,

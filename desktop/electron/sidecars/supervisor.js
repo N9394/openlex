@@ -384,12 +384,19 @@ telemetry_disabled: true
       // /api/chat/completions etc. We translate here so neither side has to
       // know about the other.
       if (req.method === 'GET' && (req.url === '/api/tags' || req.url === '/api/tags/')) {
+        // ONE entry with the real model name and size (F-04). This proxy
+        // used to return two size-0 'local' placeholders, which the model
+        // picker listed as two identical rows, both "in use".
+        const file = this._llmModelPath || this.modelPath
+        let name = 'local'
+        let size = 0
+        if (file) {
+          try { size = fs.statSync(file).size; name = path.basename(file).replace(/\.gguf$/i, '') } catch { /* not spawned yet */ }
+        }
+        if (name === 'local' && process.env.OLLAMA_MODEL && process.env.OLLAMA_MODEL !== 'local') name = process.env.OLLAMA_MODEL
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({
-          models: [
-            { name: process.env.OLLAMA_MODEL || 'local', model: 'local', size: 0, modified_at: new Date().toISOString() },
-            { name: process.env.OLLAMA_MODEL_FAST || 'local', model: 'local', size: 0, modified_at: new Date().toISOString() },
-          ],
+          models: [{ name, model: name, size, modified_at: new Date().toISOString() }],
         }))
         return
       }
