@@ -95,5 +95,7 @@ export function RecordView({ matterId = null }) {
         <//>`}
     <//>`
   }
-  return html`<${Frame} title="AI record" subtitle=${matterId ? matter?.title || '' : 'all matters'} status=${ctx.status(matter)} keys=${`↑↓ choose ${sym.sep} l only sent outside ${sym.sep} p PDF ${sym.sep} c CSV ${sym.sep} v check ${sym.sep} Esc back`}>${body}<//>`
+  const hasEntries = (data?.entries || []).length > 0
+  const keyHints = hasEntries ? `↑↓ choose ${sym.sep} l only sent outside ${sym.sep} p PDF ${sym.sep} c CSV ${sym.sep} v check ${sym.sep} Esc back` : `l only sent outside ${sym.sep} p PDF ${sym.sep} c CSV ${sym.sep} v check ${sym.sep} Esc back`
+  return html`<${Frame} title="AI record" subtitle=${matterId ? matter?.title || '' : 'all matters'} status=${ctx.status(matter)} keys=${keyHints}>${body}<//>`
 }
