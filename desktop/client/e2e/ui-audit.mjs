@@ -8,10 +8,10 @@
 //
 //   node e2e/ui-audit.mjs [--quick] [--shots DIR] [--out FILE]
 // --quick (CI): EN light at 1366+800, DE light at 1366, EN dark at 1366,
-// darwin+win32 platform branches at 1366, Word light at 350 px.
+// darwin+win32 platform branches at 1366; the Word pass always runs
+// 320+450 px in light and dark (P1-4 bounds), quick or full.
 // Full: EN/DE in light and dark at all four widths (dialogs at
-// 1366/800, plus 1920 in light), Word at
-// 320/350/500 (light) and 350 (dark). One fresh fake-model stack per pass.
+// 1366/800, plus 1920 in light). One fresh fake-model stack per pass.
 // Exits 1 with every failure listed; writes a JSON report next to the
 // screenshots (or ./ui-audit-report.json). Needs a built client and the
 // engine's dependencies. No paid calls, no real keys (fake model stack).
@@ -316,7 +316,9 @@ async function runWordPass(browser) {
   const errors = []
   try {
     st = await startStack()
-    for (const [tag, theme, widths] of [['word-light', 'light', QUICK ? [350] : [320, 350, 500]], ['word-dark', 'dark', [350]]]) {
+    // P1-4: the pane's supported range is 320–450px; both bounds are
+    // measured (overflow, hit targets, status word+symbol) in both themes.
+    for (const [tag, theme, widths] of [['word-light', 'light', [320, 450]], ['word-dark', 'dark', [320, 450]]]) {
       mkdirShots(tag)
       let ctx
       try {
@@ -344,16 +346,110 @@ async function runWordPass(browser) {
           fail(`${tag}/answer`, `Word answer table did not appear within ${ANSWER_TIMEOUT_MS}ms`)
         }
         await page.waitForTimeout(800)
+        // P1-4 measurements at each width: no page-level horizontal scroll,
+        // every visible hit target >= 24px (a checkbox/radio wrapped in a
+        // label is measured by its label), status shown by word + symbol.
+        const measurePane = async (where) => {
+          const m = await page.evaluate(() => {
+            const de = document.documentElement
+            const small = []
+            const sel = 'button, a[href], input:not([type=hidden]), select, textarea, summary, [tabindex]:not([tabindex="-1"])'
+            for (const el of document.querySelectorAll(sel)) {
+              if (el.closest('[hidden]') || el.hidden) continue
+              // inline prose links are exempt (header policy above; WCAG
+              // inline exception) — a canned answer may contain one
+              if (el.tagName === 'A' && el.closest('.md')) continue
+              const r = el.getBoundingClientRect()
+              if (r.width === 0 || r.height === 0) continue
+              let target = el
+              if ((el.type === 'checkbox' || el.type === 'radio') && el.closest('label')) target = el.closest('label')
+              const tr = target.getBoundingClientRect()
+              if (tr.height < 24 || tr.width < 24) small.push(`${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} ${Math.round(tr.width)}x${Math.round(tr.height)}`)
+            }
+            return {
+              hOverflow: de.scrollWidth > de.clientWidth + 1 || document.body.scrollWidth > de.clientWidth + 1,
+              small,
+              dlSym: document.querySelector('.dl-sym')?.textContent || '',
+              dlText: document.querySelector('.dl-text')?.textContent || '',
+              aiBadge: document.querySelector('#aiBadge')?.textContent || '',
+            }
+          })
+          let allGood = true
+          if (m.hOverflow) { fail(where, `horizontal page overflow at ${page.viewportSize()?.width}px`); allGood = false }
+          if (m.small.length) { fail(where, `hit targets <24px: ${m.small.slice(0, 6).join(', ')}`); allGood = false }
+          if (!m.dlSym.trim() || !m.dlText.trim()) { fail(where, `data line lost its word+symbol (sym="${m.dlSym}" text="${m.dlText}")`); allGood = false }
+          if (!m.aiBadge.trim()) { fail(where, 'AI badge has no word'); allGood = false }
+          if (allGood) ok(where, 'no h-overflow; all hit targets >=24px; status word+symbol present')
+          return m
+        }
         for (const w of widths) {
           await page.setViewportSize({ width: w, height: 800 }); await page.waitForTimeout(350)
           await checkAt(page, `${tag}/answer ${w}x800`)
           await shot(page, tag, 'w02-answer')
+          await measurePane(`${tag}/answer ${w}px`)
         }
+        // Keyboard: Tab order is DOM order (skip link → header → dock), and a
+        // tabbed-to control shows the 2px :focus-visible outline (P1-4).
+        if (tag === 'word-light') {
+          await page.setViewportSize({ width: 320, height: 800 }); await page.waitForTimeout(300)
+          // blur() (not body.focus(), a no-op) so Tab starts at the first stop
+          await page.evaluate(() => (document.activeElement)?.blur())
+          const focusSeq = []
+          const outlineById = {}
+          // generous window: if the answer gains tabbables (links, based-on
+          // marks) the dock controls must still be reached and checked
+          for (let i = 0; i < 24; i++) {
+            await page.keyboard.press('Tab')
+            const f = await page.evaluate(() => {
+              const el = document.activeElement
+              if (!el || el === document.body) return null
+              const cs = getComputedStyle(el)
+              return { id: el.id || el.className || el.tagName, fv: el.matches(':focus-visible'), ow: cs.outlineWidth, os: cs.outlineStyle }
+            })
+            if (f) { focusSeq.push(f.id); outlineById[f.id] = f }
+          }
+          // Chromium resumes sequential navigation from the last focused
+          // element even after blur(), so assert the cycle order rotated to
+          // the skip link rather than the capture start point.
+          const rot = focusSeq.indexOf('skip-link')
+          const seq = rot >= 0 ? focusSeq.slice(rot).concat(focusSeq.slice(0, rot)) : focusSeq
+          const at = (id) => seq.indexOf(id)
+          if (seq[0] !== 'skip-link' || seq[1] !== 'matterSel' || !(at('menuBtn') > 1 && at('menuBtn') < at('input') && at('input') < at('send') && at('send') < at('reviewBtn'))) {
+            fail(`${tag}/tab-order`, `unexpected Tab sequence: ${focusSeq.join(' > ')}`)
+          } else ok(`${tag}/tab-order`, `Tab order skip-link > header > question > Send > Review (${focusSeq.length} stops)`)
+          // the outline is asserted on the primary action itself, not just
+          // on whichever control happens to be tabbed to first
+          const sendOutline = outlineById['send']
+          if (!sendOutline) fail(`${tag}/focus-visible`, `#send never reached by Tab in 24 stops (seq: ${focusSeq.join(', ')})`)
+          else if (!sendOutline.fv || sendOutline.ow !== '2px' || sendOutline.os !== 'solid') fail(`${tag}/focus-visible`, `#send outline is ${sendOutline.os} ${sendOutline.ow} fv=${sendOutline.fv}, want solid 2px focus-visible`)
+          else ok(`${tag}/focus-visible`, '#send shows the 2px solid :focus-visible outline')
+          await shot(page, tag, 'w09-focus')
+        }
+        await page.setViewportSize({ width: 320, height: 800 }); await page.waitForTimeout(300)
         await page.click('#menuBtn'); await page.waitForTimeout(400)
         await page.fill('#menuSearch', 'settings'); await page.keyboard.press('Enter'); await page.waitForTimeout(1200)
         await checkAt(page, `${tag}/settings`)
         await shot(page, tag, 'w08-settings')
+        await measurePane(`${tag}/settings 320px`)
         report.passes[`${tag}/settingsHeight`] = await page.evaluate(() => document.querySelector('#view-settings')?.scrollHeight || 0)
+        await page.setViewportSize({ width: 450, height: 800 }); await page.waitForTimeout(350)
+        await shot(page, tag, 'w08-settings')
+        await measurePane(`${tag}/settings 450px`)
+        if (tag === 'word-light') {
+          // P1-4 review legs: the opened Advanced section and the AI-record
+          // view (date inputs, .rec-left) measured live, not only pinned in
+          // the contract test. Light pass only; heights are theme-independent.
+          await page.setViewportSize({ width: 320, height: 800 }); await page.waitForTimeout(300)
+          await page.click('#setAdvanced > summary'); await page.waitForTimeout(500)
+          await measurePane(`${tag}/settings-advanced 320px`)
+          await shot(page, tag, 'w10-advanced')
+          await page.click('#menuBtn'); await page.waitForTimeout(400)
+          await page.fill('#menuSearch', 'record'); await page.keyboard.press('Enter'); await page.waitForTimeout(1500)
+          await measurePane(`${tag}/record 320px`)
+          await shot(page, tag, 'w11-record')
+          await page.click('#view-record .back').catch(() => {})
+          await page.waitForTimeout(300)
+        }
         await page.keyboard.press('Escape'); await page.waitForTimeout(300)
       } catch (e) {
         fail(tag, `pass crashed: ${String(e.message).split('\n')[0]}`)

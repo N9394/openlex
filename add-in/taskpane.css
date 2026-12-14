@@ -59,6 +59,9 @@
   --shadow: 0 12px 32px rgba(60, 45, 25, 0.22);
 }
 
+:root { color-scheme: dark; }
+[data-theme="light"] { color-scheme: light; }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; }
 body {
@@ -110,7 +113,7 @@ body {
 .badge { font-size: 0.68rem; padding: 0.1rem 0.5rem; border-radius: 999px; border: 1px solid var(--hairline-strong); white-space: nowrap; }
 .badge.local { color: var(--ok); border-color: var(--ok); }
 .badge.cloud { color: var(--warn); border-color: var(--warn); }
-.app-pill { background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 0.68rem; }
+.app-pill { background: transparent; color: inherit; cursor: pointer; font: inherit; font-size: 0.68rem; min-height: 24px; display: inline-flex; align-items: center; }
 .matter-new { margin: 0 0.75rem 0.5rem; }
 .card-title { font-size: 0.9rem; margin: 0 0 0.3rem; }
 
@@ -278,14 +281,14 @@ h4 { font-size: 0.78rem; margin: 0.6rem 0 0.2rem; }
 /* ── the dock: data line · hint · question box · main action ───────────── */
 .dock { flex-shrink: 0; border-top: 1px solid var(--hairline); background: var(--bg); padding: 0.4rem 0.75rem 0.6rem; display: flex; flex-direction: column; gap: 0.4rem; }
 .dock.dock-min .composer, .dock.dock-min .mainrow, .dock.dock-min .hint, .dock.dock-min .review-opts { display: none !important; }
-.dataline { display: flex; align-items: baseline; gap: 0.3rem; font-size: 0.72rem; color: var(--text-dim); }
+.dataline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem; font-size: 0.72rem; color: var(--text-dim); }
 .dl-label { color: var(--text-faint); flex-shrink: 0; }
 .dl-sym { font-weight: 700; color: var(--ok); flex-shrink: 0; }
 .dataline.left .dl-sym { color: var(--warn); }
 .dataline.left .dl-text { color: var(--text); font-weight: 600; }
 .hint { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; font-size: 0.74rem; color: var(--text-dim); border: 1px dashed var(--hairline-strong); border-radius: var(--r-btn); padding: 0.25rem 0.4rem 0.25rem 0.55rem; }
 .hint-acts { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
-.hint-act { font: inherit; font-size: 0.72rem; background: none; border: none; color: var(--brass); text-decoration: underline; cursor: pointer; padding: 0.1rem 0.2rem; }
+.hint-act { font: inherit; font-size: 0.72rem; background: none; border: none; color: var(--brass); text-decoration: underline; cursor: pointer; padding: 0.2rem 0.35rem; min-height: 24px; display: inline-flex; align-items: center; }
 .hint-x { margin-left: auto; background: none; border: none; color: var(--text-faint); cursor: pointer; font-size: 0.75rem; padding: 0.15rem 0.3rem; min-width: 24px; min-height: 24px; }
 .composer { display: flex; gap: 0.4rem; align-items: flex-end; }
 .composer textarea { flex: 1; resize: none; padding: 0.5rem 0.85rem; min-height: 36px; height: 36px; overflow-y: auto; background: var(--glass); color: var(--text); border: 1px solid var(--hairline-strong); border-radius: 18px; font: inherit; font-size: 0.82rem; }
@@ -293,7 +296,8 @@ h4 { font-size: 0.78rem; margin: 0.6rem 0 0.2rem; }
 .composer textarea::placeholder { color: var(--text-faint); }
 .cmd-hint { color: var(--text-faint); font-size: 0.7rem; padding: 0 0.85rem; margin-top: -0.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dock.dock-min .cmd-hint { display: none !important; }
-.mainrow { display: flex; align-items: center; gap: 0.4rem; }
+.mainrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.mainrow .btn { white-space: nowrap; }
 .grow { flex: 1; }
 .review-opts { margin: 0; max-height: 50vh; overflow-y: auto; }
 .rv-focus { border: none; margin-top: 0.3rem; }
@@ -319,7 +323,7 @@ h4 { font-size: 0.78rem; margin: 0.6rem 0 0.2rem; }
 #send { border-radius: 999px; min-height: 36px; white-space: nowrap; flex-shrink: 0; }
 .btn-stop { background: var(--err-tint) !important; color: var(--err) !important; border-color: var(--err) !important; }
 .btn-row { display: flex; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.5rem; }
-.link { background: none; border: none; color: var(--brass); text-decoration: underline; cursor: pointer; font: inherit; font-size: 0.74rem; padding: 0; display: block; text-align: left; word-break: break-all; }
+.link { background: none; border: none; color: var(--brass); text-decoration: underline; cursor: pointer; font: inherit; font-size: 0.74rem; padding: 0.2rem 0.25rem; min-height: 24px; display: block; text-align: left; word-break: break-all; }
 
 /* ── "What can I do here?" menu ────────────────────────────────────────── */
 .menu { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.35); display: flex; align-items: flex-start; justify-content: center; padding: 0.6rem; }
@@ -339,11 +343,14 @@ h4 { font-size: 0.78rem; margin: 0.6rem 0 0.2rem; }
 .card { background: var(--glass); border: 1px solid var(--hairline); border-radius: var(--r-card); padding: 0.65rem 0.75rem; font-size: 0.8rem; margin: 0.3rem 0; }
 .muted { color: var(--text-faint); font-size: 0.76rem; }
 .row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: var(--text); margin: 0.45rem 0; flex-wrap: wrap; }
-label.row { flex-wrap: nowrap; align-items: flex-start; }
+label.row { flex-wrap: nowrap; align-items: flex-start; min-height: 24px; }
 label.row > input { margin-top: 0.15rem; }
 .row > .select, .row > input[type="text"], .row > .grow { flex: 1; min-width: 7rem; }
 .field-label { display: block; font-size: 0.74rem; color: var(--text-dim); margin: 0.5rem 0 0.2rem; }
 fieldset { border: none; }
+/* Every disclosure summary is a hit target: at least 24px tall (WCAG 2.5.8). */
+summary { min-height: 24px; }
+input[type="date"] { min-height: 24px; font: inherit; font-size: 0.78rem; color: var(--text); background: var(--sunk); border: 1px solid var(--hairline-strong); border-radius: var(--r-btn); padding: 0.2rem 0.4rem; }
 input[type="text"], input[type="password"], .select { width: 100%; padding: 0.45rem 0.6rem; background: var(--sunk); color: var(--text); border: 1px solid var(--hairline-strong); border-radius: var(--r-btn); font: inherit; font-size: 0.8rem; }
 .select option { background: var(--bg-raised); color: var(--text); }
 input::placeholder { color: var(--text-faint); }
@@ -388,7 +395,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brass); width:
 .rec-summary { font-weight: 600; font-size: 0.82rem; margin: 0.2rem 0; }
 .rec-note { font-size: 0.74rem; margin: 0 0 0.4rem; }
 .rec-filters { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 0.5rem; align-items: center; font-size: 0.78rem; }
-.rec-filters .rec-left { grid-column: 1 / -1; display: flex; gap: 0.35rem; align-items: center; }
+.rec-filters .rec-left { grid-column: 1 / -1; display: flex; gap: 0.35rem; align-items: center; min-height: 24px; }
 .rec-list { display: flex; flex-direction: column; gap: 0.3rem; margin-top: 0.5rem; }
 .rec-item { background: var(--glass); border: 1px solid var(--hairline); border-radius: var(--r-card); padding: 0.4rem 0.6rem; font-size: 0.78rem; }
 .rec-item summary { cursor: pointer; list-style: none; display: flex; gap: 0.4rem; align-items: baseline; }
@@ -397,7 +404,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brass); width:
 .rec-item .rec-sub { display: block; color: var(--text-dim); font-size: 0.72rem; }
 .rec-item ul { margin: 0.35rem 0 0; padding-left: 1.3rem; }
 .rec-bad { color: var(--bad, var(--warn)); font-weight: 600; }
-.dl-link { background: none; border: 0; padding: 0; margin-left: auto; color: var(--text-dim); text-decoration: underline; font: inherit; cursor: pointer; }
+.dl-link { background: none; border: 0; padding: 0.15rem 0.25rem; margin-left: auto; min-height: 24px; display: inline-flex; align-items: center; color: var(--text-dim); text-decoration: underline; font: inherit; cursor: pointer; }
 
 /* ── Settings: five short rows, the rest under "Advanced" ──────────────── */
 .set-row { margin: 0.35rem 0; scroll-margin-top: 6rem; }
