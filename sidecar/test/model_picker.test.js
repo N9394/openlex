@@ -299,18 +299,24 @@ test('Bedrock EU preset works with the prompt-cache points (eu. profile, Frankfu
 
 // ── the engine's routes, with fake programs on a fake PATH and a fake Ollama ──
 
+const ENG_TOKENS = new Map()
+
 function startEngine(env) {
   const port = 19000 + Math.floor(Math.random() * 800)
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
     env: { ...process.env, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_LLM_URL_STRICT: '1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', ...env },
     stdio: 'ignore',
   })
+  if (env.LEXVAULT_DATA_DIR) ENG_TOKENS.set(port, path.join(env.LEXVAULT_DATA_DIR, 'run', 'hub.token'))
   return { child, port }
 }
 
 function call(port, method, p, body) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {}
+  const tp = ENG_TOKENS.get(port)
+  if (tp) { try { headers.Authorization = `Bearer ${fs.readFileSync(tp, 'utf8').trim()}` } catch { /* engine not up yet */ } }
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers: body ? { 'Content-Type': 'application/json' } : {} }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers }, (res) => {
       let raw = ''
       res.on('data', (c) => { raw += c })
       res.on('end', () => {

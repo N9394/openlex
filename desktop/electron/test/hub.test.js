@@ -87,14 +87,21 @@ test('app connects, sends text to Word, receives open-in-app', async () => {
 
     // App → Word: a pane that subscribes later still gets the handoff.
     const sent = await app.send('insert-text', { text: '§ 1295 ABGB: Schadenersatz …', source: 'Research' })
+    // A real pane request carries the same-origin Origin the browser sets
+    // (the engine's pane check needs Origin + Sec-Fetch-Site, not either
+    // alone). Resolve on end too: a refused subscription must fail the
+    // assert below, not hang the suite until the job timeout.
+    const paneHeaders = { Origin: `http://127.0.0.1:${PORT}`, 'Sec-Fetch-Site': 'same-origin' }
     const pane = await new Promise((resolve) => {
-      const req = http.get({ host: '127.0.0.1', port: PORT, path: '/api/hub/events', headers: { 'Sec-Fetch-Site': 'same-origin' } }, (res) => {
+      const req = http.get({ host: '127.0.0.1', port: PORT, path: '/api/hub/events', headers: paneHeaders }, (res) => {
         let buf = ''
         res.on('data', (d) => {
           buf += d
           if (buf.includes('insert-text')) { req.destroy(); resolve(buf) }
         })
+        res.on('end', () => resolve(buf))
       })
+      req.on('error', () => resolve(''))
     })
     assert.ok(pane.includes(sent.event.id))
     assert.ok(pane.includes('1295 ABGB'))
@@ -102,7 +109,7 @@ test('app connects, sends text to Word, receives open-in-app', async () => {
     // Word → App
     await new Promise((resolve, reject) => {
       const body = JSON.stringify({ type: 'open-in-app', data: { view: 'research', query: 'Verjährung Schadenersatz' } })
-      const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/hub/events', method: 'POST', headers: { 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' } }, (res) => { res.resume(); res.on('end', resolve) })
+      const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/hub/events', method: 'POST', headers: { ...paneHeaders, 'Content-Type': 'application/json' } }, (res) => { res.resume(); res.on('end', resolve) })
       req.on('error', reject); req.end(body)
     })
     const ev = await until(() => events.find((e) => e.type === 'open-in-app'))
