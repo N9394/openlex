@@ -200,6 +200,44 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
         await page.waitForTimeout(600)
         await checkAt(page, where)
         if (w === dialogSizes[0][0] || w === 800) await shot(page, tag, `${name}`)
+        // P1-2 settings a11y: labelled fieldsets, named controls, helper-text
+        // contrast (R4 cream-dark), and a keyboard-completed data-rule change.
+        if (cmd === '/data') {
+          const a11y = await page.evaluate(() => {
+            const named = (el) => !!(el.getAttribute('aria-label') || el.closest('label') || (el.id && document.querySelector(`label[for="${el.id}"]`)))
+            const root = document.querySelector('[data-testid=data-rule]')
+            const fss = root ? [...root.querySelectorAll('fieldset')] : []
+            const inputs = root ? [...root.querySelectorAll('input,select,textarea')] : []
+            const lum = (r, g, b) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
+            const parse = (str) => { const m = str.match(/[\d.]+/g); return m && m.length >= 3 ? [+m[0], +m[1], +m[2]] : null }
+            const bgOf = (el) => { let e = el; while (e) { const bg = getComputedStyle(e).backgroundColor; if (!/^rgba\(0, 0, 0, 0\)$/.test(bg)) { const c = parse(bg); if (c) return c } e = e.parentElement } return [255, 255, 255] }
+            const ratio = (a, b) => { const x = lum(...a), y = lum(...b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+            const helpers = root ? [...root.querySelectorAll('p, span')].filter((e) => (e.textContent || '').trim().length > 25 && e.getBoundingClientRect().height > 0) : []
+            let minRatio = Infinity, worstText = ''
+            for (const h of helpers) { const c = parse(getComputedStyle(h).color); if (c) { const r = ratio(c, bgOf(h)); if (r < minRatio) { minRatio = r; worstText = (h.textContent || '').trim().slice(0, 40) } } }
+            return { fieldsets: fss.length, legendsOk: fss.filter((f) => f.querySelector('legend')?.textContent.trim()).length, unnamed: inputs.filter((i) => !named(i)).length, minRatio: isFinite(minRatio) ? Math.round(minRatio * 100) / 100 : null, worstText }
+          })
+          if (a11y.fieldsets < 3) fail(where, `data-rule fieldsets: ${a11y.fieldsets} < 3`)
+          if (a11y.legendsOk < a11y.fieldsets) fail(where, `data-rule fieldsets without legend text: ${a11y.legendsOk}/${a11y.fieldsets}`)
+          if (a11y.unnamed) fail(where, `data-rule controls without accessible name: ${a11y.unnamed}`)
+          if (a11y.minRatio !== null && a11y.minRatio < 6.5) fail(where, `data-rule helper text contrast ${a11y.minRatio} < 6.5 (R4 cream-dark): "${a11y.worstText}"`)
+          const modeIdx = () => page.evaluate(() => { const rs = [...document.querySelectorAll('[data-testid=data-rule] input[name=data-mode]')]; return rs.findIndex((r) => r.checked) })
+          const beforeIdx = await modeIdx()
+          await page.evaluate(() => { document.querySelector('[data-testid=data-rule] input[name=data-mode]:checked')?.focus() })
+          await page.keyboard.press('ArrowDown')
+          await page.waitForTimeout(1200)
+          const afterIdx = await modeIdx()
+          if (beforeIdx < 0 || afterIdx < 0 || afterIdx === beforeIdx) fail(where, `keyboard ArrowDown did not change data mode (before=${beforeIdx} after=${afterIdx})`)
+        }
+        if (cmd === '/law') {
+          const unnamedLaw = await page.evaluate(() => {
+            const named = (el) => !!(el.getAttribute('aria-label') || el.closest('label') || (el.id && document.querySelector(`label[for="${el.id}"]`)))
+            const root = document.querySelector('[data-testid=law-sections]')
+            if (!root) return -1
+            return [...root.querySelectorAll('input,select,textarea')].filter((e) => e.getBoundingClientRect().height > 0 && !named(e)).length
+          })
+          if (unnamedLaw > 0) fail(where, `law dialog controls without accessible name: ${unnamedLaw}`)
+        }
         if (cmd === '/data') {
           const tail = await page.evaluate(() => {
             const dialog = document.querySelector('[role=dialog]')
@@ -247,6 +285,18 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       report.passes[`${tag}${route}`] = r
       if (r.hScroll) fail(`${tag}${route}`, 'page scrolls sideways')
       for (const t of r.tiny.filter((x) => x.kind === 'primary')) fail(`${tag}${route}`, `primary target under 24px: ${t.label} ${t.w}×${t.h}`)
+      if (route === '/settings') {
+        await shot(page, tag, '30-settings')
+        for (const row of ['settings-language', 'settings-appearance']) {
+          const clicked = await page.evaluate((id) => { const el = document.querySelector(`[data-testid=${id}]`); if (!el) return false; el.click(); return true }, row)
+          if (!clicked) fail(`${tag}${route}`, `settings row ${row} missing`)
+          await page.waitForTimeout(500)
+          const labelledGroups = await page.evaluate(() => [...document.querySelectorAll('[role=group][aria-labelledby]')].filter((g) => { const id = g.getAttribute('aria-labelledby'); return id && document.getElementById(id)?.textContent.trim() }).length)
+          if (!(labelledGroups >= 2)) fail(`${tag}${route}`, `settings panel ${row}: labelled groups ${labelledGroups} < 2`)
+          await page.keyboard.press('Escape')
+          await page.waitForTimeout(400)
+        }
+      }
     }
     if (errors.length) fail(tag, `page/console errors: ${errors.slice(0, 3).join(' | ')}`)
     report.passes[`${tag}/__errors`] = errors

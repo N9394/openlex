@@ -1784,7 +1784,10 @@
     "redactHint": "Namen auf der Liste der Akte, E-Mail-Adressen, IBANs, Ausweis- und Telefonnummern werden ersetzt (pseudonymisiert), bevor etwas online geht – auch wenn Schwärzen mit Prüfung aus ist.",
     "euOnly": "Nur Rechenzentren in der EU",
     "euOnlyHint": "AWS Bedrock in Frankfurt, Mistral, Azure oder Google in einer EU-Region.",
-    "privileged": "Vertrauliche Akten bleiben immer auf diesem Computer, egal was hier angehakt ist."
+    "privileged": "Vertrauliche Akten bleiben immer auf diesem Computer, egal was hier angehakt ist.",
+    "modeLegend": "Wo Mandantendaten hingehen dürfen",
+    "servicesLegend": "Dienste, an die Mandantendaten gehen dürfen",
+    "optionsLegend": "Daten verbergen, bevor sie online gehen"
   },
   "matters": {
     "label": "Akte",

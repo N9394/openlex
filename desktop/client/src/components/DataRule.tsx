@@ -59,35 +59,42 @@ export default function DataRule({ say }: { say?: (text: string, kind?: 'ok' | '
   const radio = 'mt-0.5 shrink-0'
   return (
     <div className="space-y-3 text-sm" data-testid="data-rule">
-      {locked && <p className="text-antique flex items-center gap-1"><Lock size={12} /> {t('data.locked', 'Set by your firm.')}</p>}
+      {locked && <p className="text-cream-dark flex items-center gap-1"><Lock size={12} /> {t('data.locked', 'Set by your firm.')}</p>}
+      <fieldset className="space-y-3">
+        <legend className="sr-only">{t('data.modeLegend', 'Where client data may go')}</legend>
       <label className="flex items-start gap-2 text-cream cursor-pointer">
         <input type="radio" name="data-mode" className={radio} disabled={locked} checked={!allow} onChange={() => set({ mode: 'local-only' })} />
         <span><span className="inline-flex items-center gap-1"><Lock size={13} className="text-forest" /> {t('data.local', 'Only this computer')}</span>
-          <span className="block text-xs text-antique">{t('data.localHint', 'Nothing about your clients leaves this computer. Online AI and online look-ups get nothing.')}</span></span>
+          <span className="block text-xs text-cream-dark">{t('data.localHint', 'Nothing about your clients leaves this computer. Online AI and online look-ups get nothing.')}</span></span>
       </label>
       <label className="flex items-start gap-2 text-cream cursor-pointer">
         <input type="radio" name="data-mode" className={radio} disabled={locked} checked={allow} onChange={() => set({ mode: 'allow-list', providers: rule.providers || [] })} />
         <span><span className="inline-flex items-center gap-1"><Cloud size={13} className="text-antique" /> {t('data.allow', 'Also these services:')}</span></span>
       </label>
-      <div className="ml-6 grid gap-1">
+      </fieldset>
+      <fieldset className="ml-6">
+        <legend className="sr-only">{t('data.servicesLegend', 'Services client data may go to')}</legend>
+      <div className="grid gap-1">
         {targets.map((x) => (
-          <label key={x.id} className={`flex items-center gap-2 text-sm ${allow ? 'text-parchment' : 'text-antique'}`}>
+          <label key={x.id} className={`flex items-center gap-2 text-sm ${allow ? 'text-parchment' : 'text-cream-dark'}`}>
             <input type="checkbox" disabled={!allow || locked} checked={allow && (rule.providers || []).includes(x.id)} onChange={(ev) => toggle(x.id, ev.target.checked)} /> {x.label}
           </label>
         ))}
       </div>
-      <div className="border-t border-tobacco/60 pt-3 space-y-2">
+      </fieldset>
+      <fieldset className="border-t border-tobacco/60 pt-3 space-y-2">
+        <legend className="sr-only">{t('data.optionsLegend', 'Hide data before it goes online')}</legend>
         <RedactionSetting allow={allow} say={say} />
-        <label className={`flex items-start gap-2 ${allow ? 'text-cream' : 'text-antique'}`}>
+        <label className={`flex items-start gap-2 ${allow ? 'text-cream' : 'text-cream-dark'}`}>
           <input type="checkbox" className="mt-0.5" disabled={!allow || locked} checked={!!rule.redact} onChange={(ev) => set({ ...rule, redact: ev.target.checked })} />
-          <span>{t('data.redact', 'Always hide names and numbers, also without the check')}<span className="block text-xs text-antique">{t('data.redactHint', 'Names on the matter\'s list, e-mail addresses, IBANs, ID and phone numbers are replaced (pseudonymised) before anything goes online, even when the redaction check is off.')}</span></span>
+          <span>{t('data.redact', 'Always hide names and numbers, also without the check')}<span className="block text-xs text-cream-dark">{t('data.redactHint', 'Names on the matter\'s list, e-mail addresses, IBANs, ID and phone numbers are replaced (pseudonymised) before anything goes online, even when the redaction check is off.')}</span></span>
         </label>
-        <label className={`flex items-start gap-2 ${allow ? 'text-cream' : 'text-antique'}`}>
+        <label className={`flex items-start gap-2 ${allow ? 'text-cream' : 'text-cream-dark'}`}>
           <input type="checkbox" className="mt-0.5" disabled={!allow || locked} checked={(rule.regions || []).includes('eu')} onChange={(ev) => set({ ...rule, regions: ev.target.checked ? ['eu'] : undefined })} />
-          <span>{t('data.euOnly', 'Only data centres in the EU')}<span className="block text-xs text-antique">{t('data.euOnlyHint', 'AWS Bedrock in Frankfurt, Mistral, Azure or Google in an EU region.')}</span></span>
+          <span>{t('data.euOnly', 'Only data centres in the EU')}<span className="block text-xs text-cream-dark">{t('data.euOnlyHint', 'AWS Bedrock in Frankfurt, Mistral, Azure or Google in an EU region.')}</span></span>
         </label>
-      </div>
-      <p className="text-xs text-antique">{t('data.privileged', 'Privileged matters always stay on this computer, whatever is ticked here.')}</p>
+      </fieldset>
+      <p className="text-xs text-cream-dark">{t('data.privileged', 'Privileged matters always stay on this computer, whatever is ticked here.')}</p>
     </div>
   )
 }

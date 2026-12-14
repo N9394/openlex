@@ -1725,7 +1725,10 @@
     "redactHint": "Names on the matter's list, e-mail addresses, IBANs, ID and phone numbers are replaced (pseudonymised) before anything goes online, even when the redaction check is off.",
     "euOnly": "Only data centres in the EU",
     "euOnlyHint": "AWS Bedrock in Frankfurt, Mistral, Azure or Google in an EU region.",
-    "privileged": "Privileged matters always stay on this computer, whatever is ticked here."
+    "privileged": "Privileged matters always stay on this computer, whatever is ticked here.",
+    "modeLegend": "Where client data may go",
+    "servicesLegend": "Services client data may go to",
+    "optionsLegend": "Hide data before it goes online"
   },
   "matters": {
     "label": "Matter",

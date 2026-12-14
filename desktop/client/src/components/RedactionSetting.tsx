@@ -63,15 +63,15 @@ export default function RedactionSetting({ allow, say }: { allow: boolean; say?:
   }
   return (
     <div className="space-y-2" data-testid="redaction-setting">
-      <label className={`flex items-start gap-2 ${allow ? 'text-cream' : 'text-antique'}`}>
+      <label className={`flex items-start gap-2 ${allow ? 'text-cream' : 'text-cream-dark'}`}>
         <input type="checkbox" className="mt-0.5" disabled={locked} checked={on} onChange={(ev) => setCheck(ev.target.checked)} data-testid="redaction-toggle" />
         <span>{t('redaction.setting', 'Redaction check before cloud use (recommended)')}
-          {locked && <span className="ml-1 inline-flex items-center gap-0.5 text-xs text-antique"><Lock size={11} /> {t('data.locked', 'Set by your firm.')}</span>}
-          <span className="block text-xs text-antique">{allow
+          {locked && <span className="ml-1 inline-flex items-center gap-0.5 text-xs text-cream-dark"><Lock size={11} /> {t('data.locked', 'Set by your firm.')}</span>}
+          <span className="block text-xs text-cream-dark">{allow
             ? t('redaction.settingHint', 'Before a question or a document goes to an online AI, you see what OpenLex hides (names, numbers, addresses) and can change it. A help, not a guarantee: it can miss things.')
             : t('redaction.settingLocal', 'Not needed now: client data stays on this computer.')}</span></span>
       </label>
-      <div className="ml-6 text-xs text-antique space-y-1">
+      <div className="ml-6 text-xs text-cream-dark space-y-1">
         <p>
           {!canRun
             ? (model.installed
@@ -95,10 +95,10 @@ export default function RedactionSetting({ allow, say }: { allow: boolean; say?:
         <details className="ml-6 text-xs">
           <summary className="cursor-pointer text-antique hover:text-cream">{t('redaction.lists', 'Lists for “{{title}}”', { title: matter.title })}</summary>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <label className="text-antique">{t('redaction.alwaysHide', 'Always hide (one per line)')}
+            <label className="text-cream-dark">{t('redaction.alwaysHide', 'Always hide (one per line)')}
               <textarea className="input mt-1 w-full !py-1 !px-2 text-xs h-28" value={terms} onChange={(e) => setTerms(e.target.value)} data-testid="redaction-terms" />
             </label>
-            <label className="text-antique">{t('redaction.keepAsIs', 'Keep as it is (one per line)')}
+            <label className="text-cream-dark">{t('redaction.keepAsIs', 'Keep as it is (one per line)')}
               <textarea className="input mt-1 w-full !py-1 !px-2 text-xs h-28" value={keep} onChange={(e) => setKeep(e.target.value)} />
             </label>
           </div>
