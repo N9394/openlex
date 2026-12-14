@@ -74,3 +74,9 @@ export function configure(prefs = {}, { tty = !!process.stdout.isTTY } = {}) {
 }
 
 configure({}, { tty: !!process.stdout.isTTY || env.OPENLEX_FORCE_TTY === '1' })
+
+/** Engine/plain sentences in plain ASCII when the terminal needs it; identity otherwise. Arrows collapse to the ASCII crumb (`>`), up/down to `^`/`v`. */
+export function asciiText(s) {
+  if (!look.ascii) return String(s ?? '')
+  return String(s ?? '').replace(/✓/g, '+').replace(/✗/g, 'x').replace(/[—–]/g, '-').replace(/…/g, '...').replace(/·/g, '|').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/×/g, 'x').replace(/[→›]/g, '>').replace(/↑/g, '^').replace(/↓/g, 'v')
+}

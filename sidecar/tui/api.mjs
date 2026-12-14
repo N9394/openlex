@@ -8,6 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { asciiText } from './theme.mjs'
 
 const require = createRequire(import.meta.url)
 const client = require('../bin/client.js')
@@ -35,8 +36,14 @@ export const NAMES = {
 export const nameOf = (id) => NAMES[id] || (String(id).startsWith('mcp:') ? `connector ${String(id).slice(4)}` : String(id).startsWith('source:') ? `source ${String(id).slice(7)}` : id)
 
 /** Errors in plain words (bin/friendly.js): friendly() in one line, errorParts() as what · why · what to do. */
-const { friendly, errorParts } = require('../bin/friendly.js')
-export { friendly, errorParts }
+const { friendly: friendlyRaw, errorParts: errorPartsRaw } = require('../bin/friendly.js')
+
+/** The friendly sentences, in plain ASCII when the terminal needs it (the one seam every TUI error surface renders through). */
+export const friendly = (err) => asciiText(friendlyRaw(err))
+export const errorParts = (err) => {
+  const p = errorPartsRaw(err)
+  return { what: asciiText(p.what), why: asciiText(p.why), todo: asciiText(p.todo), details: asciiText(p.details) }
+}
 
 const q = (o) => { const s = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString(); return s ? `?${s}` : '' }
 

@@ -8,7 +8,9 @@
  * stderr, so `openlex ask … > answer.txt` keeps only the answer.
  */
 
-import { sym, look } from './theme.mjs'
+import { sym, look, asciiText } from './theme.mjs'
+
+export { asciiText }
 import { startActivity, applyEvent, explainStep, basedOnLines, doneLines, startWork, applyProgress, dataLine, duration, clock } from './explain.mjs'
 import { friendly } from './api.mjs'
 
@@ -110,12 +112,6 @@ export function workPrinter(kind, { out = process.stderr, tty = !!out.isTTY, now
 
 // ── the AI record (`openlex record`, and the terminal app's record view) ──
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-/** The engine's sentences in plain ASCII when the terminal needs it. */
-export function asciiText(s) {
-  if (!look.ascii) return String(s ?? '')
-  return String(s ?? '').replace(/✓/g, '+').replace(/✗/g, 'x').replace(/[—–]/g, '-').replace(/…/g, '...').replace(/·/g, '|').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/×/g, 'x')
-}
 
 /** "29 Oct 2026 14:02" (fixed English, local time). */
 export function recordWhen(iso) {

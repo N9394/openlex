@@ -11,7 +11,7 @@ import React, { useContext, useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput, useStdout } from 'ink'
 import htm from 'htm'
 import { TypingContext, AppContext } from './context.mjs'
-import { sym, color, look, configure } from './theme.mjs'
+import { sym, color, look, configure, asciiText } from './theme.mjs'
 
 export { sym, color, look, configure }
 export const html = htm.bind(React.createElement)
@@ -196,10 +196,10 @@ export function ErrorBox({ err, isActive = false }) {
   useInput((input) => { if (input === 'd' && err?.details) setOpen((o) => !o) }, { isActive: isActive && !!err?.details })
   if (!err) return null
   return html`<${Box} flexDirection="column" borderStyle=${look.accessible ? undefined : look.border} borderColor=${color.bad} paddingX=${look.accessible ? 0 : 1}>
-    <${Text} wrap="wrap"><${Text} color=${color.bad} bold>${sym.bad} ${look.accessible ? 'error: ' : ''}<//><${Text} bold>${err.what}<//><//>
-    ${err.why ? html`<${Text} wrap="wrap" dimColor>${err.why}<//>` : null}
-    ${err.todo ? html`<${Text} wrap="wrap">${err.todo}<//>` : null}
-    ${err.details && isActive ? html`<${Text} dimColor wrap="truncate-end">${open ? err.details : 'd: show details'}<//>` : null}
+    <${Text} wrap="wrap"><${Text} color=${color.bad} bold>${sym.bad} ${look.accessible ? 'error: ' : ''}<//><${Text} bold>${asciiText(err.what)}<//><//>
+    ${err.why ? html`<${Text} wrap="wrap" dimColor>${asciiText(err.why)}<//>` : null}
+    ${err.todo ? html`<${Text} wrap="wrap">${asciiText(err.todo)}<//>` : null}
+    ${err.details && isActive ? html`<${Text} dimColor wrap="truncate-end">${open ? asciiText(err.details) : 'd: show details'}<//>` : null}
   <//>`
 }
 

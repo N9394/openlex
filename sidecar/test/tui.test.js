@@ -1581,6 +1581,67 @@ test('empty states fit 80x24 in plain ASCII (P2-2 ASCII leg)', async () => {
   }
 })
 
+test('error words: Settings crumb is › in Unicode and plain ASCII in the error box', async () => {
+  const theme = await import('../tui/theme.mjs')
+  const ui = await import('../tui/ui.mjs')
+  const api = await import('../tui/api.mjs')
+  const binFriendly = require('../bin/friendly.js')
+  const explain = require('../src/explain.js')
+  const env = { ...process.env }
+  // The five Settings-pointing rules, in both twin implementations
+  // (bin/friendly.js for the terminal, src/explain.js for the engine):
+  // the crumb is › (the app's sym.crumb glyph), never a literal →.
+  const triggers = ['Blocked by data policy', 'no API key', '401 unauthorized', 'model not installed', 'model unavailable']
+  try {
+    process.env.OPENLEX_ASCII = '0'
+    theme.configure({}, { tty: false })
+    assert.strictEqual(theme.look.ascii, false, 'unicode look for the copy arm')
+    for (const t of triggers) {
+      const p = binFriendly.errorParts(t)
+      assert.ok(p.todo.includes('Settings ›'), `${t}: todo names Settings with the crumb: "${p.todo}"`)
+      assert.ok(!JSON.stringify(p).includes('→'), `${t}: no literal arrow in friendly parts`)
+      assert.ok(!binFriendly.friendly(t).includes('→'), `${t}: no literal arrow in friendly line`)
+      const line = explain.friendly(t)
+      assert.ok(line.includes('Settings ›'), `${t}: explain line names Settings with the crumb: "${line}"`)
+      assert.ok(!line.includes('→'), `${t}: no literal arrow in explain line`)
+    }
+    // Untouched by the ASCII look: identity.
+    assert.strictEqual(theme.asciiText('a → b › c ↑↓'), 'a → b › c ↑↓')
+    // The plain CLI seam: --ascii sets OPENLEX_ASCII=1, read at call time.
+    process.env.OPENLEX_ASCII = '1'
+    assert.strictEqual(binFriendly.errorParts('no API key').todo, 'Add it in Settings > Which AI.')
+    process.env.OPENLEX_ASCII = '0'
+    // Discriminating arm: prefs-only ASCII (env unset, so bin crumbText
+    // cannot convert) — the api wrapper alone must produce '>'.
+    theme.configure({ ascii: true }, { tty: false })
+    assert.strictEqual(theme.look.ascii, true)
+    const errPrefs = api.errorParts('NO_KEY: no API key set (Settings → Model provider)')
+    assert.strictEqual(errPrefs.todo, 'Add it in Settings > Which AI.')
+    assert.ok(errPrefs.details.includes('Settings > Model provider'), `details converted: "${errPrefs.details}"`)
+    // ASCII mode: the error box frame is printable ASCII end to end, and
+    // the todo reaches the lawyer as "Settings > Which AI".
+    process.env.OPENLEX_ASCII = '1'
+    theme.configure({}, { tty: false })
+    assert.strictEqual(theme.look.ascii, true)
+    assert.strictEqual(theme.asciiText('a → b › c ↑↓'), 'a > b > c ^v')
+    const err = api.errorParts('NO_KEY: no API key set (Settings → Model provider)')
+    assert.strictEqual(err.todo, 'Add it in Settings > Which AI.')
+    const r = show(h(ui.ErrorBox, { err, isActive: true }))
+    try {
+      const f = await waitFor(r, 'There is no key')
+      capture('error box (ASCII)', f)
+      assert.match(flat(f), /Settings > Which AI/)
+      const lines = String(f).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n')
+      for (const l of lines) assert.match(l, /^[\x20-\x7e]*$/, `error box line printable ASCII: "${l}"`)
+    } finally {
+      try { r.unmount() } catch { /* already gone */ }
+    }
+  } finally {
+    for (const k of ['NO_COLOR', 'COLORTERM', 'COLORFGBG', 'OPENLEX_ASCII', 'OPENLEX_ACCESSIBLE']) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k] }
+    theme.configure({}, { tty: false })
+  }
+})
+
 test('keys: Esc never quits; Ctrl+C stops a running answer, then twice quits (with a hint)', async () => {
   prefs({ setupDone: true })
   const r = show(h(App))
