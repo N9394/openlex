@@ -32,6 +32,75 @@ export async function loadCommands(lang: string): Promise<ChatCommand[]> {
   return Array.isArray(r?.commands) ? r.commands : []
 }
 
+/** The App commands before the engine's list arrives (or if it never does): the same names the
+ *  engine serves for this window (sidecar commands.js, surface "app") with their English/German
+ *  words, so "/" and "/model" are commands from the first keystroke — never a chat bubble while
+ *  the list is still loading (F-02). A test pins these names to the engine list. */
+const FALLBACK_RAW: { name: string; args: string; en: string; de: string }[] = [
+  { name: 'model', args: '[local | anthropic | openrouter:MODEL]', en: 'where the AI runs: on this computer, with an EU provider or in the cloud', de: 'wo die KI läuft: auf diesem Computer, bei einem EU-Anbieter oder in der Cloud' },
+  { name: 'data', args: '', en: 'where client data may go', de: 'wohin Mandantendaten gehen dürfen' },
+  { name: 'matter', args: '[name]', en: 'choose the matter you work on', de: 'die Akte wählen, an der Sie arbeiten' },
+  { name: 'as', args: '[role]', en: 'who OpenLex works as', de: 'als wer OpenLex arbeitet' },
+  { name: 'privileged', args: 'on|off', en: 'keep this matter on this computer', de: 'diese Akte auf diesem Computer behalten' },
+  { name: 'permissions', args: '', en: 'what OpenLex may do without asking', de: 'was OpenLex ohne Nachfrage darf' },
+  { name: 'sources', args: '', en: 'what the last answer is based on, in full', de: 'worauf die letzte Antwort beruht, vollständig' },
+  { name: 'law', args: '', en: 'where OpenLex looks up the law: switch a law database on or off, paste a key', de: 'wo OpenLex das Recht nachschlägt: Rechtsdatenbanken ein- oder ausschalten, Schlüssel einfügen' },
+  { name: 'analyse', args: '[document]', en: 'full analysis of a document: summary, risks, deadlines, obligations, clauses — export to Word, PDF or CSV', de: 'vollständige Analyse eines Dokuments: Zusammenfassung, Risiken, Fristen, Pflichten, Klauseln — Export nach Word, PDF oder CSV' },
+  { name: 'investigate', args: '[question | liability | exit | obligations | advantages]', en: 'one question across several documents: findings quoted per document, compared and double-checked — export to Word, PDF or CSV', de: 'eine Frage über mehrere Dokumente: Feststellungen mit Zitat je Dokument, verglichen und gegengeprüft — Export nach Word, PDF oder CSV' },
+  { name: 'diligence', args: '[buyer | seller] [share | asset | merger]', en: 'due diligence of a data room: a review grid per document, red flags, what is missing — export to Excel, CSV, Word or PDF', de: 'Due Diligence eines Datenraums: Prüfraster je Dokument, Red Flags, was fehlt — Export nach Excel, CSV, Word oder PDF' },
+  { name: 'draft', args: '[what to write]', en: 'write a draft, or work on an attached document: fill-ins, changes by instruction, a law check — export to Word or PDF, send to Word', de: 'einen Entwurf schreiben oder ein angehängtes Dokument bearbeiten: Platzhalter, Änderungen auf Anweisung, Rechtsprüfung — Export nach Word oder PDF, an Word senden' },
+  { name: 'saved', args: '', en: 'what is saved with this matter: answers, notes, clauses, documents, drafts', de: 'was bei dieser Akte gespeichert ist: Antworten, Notizen, Klauseln, Dokumente, Entwürfe' },
+  { name: 'agent', args: '[new | edit NAME | from-chat]', en: 'make your own agent, or change one: its name, what it does, which sources it uses, where it runs', de: 'einen eigenen Agenten anlegen oder ändern: Name, Aufgabe, Quellen, wo er läuft' },
+  { name: 'team', args: '[parallel | debate | review] [agents…]', en: 'a panel: several agents answer at once, argue a question out, or draft and review', de: 'ein Panel: mehrere Agenten antworten gleichzeitig, streiten eine Frage aus oder entwerfen und prüfen' },
+  { name: 'judge', args: 'on|off', en: 'check answers with a second pass (recommended)', de: 'Antworten in einem zweiten Durchgang prüfen (empfohlen)' },
+  { name: 'copy', args: '', en: 'copy the last answer', de: 'die letzte Antwort kopieren' },
+  { name: 'save', args: '[title]', en: 'keep the last answer with the matter (Saved; in the terminal also as a file)', de: 'die letzte Antwort bei der Akte behalten (Gespeichert; im Terminal auch als Datei)' },
+  { name: 'word', args: '', en: 'send the last answer to Word', de: 'die letzte Antwort an Word senden' },
+  { name: 'activity', args: '', en: 'what OpenLex did recently, and where data went', de: 'was OpenLex zuletzt getan hat und wohin Daten gingen' },
+  { name: 'record', args: '[all]', en: 'the AI record: what the AI did, to show a client', de: 'das KI-Protokoll: was die KI getan hat, zum Vorzeigen' },
+  { name: 'clear', args: '', en: 'start a new conversation', de: 'ein neues Gespräch beginnen' },
+  { name: 'help', args: '', en: 'these commands', de: 'diese Befehle' },
+]
+
+/** The fallback commands in `lang` ("de" or anything else → English help). */
+export function fallbackCommands(lang: string): ChatCommand[] {
+  const l = /^de/i.test(lang || '') ? 'de' : 'en'
+  return FALLBACK_RAW.map((c) => ({ name: c.name, args: c.args, help: l === 'de' ? c.de : c.en, description: { en: c.en, de: c.de }, surfaces: ['app'] }))
+}
+
+/** The engine's list once loaded, the fallback before that: the menu/intercept never wait on the engine. */
+export function effectiveCommands(loaded: ChatCommand[], lang: string): ChatCommand[] {
+  return loaded.length ? loaded : fallbackCommands(lang)
+}
+
+export type Intercept =
+  | { kind: 'command'; name: string; arg: string }
+  | { kind: 'menu' }
+  | { kind: 'unknown'; name: string; arg: string; guess: string | null }
+  | { kind: 'chat' }
+
+/**
+ * What a submitted composer text is: a known command, a bare "/" (open the
+ * menu), an unknown /word (intercepted with a correction, never sent as a
+ * question), or an ordinary question for the chat.
+ */
+export function resolveIntercept(text: string, loaded: ChatCommand[], lang = 'en'): Intercept {
+  const trimmed = text.trim()
+  if (trimmed === '/') return { kind: 'menu' }
+  const list = effectiveCommands(loaded, lang)
+  const c = parseCommand(trimmed)
+  if (!c) {
+    // A malformed slash word ("//model", "/model.", "/modél") is still a command attempt, never a question.
+    if (!trimmed.startsWith('/')) return { kind: 'chat' }
+    const m = /^\/+\s*([^\s]*)(?:\s+([\s\S]*))?$/.exec(trimmed)
+    const word = (m?.[1] || '').toLowerCase()
+    if (!word) return { kind: 'menu' }
+    return { kind: 'unknown', name: word, arg: (m?.[2] || '').trim(), guess: didYouMean(word, list.map((x) => x.name)) }
+  }
+  if (list.some((x) => x.name === c.name)) return { kind: 'command', name: c.name, arg: c.arg }
+  return { kind: 'unknown', name: c.name, arg: c.arg, guess: didYouMean(c.name, list.map((x) => x.name)) }
+}
+
 /** Is the "/" menu wanted for this composer text? Returns the typed word ('' right after "/"). */
 export function menuQuery(text: string): string | null {
   const m = /^\/([\w-]*)$/.exec(text)

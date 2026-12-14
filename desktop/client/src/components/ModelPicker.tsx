@@ -14,6 +14,7 @@
 // switches), a download sized to this computer through Ollama, or plain
 // install steps — OpenLex installs nothing itself.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Cloud, Cpu, Download, Settings2, Trash2, X } from 'lucide-react'
@@ -96,6 +97,7 @@ const changed = () => window.dispatchEvent(new CustomEvent('openlex:setup-change
 export function ModelLabel({ onOpen }: { onOpen: () => void }) {
   const { t } = useTranslation()
   const lang = useLang()
+  const navigate = useNavigate()
   const [info, setInfo] = useState<{ display: PickerProvider['display']; active: string; spend: Spend | null; health: ModelHealth | null } | null>(null)
   const [about, setAbout] = useState(false)
   const [spendOpen, setSpendOpen] = useState(false)
@@ -116,10 +118,11 @@ export function ModelLabel({ onOpen }: { onOpen: () => void }) {
     load()
     const on = () => load()
     window.addEventListener('openlex:setup-changed', on)
+    window.addEventListener('openlex:model-health', on)
     window.addEventListener('focus', on)
     hubBridge()?.onEvent((ev) => { if (ev.type === 'provider-changed') load() })
     const timer = setInterval(load, 60000)
-    return () => { window.removeEventListener('openlex:setup-changed', on); window.removeEventListener('focus', on); clearInterval(timer) }
+    return () => { window.removeEventListener('openlex:setup-changed', on); window.removeEventListener('openlex:model-health', on); window.removeEventListener('focus', on); clearInterval(timer) }
   }, [load])
 
   if (!info) return null
@@ -149,7 +152,12 @@ export function ModelLabel({ onOpen }: { onOpen: () => void }) {
             ? t('modelPicker.spendOfCap', '{{spent}} of {{cap}} this month', { spent: euro(spend.total, lang), cap: euro(spend.cap, lang) })
             : t('modelPicker.spendNoCap', '{{spent}} this month', { spent: euro(spend?.total || 0, lang) })}
       </button>
-      {local && info.health && !info.health.reachable && <span role="status" className="text-amber-400">{healthDetail(info.health, lang)}</span>}
+      {local && info.health && !info.health.reachable && (
+        <span role="status" className="text-amber-400">
+          {t('modelPicker.notReady', 'AI not ready')}: {healthDetail(info.health, lang)}{' '}
+          <button type="button" className="underline" onClick={() => navigate('/setup')}>{t('modelPicker.setupNow', 'Set it up now')}</button>
+        </span>
+      )}
       {!local && <button type="button" onClick={() => setAbout(true)} className="py-1 text-antique underline hover:text-cream">{t('modelPicker.aboutData', 'About data')}</button>}
       {showWarn && (
         <span role="status" className={level === 'stop' || level === 'error' ? 'text-red-400' : 'text-amber-400'}>
