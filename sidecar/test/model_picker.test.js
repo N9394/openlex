@@ -378,7 +378,7 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     await waitUp(eng.port)
     const d = await call(eng.port, 'GET', '/api/local/detect')
     assert.deepStrictEqual([d.ollama.installed, d.ollama.running, d.llamacpp.installed], [false, false, false])
-    assert.strictEqual(d.recommended.name, 'qwen3:8b', '16 GB → Qwen3 8B')
+    assert.strictEqual(d.recommended.name, 'qwen3:14b', '16 GB → largest fitting model (681f ranker: Qwen3 14B at 9.3 GB within 80% of RAM)')
     assert.strictEqual(d.install.ollama, 'https://ollama.com/download')
     assert.strictEqual(d.install.brew, process.platform === 'darwin' ? 'brew install llama.cpp' : null)
     const failed = await call(eng.port, 'POST', '/api/local/pull', { model: 'qwen3:8b' })

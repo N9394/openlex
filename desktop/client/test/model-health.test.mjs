@@ -48,6 +48,11 @@ test('model dialog: list is single-active; download-first is off when a model is
   assert.match(picker, /hasInstalled \? \[\] : det\.options\.filter/)
   assert.match(picker, /healthDetail\(health, lang\)/, 'dialog shows the one health line')
   assert.match(picker, /r\.name === h\.modelId/, 'dialog active row follows health.modelId')
+  assert.match(picker, /o\.downloadable !== false/, 'download list excludes non-downloadable catalog entries (e.g. Lotus GGUF)')
+  assert.match(picker, /rec\.why\[lang\]/, 'dialog shows the ranker why line')
+  assert.match(setup, /rec\.why\[lang\]/, 'setup shows the ranker why line')
+  assert.match(picker, /removeAskFile/, 'GGUF delete copy must not promise re-download')
+  assert.match(picker, /licenceCheck/, 'non-Apache licence surfaced before download')
 })
 
 test('port 11434 owned by OpenLex is named OpenLex in dialog and setup, with a usable model', () => {
