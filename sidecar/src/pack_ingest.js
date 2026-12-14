@@ -75,8 +75,10 @@ function verifyFiles(manifest, unpackedDir) {
   }
 }
 
-function verifySignature(manifest, unpackedDir) {
-  if (!PUBLIC_KEY_PEM) {
+// publicKeyPem defaults to the key embedded at load time; tests pass it
+// explicitly so both arms (key set / unset) can be exercised in one process.
+function verifySignature(manifest, unpackedDir, publicKeyPem = PUBLIC_KEY_PEM) {
+  if (!publicKeyPem) {
     console.warn('[pack_ingest] no public key embedded — skipping signature verify (DEV ONLY)')
     return
   }
@@ -86,7 +88,7 @@ function verifySignature(manifest, unpackedDir) {
   const payload = Object.keys(manifest.files).sort()
     .map(name => `${name}\0${manifest.files[name].sha256}`)
     .join('\n')
-  const publicKey = crypto.createPublicKey(PUBLIC_KEY_PEM)
+  const publicKey = crypto.createPublicKey(publicKeyPem)
   const ok = crypto.verify(null, Buffer.from(payload, 'utf8'), publicKey, sig)
   if (!ok) throw new Error('signature did NOT verify — refusing to ingest')
 }
@@ -494,7 +496,9 @@ async function dropStaleVersions(code, keepVersion) {
   return res?.result?.operation_id ? 1 : 0
 }
 
-module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions }
+// readManifest/verifyFiles/verifySignature are exported for the direct
+// unit tests in test/pack_ingest.test.js; ingestPack is the production entry.
+module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions, readManifest, verifyFiles, verifySignature }
 
 // NOTE: This file is shared with the Electron App (product/electron/sidecars/
 // pack_ingest.js). Keep both in sync when changing ingest behavior.
