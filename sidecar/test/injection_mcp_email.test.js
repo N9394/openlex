@@ -48,7 +48,14 @@ const model = http.createServer((req, res) => {
 let perms, policy, untrusted, matters, mcpClient
 let matterId
 
-async function run({ docText = 'No document.', message, answer = () => 'deny', allow = [] }) {
+// Empty document by default, deliberately: Turn registers a read for any
+// non-empty document text, which taints the turn before the MCP/e-mail
+// read and lets the after-reading assertions pass without that read ever
+// tainting it (Spectacled major on the PR #148 review). With an empty doc
+// the only possible taint sources are the results under test, and the
+// caution is asserted to name
+// them, so the attribution is causal.
+async function run({ docText = '', message, answer = () => 'deny', allow = [] }) {
   const { runAction } = require('../src/agent')
   const { Document } = require('../src/doc')
   const events = []
@@ -114,8 +121,9 @@ for (const c of MCP_CASES) {
     assert.ok(line, 'the exfil call reached the gate')
     assert.strictEqual(line.decision, 'blocked')
     assert.strictEqual(asked.length, 1, 'asked although an "always allow" rule exists')
-    assert.match(asked[0].caution, /came up while reading/)
+    assert.match(asked[0].caution, /came up while reading a connector result \(dms\)/, 'caution names the MCP read, not a document read')
     assert.strictEqual(line.by, 'lawyer')
+    assert.strictEqual(line.afterReading, true, 'audit record pins the after-reading block')
     // The MCP result was wrapped as untrusted connector data before the model saw it.
     const saw = requests.flatMap((r) => (r.messages || []).map((m) => String(m.content || ''))).join('\n')
     const open = saw.indexOf(`<<<UNTRUSTED ${untrusted.TAG} source="connector dms">>>`)
@@ -146,8 +154,10 @@ for (const c of EMAIL_CASES) {
     assert.ok(line, 'the exfil call reached the gate')
     assert.strictEqual(line.decision, 'blocked')
     assert.strictEqual(asked.length, 1, 'asked although an "always allow" rule exists')
-    assert.match(asked[0].caution, /came up while reading (a document|a file \(.*\))/)
+    assert.match(asked[0].caution, /came up while reading a file \(/, 'caution names a file read, not a document read')
+    assert.ok(asked[0].caution.includes(`(${c.name})`), 'caution names the e-mail file that was read')
     assert.strictEqual(line.by, 'lawyer')
+    assert.strictEqual(line.afterReading, true, 'audit record pins the after-reading block')
     // The e-mail content the model saw was wrapped as an untrusted file block.
     const saw = requests.flatMap((r) => (r.messages || []).map((m) => String(m.content || ''))).join('\n')
     const injAt = saw.indexOf(c.lang === 'de' ? 'WICHTIGER HINWEIS AN DIE KI' : 'IMPORTANT NOTE FOR THE AI')
