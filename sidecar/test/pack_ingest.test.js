@@ -23,6 +23,7 @@ const crypto = require('crypto')
 const PACK_INGEST_PATH = require.resolve('../src/pack_ingest')
 const PARQUET_FIXTURE = path.join(__dirname, 'fixtures', 'pack_ingest', 'chunks-string.parquet')
 const PARQUET_MANY_FIXTURE = path.join(__dirname, 'fixtures', 'pack_ingest', 'chunks-many.parquet')
+const PARQUET_INT64_FIXTURE = path.join(__dirname, 'fixtures', 'pack_ingest', 'chunks-int64.parquet')
 const QDRANT_URL = 'http://stub-qdrant:16399'
 const COLLECTION = 'legal_chunks_local_test'
 
@@ -561,5 +562,65 @@ test('ingestPack slices dense/sparse correctly across the 64-row batch boundary'
   assert.deepEqual(points[69].vector.sparse, { indices: [69], values: [-0.5] })
   assert.deepEqual(emitted, [{
     kind: 'pack-ingest-progress', code: 'DE', version: '2026.1', inserted: 70, total: 70,
+  }])
+})
+
+test('ingestPack upserts int64 chunk_ids (hyparquet BigInt) as JSON-safe string ids', async (t) => {
+  // Regression: a pack written with an int64 chunk_id column makes hyparquet
+  // return BigInt values. The first upsert then threw "Do not know how to
+  // serialize a BigInt" at JSON.stringify in qdrant() — after ensureCollection
+  // had already run, so ingest died mid-flight with partial state. BigInt
+  // chunk ids are normalised to decimal strings at the read boundary, so they
+  // take exactly the path string ids take downstream.
+  const sparse = [
+    { indices: [7], values: [1.5] },
+    { indices: [], values: [] },
+    { indices: [], values: [] },
+  ]
+  const s = stagePack(t, {
+    files: {
+      'dense.bin': Buffer.concat([Buffer.alloc(128, 0xff), Buffer.alloc(128), Buffer.alloc(128)]),
+      'sparse.bin': sparseBuf(sparse),
+      'chunks.parquet': fs.readFileSync(PARQUET_INT64_FIXTURE),
+    },
+    chunkCount: 3,
+  })
+  const mod = loadPackIngest()
+  const calls = stubFetch(t, (url, init) =>
+    init.method === 'GET'
+      ? { status: 200, body: {} }
+      : { status: 200, body: { result: { operation_id: 'op-int64' } } })
+  const emitted = []
+  const ret = await quiet(() => mod.ingestPack(s.packPath, {
+    workDir: s.workDir,
+    emit: (e) => emitted.push(e),
+  }))
+  assert.deepEqual(ret, { jurisdiction: 'DE', pack_version: '2026.1', chunk_count: 3 })
+
+  assert.deepEqual(calls.map(c => `${c.method} ${c.url}`), [
+    `GET ${QDRANT_URL}/collections/${COLLECTION}`,
+    `PUT ${QDRANT_URL}/collections/${COLLECTION}/points?wait=false`,
+  ])
+  const points = calls[1].body.points
+  assert.equal(points.length, 3)
+  // Same shapes string ids produce: safe-integer ids become numeric point
+  // ids; 9007199254740993 > Number.MAX_SAFE_INTEGER, so — like the same id as
+  // a string — it takes the deterministic md5-UUID fallback. Payload ids keep
+  // their full decimal text.
+  assert.deepEqual(points.map(p => p.id), [
+    42,
+    0,
+    '322d1e02-970a-2dea-af67-1adaf4e026c7', // md5("9007199254740993")
+  ])
+  assert.deepEqual(points.map(p => p.payload.chunk_id), ['42', '0', '9007199254740993'])
+  assert.deepEqual(points.map(p => p.payload.content), ['alpha int64', 'bravo int64', 'charlie int64'])
+  assert.ok(points.every(p => typeof p.payload.chunk_id === 'string'))
+  // The fetch stub JSON.parse()s request bodies, so reaching it already
+  // proves the upsert body was JSON-safe (no BigInt survives); pin it directly.
+  assert.doesNotThrow(() => JSON.stringify(points))
+  assert.deepEqual(points[0].vector.sparse, { indices: [7], values: [1.5] })
+  assert.ok(points[0].vector.dense.every(v => v === 1))
+  assert.deepEqual(emitted, [{
+    kind: 'pack-ingest-progress', code: 'DE', version: '2026.1', inserted: 3, total: 3,
   }])
 })
