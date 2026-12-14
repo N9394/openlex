@@ -121,7 +121,8 @@
     },
     "nsis": {
       "artifactName": "OpenLex-${version}-windows-${arch}-setup.${ext}",
-      "differentialPackage": false
+      "differentialPackage": false,
+      "include": "build/installer.nsh"
     }
   },
   "dependencies": {
