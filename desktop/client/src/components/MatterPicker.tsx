@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, Folder, Link2, Lock, Plus, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Folder, FolderOpen, Link2, Lock, Plus, Search, SearchX, X } from 'lucide-react'
+import EmptyState from './EmptyState'
 import { hubBridge, useWordLink } from '../lib/hub'
 
 export interface Matter {
@@ -71,12 +72,14 @@ export function MatterList({ matters, active, onChoose, autoFocus = true, showNo
   }, [matters, q])
   useEffect(() => setPick(0), [q])
   const listRef = useRef<HTMLUListElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { listRef.current?.querySelector(`[data-i="${pick}"]`)?.scrollIntoView({ block: 'nearest' }) }, [pick])
   return (
     <div className="space-y-2">
       <label className="flex items-center gap-2 rounded-button border border-tobacco bg-deep-brown px-3 py-2">
         <Search size={15} className="text-antique shrink-0" />
         <input
+          ref={inputRef}
           autoFocus={autoFocus}
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -92,8 +95,8 @@ export function MatterList({ matters, active, onChoose, autoFocus = true, showNo
         />
       </label>
       <ul ref={listRef} className="max-h-[50vh] overflow-y-auto space-y-0.5" role="listbox" aria-label={t('matters.title', 'Matters')}>
-        {!matters.length && <li className="px-2 py-2 text-sm text-antique">{t('matters.none', 'No matters yet. Start one with “New matter”.')}</li>}
-        {matters.length > 0 && !shown.length && <li className="px-2 py-2 text-sm text-antique">{t('matters.nothing', 'No matter matches “{{q}}”.', { q })}</li>}
+        {!matters.length && <li><EmptyState compact icon={FolderOpen} title={t('matters.title', 'Matters')} body={t('matters.none', 'No matters yet. Start one with “New matter”.')} /></li>}
+        {matters.length > 0 && !shown.length && <li><EmptyState compact icon={SearchX} title={t('matters.nothing', 'No matter matches “{{q}}”.', { q })} action={<button type="button" className="btn-secondary !py-1 text-xs" onClick={() => { setQ(''); inputRef.current?.focus() }}>{t('common.clearSearch', 'Clear search')}</button>} /></li>}
         {shown.map((m, i) => (
           <li key={m.id}>
             <button

@@ -3,7 +3,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Plus } from 'lucide-react'
+import { Folder, Plus } from 'lucide-react'
+import EmptyState from '../components/EmptyState'
 import { MatterList, NewMatterForm, mattersBridge, useMatters } from '../components/MatterPicker'
 
 export default function Matters() {
@@ -11,7 +12,7 @@ export default function Matters() {
   const navigate = useNavigate()
   const { matters, active, choose, refresh } = useMatters()
   const [adding, setAdding] = useState(false)
-  if (!mattersBridge()) return <div className="p-8 text-antique">{t('matters.appOnly', 'Matters are kept by the desktop app.')}</div>
+  if (!mattersBridge()) return <div className="p-8"><EmptyState icon={Folder} title={t('matters.appOnly', 'Matters are kept by the desktop app.')} /></div>
   return (
     <div className="p-4 lg:p-8 max-w-3xl mx-auto space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">

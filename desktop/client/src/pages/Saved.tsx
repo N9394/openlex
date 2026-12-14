@@ -9,7 +9,8 @@ import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
 import { useLocation, useNavigate } from 'react-router-dom'
 import Markdown from '../components/Markdown'
-import { Archive, Copy, FileUp, MessageSquare, Plus, Search, Star, Trash2, X } from 'lucide-react'
+import { Archive, Bookmark, Copy, FileUp, MessageSquare, Plus, Search, Star, Trash2, X } from 'lucide-react'
+import EmptyState from '../components/EmptyState'
 import { engine } from '../lib/commands'
 import { attachFile, download, refusal } from '../lib/attach'
 import { friendly } from '../lib/turn'
@@ -30,6 +31,7 @@ export default function Saved() {
   const [drafts, setDrafts] = useState<any[]>([])
   const [q, setQ] = useState('')
   const [kind, setKind] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState<string | null>((location.state as any)?.id || null)
   const [draft, setDraft] = useState<string | null>((location.state as any)?.draftId || null)
   const [adding, setAdding] = useState(false)
@@ -70,7 +72,7 @@ export default function Saved() {
     } catch (err) { setMsg({ text: friendly(err), ok: false }) }
   }
 
-  if (!engine()) return <div className="p-8 text-antique">{t('saved.needsApp', 'Saved items are available in the desktop app.')}</div>
+  if (!engine()) return <div className="p-8"><EmptyState icon={Bookmark} title={t('saved.needsApp', 'Saved items are available in the desktop app.')} /></div>
   const current = items?.find((x) => x.id === open) || null
 
   return (
@@ -92,7 +94,7 @@ export default function Saved() {
       <div className="flex flex-wrap gap-2 items-center">
         <div className="relative flex-1 min-w-[220px]">
           <Search size={14} className="absolute left-2.5 top-2.5 text-antique" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('saved.search', 'Search titles, tags and text')} className="input w-full !pl-8 !py-1.5 text-sm" data-testid="saved-search" />
+          <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('saved.search', 'Search titles, tags and text')} className="input w-full !pl-8 !py-1.5 text-sm" data-testid="saved-search" />
         </div>
         <select value={kind} onChange={(e) => setKind(e.target.value)} className="input !py-1.5 text-sm w-auto">
           <option value="">{t('saved.allKinds', 'Everything')}</option>
@@ -104,7 +106,11 @@ export default function Saved() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="space-y-1">
           {items === null ? <p className="text-antique text-sm">{t('common.loading', 'Loading…')}</p> : !items.length && !drafts.length ? (
-            <p className="text-antique text-sm">{q || kind ? t('saved.nothingFound', 'Nothing found.') : t('saved.empty', 'Nothing saved yet. In the chat, /save keeps the last answer here; the cards of /investigate, /diligence and /draft have a “Save with the matter” button.')}</p>
+            q || kind ? (
+              <EmptyState icon={Bookmark} title={t('saved.nothingFound', 'Nothing found.')} action={<button type="button" className="btn-secondary !py-1.5 text-sm" onClick={() => { setQ(''); setKind(''); searchRef.current?.focus() }}>{t('common.clearSearch', 'Clear search')}</button>} />
+            ) : (
+              <EmptyState icon={Bookmark} title={t('saved.title', 'Saved')} body={t('saved.empty', 'Nothing saved yet. In the chat, /save keeps the last answer here; the cards of /investigate, /diligence and /draft have a “Save with the matter” button.')} />
+            )
           ) : null}
           {(items || []).map((x) => (
             <button key={x.id} type="button" onClick={() => { setOpen(x.id); setDraft(null) }} className={`w-full text-left rounded-card border px-3 py-2 ${open === x.id ? 'border-accent/60 bg-accent/10' : 'border-tobacco hover:bg-leather'}`} data-testid="saved-item">
