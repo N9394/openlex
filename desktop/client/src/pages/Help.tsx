@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { BookOpen, CalendarClock, ChevronDown, ChevronRight, LifeBuoy, Slash, Stethoscope } from 'lucide-react'
+import { BookOpen, CalendarClock, ChevronDown, ChevronRight, LifeBuoy, Slash, Stethoscope, Terminal } from 'lucide-react'
 import { ChatCommand, engine, loadCommands } from '../lib/commands'
 import { GUIDES_URL, SETUP_CALL_URL, TROUBLESHOOTING_URL, openLink } from '../lib/links'
 import DependenciesTab from '../components/DependenciesTab'
@@ -54,6 +54,11 @@ export default function Help() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="card !p-4">
+        <h2 className="font-serif text-xl text-parchment flex items-center gap-2 mb-1"><Terminal size={18} /> {t('help.cli', 'Command line')}</h2>
+        <p className="text-sm text-antique">{t('help.cliText', 'On Windows the installer adds openlex to your PATH (open a new terminal window after installing). Type openlex status to see whether your AI model is ready, openlex test to check it, and openlex ask "..." to ask a question. No separate Node.js installation is needed.')}</p>
       </section>
 
       <section className="card !p-4" id="diagnostics">

@@ -159,6 +159,27 @@ test('the engine reads the Intel Mac note: "cannot run on this computer", not "n
   assert.match(read('scripts/prepare-resources.js'), /stage-onnx/)
 })
 
+test('the Windows installer puts openlex on the user PATH (F-37)', () => {
+  // electron-builder compiles build/installer.nsh into the NSIS installer;
+  // its customInstall/customUnInstall macros ship openlex.cmd next to
+  // OpenLex.exe and add/remove the install folder on HKCU PATH.
+  assert.strictEqual(pkg.build.nsis.include, 'build/installer.nsh')
+  const nsh = read('build/installer.nsh')
+  assert.match(nsh, /!macro customInstall/)
+  assert.match(nsh, /!macro customUnInstall/)
+  // The shim runs the bundled engine with the app itself as Node — the
+  // ELECTRON_RUN_AS_NODE invocation that worked on the audit machine.
+  assert.match(nsh, /\$INSTDIR\\openlex\.cmd/)
+  assert.match(nsh, /ELECTRON_RUN_AS_NODE=1/)
+  assert.match(nsh, /resources\\engine\\bin\\openlex\.js/)
+  assert.match(nsh, /%~dp0OpenLex\.exe/)
+  // User PATH only, as REG_EXPAND_SZ (existing %VAR% entries stay raw),
+  // removed again on uninstall.
+  assert.match(nsh, /WriteRegExpandStr HKCU "Environment" "Path"/)
+  assert.match(nsh, /DeleteRegValue HKCU "Environment" "Path"/)
+  assert.match(nsh, /ReadRegStr \$R0 HKCU "Environment" "Path"/)
+})
+
 test('the CLI tarball has no ONNX runtime; its check says so', () => {
   const sh = fs.readFileSync(path.join(ROOT, '..', '..', 'scripts', 'package-cli.sh'), 'utf8')
   assert.match(sh, /npm ci --omit=dev --omit=optional/)

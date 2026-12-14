@@ -1845,7 +1845,9 @@
     "diagnostics": "Diagnose",
     "diagIntro": "Der technische Zustand der OpenLex-Teile auf diesem Computer. Der Support fragt eventuell danach.",
     "troubleshooting": "Anleitung zur Fehlersuche",
-    "diagAppOnly": "Die Diagnose ist Teil der Desktop-App."
+    "diagAppOnly": "Die Diagnose ist Teil der Desktop-App.",
+    "cli": "Befehlszeile",
+    "cliText": "Unter Windows trägt die Installation openlex in Ihren PATH ein (öffnen Sie nach der Installation ein neues Terminal-Fenster). Mit openlex status sehen Sie, ob Ihr KI-Modell bereit ist, openlex test prüft es, und openlex ask \"...\" stellt eine Frage. Eine separate Node.js-Installation ist nicht nötig."
   },
   "diag": {
     "title": "Komponenten",
