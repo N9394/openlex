@@ -227,7 +227,7 @@ test("verifySignature: accepts valid signature when key is set", () => {
 
   // Run verification in a subprocess with the env var set
   const script = `
-    const m = require("${path.resolve("sidecar/src/pack_ingest.js").replace(/\\/g, "/")}");
+    const m = require("${path.resolve(__dirname, "../src/pack_ingest.js").replace(/\\/g, "/")}");
     const fs = require("fs");
     const path = require("path");
     const manifest = ${JSON.stringify(manifest)};
@@ -252,7 +252,7 @@ test("verifySignature: rejects tampered signature when key is set", () => {
   fs.writeFileSync(path.join(dir, "signature.ed25519"), Buffer.from("bogus"));
 
   const script = `
-    const m = require("${path.resolve("sidecar/src/pack_ingest.js").replace(/\\/g, "/")}");
+    const m = require("${path.resolve(__dirname, "../src/pack_ingest.js").replace(/\\/g, "/")}");
     const fs = require("fs");
     const path = require("path");
     const manifest = ${JSON.stringify(manifest)};
@@ -276,7 +276,7 @@ test("verifySignature: throws on missing signature file when key is set", () => 
   const manifest = { files: { "data.bin": { sha256: "abc123" } } };
 
   const script = `
-    const m = require("${path.resolve("sidecar/src/pack_ingest.js").replace(/\\/g, "/")}");
+    const m = require("${path.resolve(__dirname, "../src/pack_ingest.js").replace(/\\/g, "/")}");
     const fs = require("fs");
     const path = require("path");
     const manifest = ${JSON.stringify(manifest)};
