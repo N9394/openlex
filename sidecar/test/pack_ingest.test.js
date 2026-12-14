@@ -615,8 +615,10 @@ test('ingestPack upserts int64 chunk_ids (hyparquet BigInt) as JSON-safe string 
   assert.deepEqual(points.map(p => p.payload.chunk_id), ['42', '0', '9007199254740993'])
   assert.deepEqual(points.map(p => p.payload.content), ['alpha int64', 'bravo int64', 'charlie int64'])
   assert.ok(points.every(p => typeof p.payload.chunk_id === 'string'))
-  // The fetch stub JSON.parse()s request bodies, so reaching it already
-  // proves the upsert body was JSON-safe (no BigInt survives); pin it directly.
+  // The fetch stub JSON.parse()s request bodies, so reaching it proves the
+  // upsert body was JSON-safe: qdrant() stringifies before calling fetch,
+  // which is where the pre-fix BigInt throw happened. Pin JSON-safety here
+  // too, so a future parsed-body matcher cannot mask a regression.
   assert.doesNotThrow(() => JSON.stringify(points))
   assert.deepEqual(points[0].vector.sparse, { indices: [7], values: [1.5] })
   assert.ok(points[0].vector.dense.every(v => v === 1))
