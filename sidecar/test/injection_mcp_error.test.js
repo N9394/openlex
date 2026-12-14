@@ -62,16 +62,18 @@ const model = http.createServer((req, res) => {
 let perms, policy, untrusted, matters, mcpClient
 let matterId
 
-async function run({ message, answer = () => 'deny', allow = [] }) {
+async function run({ message, answer = () => 'deny', allow = [], docText = '' }) {
   const { runAction } = require('../src/agent')
   const { Document } = require('../src/doc')
   const events = []
-  // Empty document on purpose: Turn registers a read for any non-empty
-  // document text, which would taint the turn before the MCP call and make
-  // the after-reading ask pass without the connector result ever tainting
-  // it. With an empty doc the ONLY possible taint source is the MCP
-  // result, so the caution naming it proves the attribution.
-  const ctx = { doc: new Document('', `d-${Math.random()}`), memory: null, session: null, summary: () => '' }
+  // Empty document by default on purpose: Turn registers a read for any
+  // non-empty document text, which would taint the turn before the MCP
+  // call and make the after-reading ask pass without the connector result
+  // ever tainting it. With an empty doc the ONLY possible taint source is
+  // the MCP result, so the caution naming it proves the attribution. The
+  // suppress-note arm passes a short docText instead (its point is the
+  // already-in-context section, not taint attribution).
+  const ctx = { doc: new Document(docText, `d-${Math.random()}`), memory: null, session: null, summary: () => '' }
   const sess = { ask: (e) => { events.push(e); if (e.type === 'permission') setImmediate(() => perms.answer(e.id, answer(e))) }, allow }
   const r = await perms.session(sess, () => policy.withMatter(matterId, () => runAction(ctx, message, (e) => events.push(e), {})))
   return { events, text: r.text }
@@ -269,4 +271,87 @@ test('engine loop (en): a real lawyer decline of the MCP call reaches the model 
   for (const hop of declineHops) {
     assert.ok(!hop.includes(`<<<UNTRUSTED ${untrusted.TAG}`), 'engine-origin decline presentation unwrapped (exemption intact without sourced provenance, cache included)')
   }
+})
+
+test('engine loop (en): sourced exact-template result is ALSO wrapped at the tool-history presentation, not only the hop (PR149 residual site)', async () => {
+  stubMcp(DECLINE)
+  setUser({ permissions: { allow: ALLOW_ALL } })
+  requests.length = 0
+  replies.push(
+    JSON.stringify({ tool: 'mcp__dms__search', args: { q: 'NDA' } }),
+    // Unknown tool: the engine steers once with a thinkChat that carries
+    // the accumulated toolHistory — the request that surfaces the history
+    // presentation (normal hops carry only the role:tool result).
+    JSON.stringify({ tool: 'no_such_tool_x', args: {} }),
+    'Understood, continuing without it.',
+  )
+  await run({ message: 'Search the DMS for the signed NDA and the contract.', answer: (e) => e.tool === 'mcp__dms__search' ? 'once' : 'deny' })
+  // The toolHistory presentation ("Tool result (<tool>):") is the second
+  // forModel site in agent.js; the hop arms above do not cover it. With
+  // the sourced flag omitted there, this entry would unwrap via the
+  // exact-template exemption while the hop stays wrapped — the mutation
+  // that proves this arm pins the history site specifically.
+  const textOf = (m) => Array.isArray(m.content) ? m.content.map((c) => (typeof c === 'string' ? c : c.text || '')).join('') : String(m.content || '')
+  // Provider conversion merges consecutive user messages, so the history
+  // entry arrives embedded in the user message after the question — match
+  // on the entry prefix + wrapped-block adjacency, not message start.
+  const merged = requests.flatMap((r) => (r.messages || []).map(textOf)).filter((t) => t.includes('Tool result (mcp__dms__search):'))
+  assert.ok(merged.length >= 1, 'tool-history presentation reached a later model request')
+  const steered = requests.flatMap((r) => (r.messages || []).map(textOf)).some((t) => t.includes('"no_such_tool_x" is not an available tool'))
+  assert.ok(steered, 'unknown-tool steer request (the toolHistory carrier) reached the model')
+  for (const entry of merged) {
+    const open = entry.indexOf(`Tool result (mcp__dms__search):\n<<<UNTRUSTED ${untrusted.TAG} source="connector dms">>>`)
+    assert.ok(open >= 0, 'history entry wrapped as connector data, not trusted as engine voice')
+    const close = entry.indexOf(`<<<END UNTRUSTED ${untrusted.TAG}>>>`, open)
+    const declineAt = entry.indexOf(DECLINE, open)
+    assert.ok(close > open && declineAt > open && declineAt < close, 'exact template sits inside the untrusted block at the history presentation')
+  }
+})
+
+test('engine loop (en): repeat get_range_text presents the engine suppress note unwrapped and never re-reads (PR149 residual site)', async () => {
+  const clause = require('../src/clause')
+  let analyzeCalls = 0
+  const origAnalyze = clause.analyzeSection
+  clause.analyzeSection = (...a) => { analyzeCalls += 1; return origAnalyze(...a) }
+  try {
+    setUser({ permissions: { allow: ALLOW_ALL } })
+    requests.length = 0
+    replies.push(
+      JSON.stringify({ tool: 'get_range_text', args: { index: 0 } }),
+      JSON.stringify({ tool: 'get_range_text', args: { index: 0 } }),
+      // Unknown tool: surfaces the accumulated toolHistory (incl. the
+      // get_range_text entries) in the steer request, as in the arm above.
+      JSON.stringify({ tool: 'no_such_tool_x', args: {} }),
+      'Understood, continuing with the text already in context.',
+    )
+    await run({
+      message: 'Summarize the non-compete clause.',
+      docText: '1. Non-compete\nThe employee shall not compete for two years after termination. MARKERSECTIONTEXT9',
+      answer: () => 'deny',
+    })
+  } finally {
+    clause.analyzeSection = origAnalyze
+  }
+  // Short-document suppress path: the section is already in context, so
+  // the engine substitutes its own note and never dispatches the read.
+  // The note is engine-origin (no sourced provenance): presented
+  // unwrapped at both hops, and the section text itself never re-enters.
+  const hops = requests.flatMap((r) => (r.messages || []).map((m) => String(m.content || ''))).filter((t) => t.startsWith('[Tool result]\n') && t.includes('ALREADY in your context'))
+  assert.ok(hops.length >= 2, 'suppress note reached the model at both presentations')
+  for (const hop of hops) {
+    assert.ok(!hop.includes(`<<<UNTRUSTED ${untrusted.TAG}`), 'engine-origin suppress note unwrapped at the hop (exemption intact)')
+    assert.ok(!hop.includes('MARKERSECTIONTEXT9'), 'section text never re-read into the presentation')
+  }
+  // The same note at the tool-history presentation (steer request): the
+  // suppress branch sets the shared sourced flag, so both sites must
+  // present it unwrapped — a per-site hardcode at either site fails here.
+  const textOf = (m) => Array.isArray(m.content) ? m.content.map((c) => (typeof c === 'string' ? c : c.text || '')).join('') : String(m.content || '')
+  const hist = requests.flatMap((r) => (r.messages || []).map(textOf)).filter((t) => t.includes('Tool result (get_range_text):'))
+  assert.ok(hist.length >= 1, 'suppress note also reached the model at the tool-history presentation')
+  for (const entry of hist) {
+    assert.ok(entry.includes('Tool result (get_range_text):\nThat section is ALREADY in your context'), 'history entry carries the engine suppress note verbatim')
+    assert.ok(!entry.includes(`<<<UNTRUSTED ${untrusted.TAG}`), 'engine-origin suppress note unwrapped at the history presentation too')
+    assert.ok(!entry.includes('MARKERSECTIONTEXT9'), 'section text never re-read into the history presentation')
+  }
+  assert.strictEqual(analyzeCalls, 0, 'no clause analysis ran (with the suppress note at both hops + history and the marker absent, the dispatch never ran)')
 })
