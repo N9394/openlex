@@ -1491,6 +1491,96 @@ test('empty states: status + hint + next action, and honest key hints (P2-2)', a
   }
 })
 
+test('empty states fit 80x24 in plain ASCII (P2-2 ASCII leg)', async () => {
+  const theme = await import('../tui/theme.mjs')
+  const mt = await import('../tui/matter.mjs')
+  const env = { ...process.env }
+  // The P2-2 empty-state frames, re-rendered under OPENLEX_ASCII=1: every
+  // line fits the 80-column screen and frames fit 24 rows (layout holds
+  // for data lines too) — ASCII swaps (…->..., ·->|, ✓->+) widen lines the
+  // Unicode layout measured at one column per symbol. Printable-ASCII is
+  // asserted on the empty-state copy lines (phrases): transcript/data
+  // content (a saved title, a citation) is the lawyer's data, not chrome,
+  // and stays as written.
+  const assertAsciiFrame = (name, f, phrases) => {
+    capture(`${name} (ASCII)`, f)
+    const lines = String(f).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n')
+    assert.ok(lines.length <= 24, `${name}: frame fits 24 rows (${lines.length})`)
+    for (const l of lines) assert.ok(l.length <= 80, `${name}: line fits 80 cols (${l.length}): "${l}"`)
+    for (const p of phrases) {
+      const copyLines = lines.filter((l) => l.includes(p))
+      assert.ok(copyLines.length >= 1, `${name}: copy line present: "${p}"`)
+      for (const l of copyLines) assert.match(l, /^[\x20-\x7e]*$/, `${name}: copy line printable ASCII: "${l}"`)
+    }
+  }
+  try {
+    process.env.OPENLEX_ASCII = '1'
+    theme.configure({}, { tty: false })
+    assert.strictEqual(theme.look.ascii, true)
+    // Unit: the empty-conversation lines fit in ASCII too, hints intact.
+    for (const args of [{}, { folder: true, folderShort: '~/Clients/Alpine' }, { matter: true }]) {
+      const lines = mt.emptyLines(args).map((l) => l.segs.map((s) => s.t).join(''))
+      const joined = flat(lines.join('\n'))
+      assert.match(joined, /Try:/)
+      assert.match(joined, /Type below and press Enter/)
+      assert.match(joined, /\? shows help/)
+      for (const l of lines) {
+        assert.ok(l.length <= 78, `ASCII empty-conversation line fits 80 cols: "${l}"`)
+        assert.match(l, /^[\x20-\x7e]*$/, `ASCII empty-conversation line printable ASCII: "${l}"`)
+      }
+    }
+    const savedMatters = state.matters
+    prefs({ setupDone: true })
+    state.matters = []; state.activity = []; state.record = []
+    try {
+      const r = show(h(App))
+      let f = await waitFor(r, 'No matters yet')
+      assert.match(flat(f), /No matters yet\. Press N to create your first matter, or press Q to ask a quick question without one\./)
+      assertAsciiFrame('home empty', f, ['No matters yet', 'not set up yet', 'without one'])
+      await press(r, '/', 'zzz')
+      f = await waitFor(r, 'No matter matches')
+      assertAsciiFrame('home no-match', f, ['No matter matches'])
+      await press(r, 'esc')
+      await press(r, 'q')
+      f = await waitFor(r, 'Type your question')
+      r.unmount()
+    } finally {
+      state.matters = savedMatters
+    }
+    const savedActivity = state.activity; const savedRecord = state.record; const savedItems = state.savedItems
+    prefs({ setupDone: true })
+    state.matters = savedMatters; state.activity = []; state.record = []; state.savedItems = []
+    const r = show(h(App))
+    try {
+      await waitFor(r, 'Your matters')
+      await press(r, 'q')
+      await waitFor(r, 'Type your question')
+      await press(r, '/activity', 'enter')
+      let f = await waitFor(r, 'Nothing yet')
+      assertAsciiFrame('activity empty', f, ['Nothing yet', 'what OpenLex looked at', 'start a task and it appears here'])
+      await press(r, 'esc')
+      await waitFor(r, 'Type your question')
+      await press(r, '/record', 'enter')
+      f = await waitFor(r, 'Nothing recorded yet')
+      assertAsciiFrame('record empty', f, ['Nothing recorded yet', 'which AI and where it ran', 'permission decision', 'is recorded here'])
+      await press(r, 'l')
+      f = await waitFor(r, 'Nothing left this computer')
+      assertAsciiFrame('record left-only empty', f, ['Nothing left this computer', 'fills in here'])
+      await press(r, 'esc')
+      await waitFor(r, 'Type your question')
+      await press(r, '/saved', 'enter')
+      f = await waitFor(r, 'Nothing saved with this quick question yet')
+      assertAsciiFrame('saved empty', f, ['Nothing saved with this quick question yet', 'keeps it here'])
+    } finally {
+      state.activity = savedActivity; state.record = savedRecord; state.savedItems = savedItems
+      try { r.unmount() } catch { /* already gone */ }
+    }
+  } finally {
+    for (const k of ['NO_COLOR', 'COLORTERM', 'COLORFGBG', 'OPENLEX_ASCII', 'OPENLEX_ACCESSIBLE']) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k] }
+    theme.configure({}, { tty: false })
+  }
+})
+
 test('keys: Esc never quits; Ctrl+C stops a running answer, then twice quits (with a hint)', async () => {
   prefs({ setupDone: true })
   const r = show(h(App))
