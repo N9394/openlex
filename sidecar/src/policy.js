@@ -17,6 +17,8 @@
  * Every model call is checked BEFORE any byte leaves the machine and is
  * written to the audit log (~/.lexvault/audit/llm-calls.jsonl) — metadata
  * only (provider, model, matter, sizes, decision), never prompt content.
+ * Model calls through llm.js write a strict pre-send line (preSend) first:
+ * if that write fails, the call is blocked before sending.
  * Each line is chained to the one before it (chain.js: `prev` + `h`), so a
  * changed, removed or moved line shows up in the AI record's check
  * (record.js). A line written during a request carries the request's `rid`
@@ -84,7 +86,7 @@ function setRule(matterId, rule) {
   const p = load()
   const clean = cleanRule(rule)
   // Privileged matters stay on this machine: loosening one means unmarking it first.
-  if (matterId && clean.mode !== 'local-only' && require('./matters').get(matterId)?.privileged) {
+  if (matterId && clean.mode !== 'local-only' && isPrivileged(matterId)) {
     throw new Error('this matter is privileged and stays on this machine; unmark it as privileged first')
   }
   if (matterId) p.matters[matterId] = clean
@@ -92,8 +94,22 @@ function setRule(matterId, rule) {
   return save(p)
 }
 
+/**
+ * Is this matter marked privileged (matters.js)? Read raw, lazily — matters
+ * requires this module, and get() attaches the policy, which would circle.
+ * If the lookup itself fails (unreadable/corrupt matters.json), fail closed
+ * for a named matter: local providers stay available, cloud does not.
+ */
+function isPrivileged(matterId) {
+  try { return !!(matterId && require('./matters').isPrivileged(matterId)) } catch { return !!matterId }
+}
+
 function ruleFor(matterId) {
   const p = load()
+  // A privileged matter's effective rule is local-only whatever is saved:
+  // an invalid entry dropped by load(), or a loosened rule an older
+  // version wrote, must not fall through to a cloud-allowing default.
+  if (matterId && isPrivileged(matterId)) return { mode: 'local-only' }
   return (matterId && p.matters[matterId]) || p.default
 }
 
@@ -105,6 +121,11 @@ function ruleFor(matterId) {
 function check(provider, matterId) {
   const rule = ruleFor(matterId)
   if (provider.local) return { allowed: true, reason: 'local provider', rule }
+  // Defence in depth beside ruleFor: a privileged matter never goes to a
+  // cloud provider, even if its effective rule somehow says otherwise.
+  if (matterId && isPrivileged(matterId)) {
+    return { allowed: false, reason: 'this matter is privileged and stays on this computer', rule }
+  }
   if (rule.mode === 'allow-list' && rule.providers.includes(provider.id)) {
     if (rule.regions && !regionAllowed(rule.regions, provider.region)) {
       return {
@@ -168,16 +189,28 @@ function currentMatter() {
   return matterStore.getStore()?.matterId || null
 }
 
+function appendAudit(entry) {
+  const rid = matterStore.getStore()?.rid
+  // The agent profile a call ran under (a panel's agents, "@drafter") — its name only.
+  let agent = null
+  try { const a = require('./agents').current(); if (a && a.name !== 'associate') agent = a.name } catch { /* no profiles */ }
+  require('./chain').append(AUDIT_PATH, { ts: new Date().toISOString(), ...entry, ...(rid && !entry.rid ? { rid } : {}), ...(agent && !entry.agent ? { agent } : {}) })
+}
+
+/** Write an audit line; a failed write is warned about, never thrown. */
 function audit(entry) {
-  try {
-    const rid = matterStore.getStore()?.rid
-    // The agent profile a call ran under (a panel's agents, "@drafter") — its name only.
-    let agent = null
-    try { const a = require('./agents').current(); if (a && a.name !== 'associate') agent = a.name } catch { /* no profiles */ }
-    require('./chain').append(AUDIT_PATH, { ts: new Date().toISOString(), ...entry, ...(rid && !entry.rid ? { rid } : {}), ...(agent && !entry.agent ? { agent } : {}) })
-  } catch (err) {
+  try { appendAudit(entry) } catch (err) {
     console.warn('[policy] audit write failed:', err.message)
   }
 }
 
-module.exports = { load, save, setRule, ruleFor, check, withMatter, withRequest, withRedaction, redactionContext, observeModels, reportModel, currentMatter, audit, POLICY_PATH, AUDIT_PATH, MODES }
+/**
+ * Write an audit line and throw if it cannot be written. llm.js writes its
+ * pre-send line with this (preSend: true) so a call that cannot be audited
+ * is blocked before anything is sent; the outcome line still uses audit().
+ */
+function auditStrict(entry) {
+  appendAudit(entry)
+}
+
+module.exports = { load, save, setRule, ruleFor, check, withMatter, withRequest, withRedaction, redactionContext, observeModels, reportModel, currentMatter, audit, auditStrict, POLICY_PATH, AUDIT_PATH, MODES }

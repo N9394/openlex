@@ -135,7 +135,8 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
   const messagesOut = red ? red.redactMessages(out.messages) : out.messages
   const restorer = red && opts.onContent ? red.streamRestorer(opts.onContent) : null
   const note = red ? check.callNote() : null
-  reportModel({ provider: p.id, label: p.label || p.id, model: p.model || null, local: !!p.local, region: p.region || null, redacted: !!red, ...(note && note.check !== 'automatic' ? { checked: true, ...(note.detection ? { detection: note.detection } : {}) } : {}) }, opts)
+  // reportModel fires below, after the pre-send audit succeeds: the UI is
+  // only told about a call that is actually going out (and can be audited).
   // Native tool calling (hosted models): agent phases get real tool
   // definitions. Not on calls that stream prose to the pane — a hosted
   // model's "Let me check…" preamble before a tool call would leak into
@@ -156,7 +157,16 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
     ...(restorer ? { onContent: restorer.push } : {}),
   }
   const t0 = Date.now()
+  let sent = false
   try {
+    // Audit before sending (auditStrict): if the audit log cannot be
+    // written, this throws and the call is blocked before any byte
+    // leaves — a call that cannot be recorded does not go out. The
+    // outcome line after the call keeps ok/ms/sizes; record consumers
+    // skip preSend lines so the request still counts once.
+    policy.auditStrict({ provider: p.id, model: p.model || null, ...(p.region ? { region: p.region } : {}), matter, call: kind, ...(opts.role || opts.phase ? { role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed', preSend: true, inChars: chars(messagesOut), ...(red ? { redacted: red.replaced, hidden: red.hidden, ...note } : {}) })
+    reportModel({ provider: p.id, label: p.label || p.id, model: p.model || null, local: !!p.local, region: p.region || null, redacted: !!red, ...(note && note.check !== 'automatic' ? { checked: true, ...(note.detection ? { detection: note.detection } : {}) } : {}) }, opts)
+    sent = true
     let r = await run(adapter, p, key, messagesOut, callOpts)
     if (red) {
       restorer?.flush()
@@ -166,7 +176,10 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
     policy.audit({ provider: p.id, model: p.model || null, ...(p.region ? { region: p.region } : {}), matter, call: kind, ...(opts.role || opts.phase ? { role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed', ok: true, ms: Date.now() - t0, inChars: chars(messagesOut), outChars: (r.content || '').length, ...(red ? { redacted: red.replaced, hidden: red.hidden, ...note } : {}) })
     return r
   } catch (err) {
-    policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: String(err.message).slice(0, 200) })
+    // Only a call that was actually sent gets a failure outcome line; a
+    // pre-send audit failure blocked the send, so there is no failed call
+    // to record (and the audit log is the thing that just failed).
+    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: String(err.message).slice(0, 200) })
     throw err
   }
 }
