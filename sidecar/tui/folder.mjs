@@ -9,7 +9,7 @@
  * Also the field used by /folder and Settings to choose another folder.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Box, Text, useInput } from 'ink'
 import { html, Frame, Menu, TextField, Field, Note, Spinner, sym, color, fitPath, useSize } from './ui.mjs'
 import { useAppCtx } from './context.mjs'
@@ -24,6 +24,9 @@ export function FolderCheck({ info, reason = 'new' }) {
   const [input, setInput] = useState('')
   const [note, setNote] = useState(null)
   const [busy, setBusy] = useState(false)
+  // replace('folderCheck', ...) updates props on the same component instance;
+  // reset local mode so the new folder's decision screen is shown (not stuck in choose).
+  useEffect(() => { setMode('ask'); setInput(''); setNote(null); setBusy(false) }, [info?.path, reason])
   useInput((_, key) => { if (key.escape && mode === 'choose') { setNote(null); setMode('ask') } }, { isActive: !busy })
 
   /** Another folder typed or dragged in: inspected, then checked again from the top. */
