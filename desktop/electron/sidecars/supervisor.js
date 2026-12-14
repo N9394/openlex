@@ -459,7 +459,9 @@ telemetry_disabled: true
   async _handleViaEngine(engine, clientReq, clientRes) {
     const bodyBuf = await new Promise((resolve, reject) => {
       const chunks = []
-      clientReq.on('data', c => chunks.push(c))
+      let size = 0
+      const limit = 20 * 1024 * 1024
+      clientReq.on('data', c => { size += c.length; if (size > limit) { reject(new Error('body too large')); clientReq.destroy(); return } chunks.push(c) })
       clientReq.on('end', () => resolve(Buffer.concat(chunks)))
       clientReq.on('error', reject)
     })
@@ -514,7 +516,9 @@ telemetry_disabled: true
     // Buffer the incoming Ollama-format body so we can transform it.
     const bodyBuf = await new Promise((resolve, reject) => {
       const chunks = []
-      clientReq.on('data', c => chunks.push(c))
+      let size = 0
+      const limit = 20 * 1024 * 1024
+      clientReq.on('data', c => { size += c.length; if (size > limit) { reject(new Error('body too large')); clientReq.destroy(); return } chunks.push(c) })
       clientReq.on('end', () => resolve(Buffer.concat(chunks)))
       clientReq.on('error', reject)
     })

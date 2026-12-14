@@ -8,6 +8,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
 
 ### Security
+- **Local API boundary hardening (P0 audit slice).** The engine's static add-in file handler now refuses symlink escapes (realpath must stay inside the add-in root) in addition to the existing path-normalization guard. The desktop LLM proxy now caps buffered chat request bodies (20 MB) to prevent unbounded memory use. A regression test enumerates listeners (engine, OAuth callback, desktop LLM proxy — all 127.0.0.1-only) and pins CORS/origin refusal, path traversal + symlink escape rejection, and request body size limits. No bearer token is issued or required; the boundary remains loopback bind + host/origin request guard.
+
+### Security
 - **Desktop app: the licence token no longer reaches the page.** `lexvault:identity` used to include the activation token (`lv_live_…` from `<userData>/token.txt`) in the identity handed to the renderer, where any script running in the app window could have read and sent it. The identity is now built by an allowlist (`main/identity.js`): edition, email, entitlements and whether a token is stored — never the token itself. Read and reload-entitlements go through the same helper. Links with embedded credentials (`https://trusted.example@evil.example/`) are also no longer opened in the system browser: the web-guard now applies the same strict external-URL rule as the IPC sender guard.
 
 ### Added
