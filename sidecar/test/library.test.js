@@ -82,7 +82,20 @@ test.before(async () => {
   fs.writeFileSync(path.join(firm, '~$lockfile.docx'), 'word lock file')
   fs.writeFileSync(path.join(firm, 'Schiedsklausel.pdf'), require('../src/pdf').renderPdf([{ title: 'Schiedsklausel', rows: [['Art. 1', 'Alle Streitigkeiten werden durch ein Schiedsgericht in Wien nach den Wiener Regeln entschieden.']] }]))
 })
-test.after(() => { qd?.kill(); fs.rmSync(DATA, { recursive: true, force: true }) })
+// Windows: killing qdrant is async — it holds its storage files open until
+// it actually exits, so removing DATA immediately can race the exit and fail
+// with EBUSY (same flake class as desktop/electron hub.test.js). Wait for
+// exit (bounded), then remove with retries, mirroring engine.test.js.
+test.after(async () => {
+  if (qd && qd.exitCode === null && !qd.signalCode) {
+    qd.kill()
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 5000)
+      qd.once('exit', () => { clearTimeout(timer); resolve() })
+    })
+  }
+  fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+})
 
 test('docx text extraction keeps paragraphs and decodes entities', { skip: !HAVE_QDRANT }, () => {
   const t = docxText(path.join(firm, 'Haftungsbeschränkung Muster.docx'))

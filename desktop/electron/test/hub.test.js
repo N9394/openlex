@@ -39,7 +39,22 @@ test.before(async () => {
   })
   await until(() => fs.existsSync(path.join(DATA, 'run', 'sidecar.json')))
 })
-test.after(() => { sidecar?.kill(); fs.rmSync(DATA, { recursive: true, force: true }) })
+// Windows: killing the sidecar is async — it holds its sqlite files open
+// until it actually exits, so removing DATA immediately races the exit and
+// fails with EBUSY (observed on windows-latest CI). Wait for exit (bounded),
+// then remove with retries, mirroring engine.test.js.
+async function stopSidecar() {
+  if (!sidecar || sidecar.exitCode !== null || sidecar.signalCode) return
+  sidecar.kill()
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 5000)
+    sidecar.once('exit', () => { clearTimeout(timer); resolve() })
+  })
+}
+test.after(async () => {
+  await stopSidecar()
+  fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+})
 
 const { HubClient, readSidecar } = require('../main/hub-client')
 
