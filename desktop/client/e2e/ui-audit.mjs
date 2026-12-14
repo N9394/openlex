@@ -151,6 +151,85 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       fail(`${tag}/answer`, `answer table did not appear within ${ANSWER_TIMEOUT_MS}ms`)
     }
 
+    // P1-3 chat states (first pass only): empty CTAs + examples, then a
+    // delayed /api/chat so the streaming status and both Stop buttons are
+    // on screen long enough to screenshot and to stop from the keyboard,
+    // then an aborted /api/chat for the three-part chat error.
+    if (tag === 'app-en-light') {
+      const where0 = `${tag}/chat-states`
+      const dismissRedaction = async () => {
+        const red = page.locator('[data-testid=redaction-check]')
+        const seen = await red.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false)
+        if (seen) await page.click('[data-testid=redaction-send]', { timeout: 5000 }).catch(() => {})
+      }
+      const newConversation = async () => {
+        await page.getByRole('button', { name: /New conversation/ }).click({ timeout: 10000 })
+        await page.waitForSelector('[data-testid=empty-setup-cta]', { timeout: 15000 })
+      }
+      try {
+        await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(300)
+        await newConversation()
+        const examples = await page.locator('[data-testid=chat-examples] button').count()
+        if (examples !== 3) fail(where0, `empty chat shows ${examples} examples, want 3`)
+        else ok(where0, 'empty chat: setup + matter CTAs and 3 examples')
+        await checkAt(page, `${where0}/empty`)
+        await shot(page, tag, '05-chat-empty-ctas')
+
+        const delayingChat = async (route) => { await new Promise((r) => setTimeout(r, 6000)); await route.continue().catch(() => {}) }
+        await page.route('**/__engine/api/chat', delayingChat)
+        await page.fill('[data-testid=question]', 'Is a two-year non-compete enforceable?')
+        await page.keyboard.press('Enter')
+        await dismissRedaction()
+        await page.waitForSelector('[data-testid=streaming-status]', { timeout: 15000 })
+        if (!(await page.locator('[data-testid=stop-button]').isVisible()) || !(await page.locator('[data-testid=answer-stop-button]').isVisible())) fail(where0, 'streaming stop buttons not visible')
+        else ok(where0, 'streaming: status + composer and answer stop buttons visible')
+        await shot(page, tag, '06-chat-streaming')
+        await checkAt(page, `${where0}/streaming`)
+        const motion = await page.evaluate(() => { const d = document.querySelector('[data-testid=streaming-status] span'); return d ? getComputedStyle(d).animationName : 'missing' })
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await page.waitForTimeout(150)
+        const motionReduced = await page.evaluate(() => { const d = document.querySelector('[data-testid=streaming-status] span'); return d ? getComputedStyle(d).animationName : 'missing' })
+        if (motionReduced !== 'none') fail(where0, `status dot still animates under reduced motion (animation-name=${motionReduced})`)
+        else ok(where0, `reduced motion: status dot animation off (was "${motion}" with motion allowed)`)
+        await shot(page, tag, '08-chat-streaming-reduced-motion')
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await page.focus('[data-testid=question]')
+        await page.keyboard.press('Escape')
+        try {
+          await page.waitForSelector('text=Stopped by you', { timeout: 8000 })
+          ok(where0, 'keyboard Esc stops the streaming answer (answer so far kept)')
+        } catch { fail(where0, 'Escape did not stop the streaming answer') }
+        await page.unroute('**/__engine/api/chat', delayingChat).catch(() => {})
+
+        await resetChat(page, WEB_PORT).catch(() => fail(where0, 'resetChat failed'))
+        await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(300)
+        await newConversation()
+        const abortingChat = async (route) => { await route.abort('connectionfailed') }
+        await page.route('**/__engine/api/chat', abortingChat)
+        await page.fill('[data-testid=question]', 'Is a two-year non-compete enforceable?')
+        await page.keyboard.press('Enter')
+        await dismissRedaction()
+        try {
+          await page.waitForSelector('[data-testid=chat-error]', { timeout: 15000 })
+          const errText = await page.locator('[data-testid=chat-error]').innerText()
+          if (/could not be written/.test(errText) && /What to do next/.test(errText)) ok(where0, 'chat error: three-part copy (what / why / next)')
+          else fail(where0, `chat error copy incomplete: ${errText.slice(0, 120)}`)
+          await shot(page, tag, '07-chat-error')
+          await checkAt(page, `${where0}/error`)
+        } catch { fail(where0, 'chat error block did not appear after the aborted stream') }
+        const backInField = await page.inputValue('[data-testid=question]').catch(() => '')
+        if (backInField.includes('non-compete')) ok(where0, 'failed question is back in the field')
+        else fail(where0, `question not restored after the error (field="${backInField.slice(0, 40)}")`)
+        await page.unroute('**/__engine/api/chat', abortingChat).catch(() => {})
+        // The aborted fetch above is the point of the step: its console
+        // error is expected here, not a page defect (same spirit as the
+        // probe-404 filter in audit-lib.mjs).
+        for (let i = errors.length - 1; i >= 0; i--) if (errors[i].includes('ERR_CONNECTION_FAILED')) errors.splice(i, 1)
+      } catch (e) {
+        fail(where0, `chat-states step failed: ${String(e.message).split('\n')[0]}`)
+      }
+    }
+
     // Cmd-K palette + Escape, at each dialog size.
     for (const [w, h] of dialogSizes) {
       const where = `${tag}/palette ${w}x${h}`

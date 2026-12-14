@@ -5,6 +5,7 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Fixed
+- **Desktop app chat: clearer empty, loading, streaming and error states.** An empty conversation now offers "Set up AI" and "Choose a matter" alongside three example questions, and shows a loading status instead of flashing the empty state while the conversation loads. While an answer is being written, the working status and a proper Stop button (Esc works from anywhere on the page, except while a dialog is open) stay visible; the status dot does not animate under reduced-motion settings. Errors — in the chat, in `/` command notices, when the engine is missing, and in the crash boundary — now say in plain words what happened, why, and what to do next, instead of showing the raw error message.
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
 
 ### Security

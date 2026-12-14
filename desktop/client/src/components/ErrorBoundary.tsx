@@ -1,5 +1,7 @@
 import { Component, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
+import i18n from '../i18n'
+import { friendly } from '../lib/turn'
 
 interface Props { children: ReactNode }
 interface State { hasError: boolean; error: Error | null }
@@ -17,18 +19,22 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      // Friendly three-part copy (playbook P1-3): what happened, the plain-words
+      // reason via `friendly` (never the raw message or a stack), what to do next.
+      const title = String(i18n.t('errorBoundary.title', { defaultValue: 'Something went wrong in this part of the app' }))
+      const next = String(i18n.t('errorBoundary.next', { defaultValue: 'What to do next: try again. If it keeps happening, restart the app and open Help — your conversations and documents are kept by the engine on this computer.' }))
+      const retry = String(i18n.t('common.tryAgain', { defaultValue: 'Try again' }))
       return (
-        <div className="min-h-[300px] flex flex-col items-center justify-center p-8 text-center">
-          <AlertTriangle size={32} className="text-red-400 mb-4" />
-          <h2 className="font-serif text-lg text-parchment mb-2">Something went wrong</h2>
-          <p className="text-antique text-sm mb-4 max-w-md">
-            {this.state.error?.message || 'An unexpected error occurred.'}
-          </p>
+        <div role="alert" data-testid="error-boundary" className="min-h-[300px] flex flex-col items-center justify-center p-8 text-center">
+          <AlertTriangle size={32} className="text-red-400 mb-4" aria-hidden="true" />
+          <h2 className="font-serif text-lg text-parchment mb-2">{title}</h2>
+          <p className="text-parchment/90 text-sm mb-2 max-w-md">{friendly(this.state.error)}</p>
+          <p className="text-cream-dark text-sm mb-4 max-w-md">{next}</p>
           <button
             onClick={() => this.setState({ hasError: false, error: null })}
             className="btn-primary text-sm"
           >
-            Try Again
+            {retry}
           </button>
         </div>
       )

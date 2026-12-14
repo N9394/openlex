@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Markdown from '../components/Markdown'
 import { BookOpen, Check, ChevronDown, ChevronUp, Clock, Copy, FileSearch, FileText, FolderOpen, Lock, MessageSquare, Paperclip, Plus, Send, Sparkles, Square, Trash2, Users, X } from 'lucide-react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useWindowWidth, NARROW_CHAT } from '../lib/viewport'
 import { useWordLink, hubBridge } from '../lib/hub'
 import { useChatCommands } from '../components/ChatCommands'
@@ -445,7 +445,7 @@ export default function Research() {
       stopped = !!r?.stopped
     } catch (err) {
       failed = true
-      patch((a) => { a.error = friendly(err) })
+      patch((a) => { a.error = friendly(err); if (a.act) a.act = { ...a.act, failed: true } })
     }
     flush()
     patch((a) => {
@@ -463,6 +463,22 @@ export default function Research() {
   }
 
   const stop = () => { if (running) engine()?.stop?.(running) }
+
+  // Esc stops a running answer from anywhere on this page (P1-3 keyboard stop),
+  // except when a dialog owns Esc (permission/redaction/panel setup, any open
+  // dialog) or the field/menu already handled it (defaultPrevented).
+  useEffect(() => {
+    if (!running) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || perm || check || panelSetup) return
+      if ((e.target as HTMLElement | null)?.closest?.('[role="dialog"], [role="alertdialog"]')) return
+      e.preventDefault()
+      stop()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, perm, check, panelSetup])
 
   const answerPerm = async (req: any, decision: string) => {
     setPerm((p: any) => (p?.id === req.id ? null : p))
@@ -578,7 +594,7 @@ export default function Research() {
       }, streamId)
       stopped = !!r?.stopped
     } catch (err) {
-      patch((a) => { a.error = friendly(err) })
+      patch((a) => { a.error = friendly(err); if (a.act) a.act = { ...a.act, failed: true } })
     }
     patch((a) => {
       a.act = endActivity(a.act!, Date.now(), stopped)
@@ -702,11 +718,18 @@ export default function Research() {
         <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 lg:p-6 min-h-0" aria-live="polite">
           <div className="max-w-4xl mx-auto w-full space-y-5">
           {!hasEngine && (
-            <div className="max-w-xl mx-auto px-4 py-3 bg-amber-500/10 border border-amber-500/30 rounded-card text-sm text-amber-300">
-              {t('chat.noEngine', 'The chat needs the OpenLex engine, which runs with the desktop app.')}
+            <div role="alert" data-testid="no-engine" className="max-w-xl mx-auto px-4 py-3 bg-amber-500/10 border border-amber-500/30 rounded-card text-sm text-amber-300 space-y-2">
+              <p>! {t('chat.noEngine', 'The chat needs the OpenLex engine, which runs with the desktop app.')}</p>
+              <p className="text-parchment/90">{t('chat.noEngineHelp', 'What to do next: restart this app so the engine starts with it. If it keeps happening, open Help.')}</p>
+              <p><Link to="/help" className="underline hover:text-cream">{t('nav.help', 'Help')}</Link></p>
             </div>
           )}
-          {messages.length === 0 && hasEngine && (
+          {loadingList && messages.length === 0 && hasEngine && (
+            <div role="status" data-testid="chat-loading" className="text-center py-16 text-antique text-sm">
+              {t('common.loading', 'Loading…')}
+            </div>
+          )}
+          {messages.length === 0 && hasEngine && !loadingList && (
             <div className="text-center py-16">
               <div className="w-16 h-16 bg-accent/10 rounded-full flex items-center justify-center mx-auto mb-6">
                 <Sparkles size={32} className="text-accent" />
@@ -719,8 +742,13 @@ export default function Research() {
                   ? t('chat.emptyMatterHelp', 'Its documents, the law, a draft. This conversation is the same in the terminal app and in Word.')
                   : t('chat.emptyQuickHelp', 'Nothing here is tied to a matter. Choose a matter in the sidebar (or /matter) to keep the conversation with it.')}
               </p>
-              <ul className="space-y-1 text-sm text-parchment">
-                {[matter ? t('chat.example1', 'Summarise the documents of this matter') : t('chat.example1q', 'Which deadlines apply to a commercial lease?'), t('chat.example2', 'Is a two-year non-compete enforceable under Austrian law?')].map((ex) => (
+              <div className="flex flex-wrap justify-center gap-2 mb-6">
+                <Link to="/setup" data-testid="empty-setup-cta" className="btn-secondary inline-flex items-center px-4 py-2 text-sm">{t('chat.setupCta', 'Set up AI')}</Link>
+                <Link to="/matters" data-testid="empty-matter-cta" className="btn-secondary inline-flex items-center px-4 py-2 text-sm">{t('chat.matterCta', 'Choose a matter')}</Link>
+              </div>
+              <p className="text-xs text-cream-dark mb-2">{t('chat.examplesHint', 'Or start with an example:')}</p>
+              <ul className="space-y-1 text-sm text-parchment" data-testid="chat-examples">
+                {[matter ? t('chat.example1', 'Summarise the documents of this matter') : t('chat.example1q', 'Which deadlines apply to a commercial lease?'), t('chat.example2', 'Is a two-year non-compete enforceable under Austrian law?'), matter ? t('chat.example3', 'What deadlines run in this matter?') : t('chat.example3q', 'What should I check first in a contract?')].map((ex) => (
                   <li key={ex}><button type="button" className="inline-flex items-center min-h-6 py-1 px-1 -mx-1 rounded hover:text-accent" onClick={() => { setInput(ex); inputRef.current?.focus() }}>› {ex}</button></li>
                 ))}
               </ul>
@@ -824,8 +852,8 @@ export default function Research() {
               aria-label={t('chat.questionLabel', 'Your question')}
             />
             {running ? (
-              <button type="button" onClick={stop} className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-button transition-colors inline-flex items-center gap-2" title={t('chat.stopHint', 'Stop (Esc): the answer so far is kept')}>
-                <Square size={14} fill="currentColor" /> {t('research.stop', 'Stop')}
+              <button type="button" onClick={stop} data-testid="stop-button" aria-keyshortcuts="Escape" className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-button transition-colors inline-flex items-center gap-2" title={t('chat.stopHint', 'Stop (Esc): the answer so far is kept')}>
+                <Square size={14} fill="currentColor" aria-hidden="true" /> {t('research.stop', 'Stop')}
               </button>
             ) : (
               <button type="submit" disabled={(!input.trim() && !files.length) || !!attaching.length} className="btn-primary px-5" aria-label={t('chat.send', 'Send')}>
@@ -908,8 +936,8 @@ function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, 
 
           {/* What OpenLex is doing right now (≤3 recent steps, the current one marked) */}
           {running && act && (
-            <div className="rounded-button border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm" aria-live="polite">
-              <div className="text-parchment font-medium">{t('chat.working', 'OpenLex is working on it')} <span className="text-antique font-normal">· {duration(now - act.startedAt)} {t('chat.soFar', 'so far')}</span></div>
+            <div className="rounded-button border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm" aria-live="polite" data-testid="streaming-status">
+              <div className="text-parchment font-medium flex items-center gap-2"><span aria-hidden="true" className="inline-block w-2 h-2 rounded-full bg-amber-400 motion-safe:animate-pulse" />{t('chat.working', 'OpenLex is working on it')} <span className="text-antique font-normal">· {duration(now - act.startedAt)} {t('chat.soFar', 'so far')}</span></div>
               {earlier > 0 && <div className="text-xs text-antique mt-1">… {earlier} {t('chat.earlierSteps', 'earlier steps')}</div>}
               <ul className="mt-1 space-y-0.5">
                 {shown.map((s, i) => (
@@ -932,8 +960,11 @@ function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, 
             </div>
           )}
           {running && live && (
-            <div className="text-xs text-antique">
-              <button type="button" onClick={onStop} className="underline hover:text-cream">{t('research.stop', 'Stop')}</button> {t('chat.stopKeeps', '(or Esc): the answer so far is kept')}
+            <div className="flex items-center gap-2 text-xs text-antique">
+              <button type="button" onClick={onStop} data-testid="answer-stop-button" aria-keyshortcuts="Escape" title={t('chat.stopHint', 'Stop (Esc): the answer so far is kept')} className="btn-secondary inline-flex items-center gap-1.5 !px-3 !py-1.5 text-xs">
+                <Square size={12} fill="currentColor" aria-hidden="true" /> {t('research.stop', 'Stop')}
+              </button>
+              <span>{t('chat.stopKeeps', '(or Esc): the answer so far is kept')}</span>
             </div>
           )}
 
@@ -978,7 +1009,13 @@ function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, 
               {(act.judge.notes || []).map((n, i) => <div key={i}>! {t('chat.judgeNote', 'Second pass')}: {n}</div>)}
             </div>
           )}
-          {m.error && <div className="text-sm text-red-400">✗ {m.error}</div>}
+          {m.error && (
+            <div role="alert" data-testid="chat-error" className="border border-red-400/30 bg-red-400/5 rounded-button px-4 py-3 space-y-1 text-sm">
+              <div className="text-red-300 font-medium">✗ {t('chat.errorTitle', 'This answer could not be written')}</div>
+              <div className="text-parchment/90">{m.error}</div>
+              <div className="text-xs text-cream-dark">{t('chat.errorNext', 'What to do next: try again — press Enter in the question field, or switch the AI with /model and ask again. This conversation stays here.')}</div>
+            </div>
+          )}
           {m.stopNote ? <div className="text-xs text-antique">{m.stopNote}</div> : m.stored && act?.stopped ? <div className="text-xs text-antique">{t('chat.wasStopped', '(stopped)')}</div> : null}
           {m.tip && <div className="text-xs text-antique">{m.tip}</div>}
         </div>

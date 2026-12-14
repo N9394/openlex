@@ -123,7 +123,7 @@ export function useChatCommands(opts: {
       if (r?.ask) return setDialog({ kind: 'save', summary: r.ask.summary || r.ask.title, body: req })
       if (r?.error) return say(r.error, 'bad')
       say(t('commands.saved', 'Saved the answer as {{file}}.', { file: r.short || r.saved }))
-    } catch (err) { say((err as Error).message, 'bad') }
+    } catch (err) { say(friendly(err), 'bad') }
   }, [lastAnswer, say, t])
 
   /** /save: the last answer is kept with the matter (Saved; the old Vault). */
@@ -136,7 +136,7 @@ export function useChatCommands(opts: {
       const m = await activeMatter()
       await e.call('POST', '/api/saved', { matterId: m?.id || null, kind: 'answer', title: arg, content: text })
       say(t('commands.keptAnswer', 'Saved with {{where}}. Find it under Saved (or type /saved).', { where: m ? m.title : t('commands.noMatterSaved', 'your quick questions') }))
-    } catch (err) { say((err as Error).message, 'bad') }
+    } catch (err) { say(friendly(err), 'bad') }
   }, [lastAnswer, say, t])
 
   const run = useCallback(async (name: string, arg = '') => {
@@ -169,7 +169,7 @@ export function useChatCommands(opts: {
           await e.call('POST', '/api/providers', { active: id })
           window.dispatchEvent(new CustomEvent('openlex:setup-changed'))
           return say(t('commands.nowUsing', 'Now using {{name}}. This applies from your next question.', { name: p.local ? t('commands.thisComputer', 'the AI on this computer') : p.label }))
-        } catch (err) { return say((err as Error).message, 'bad') }
+        } catch (err) { return say(friendly(err), 'bad') }
       }
       case 'data': return setDialog({ kind: 'data' })
       case 'matter': {
@@ -222,7 +222,7 @@ export function useChatCommands(opts: {
         const text = lastAnswer()
         if (!text) return say(t('commands.noAnswer', 'There is no answer yet.'), 'warn')
         if (!word.connected) return say(t('commands.noWord', 'Word is not open with the OpenLex pane. Open it, then try again.'), 'warn')
-        try { await word.sendToWord(text, { source: 'Research' }); return say(t('commands.sentToWord', 'Sent the last answer to Word.')) } catch (err) { return say((err as Error).message, 'bad') }
+        try { await word.sendToWord(text, { source: 'Research' }); return say(t('commands.sentToWord', 'Sent the last answer to Word.')) } catch (err) { return say(friendly(err), 'bad') }
       }
       case 'activity': return setDialog({ kind: 'activity' })
       case 'record': return setDialog({ kind: 'record', all: /^all\b/i.test(arg) })
@@ -326,7 +326,10 @@ export function useChatCommands(opts: {
   ) : null
 
   const noticeLine = notice ? (
-    <div role="status" className={`mb-2 text-xs ${notice.kind === 'bad' ? 'text-red-400' : notice.kind === 'warn' ? 'text-amber-400' : 'text-forest'}`}>{notice.text}</div>
+    <div role="status" data-testid="command-notice" className={`mb-2 text-xs flex gap-1.5 ${notice.kind === 'bad' ? 'text-red-400' : notice.kind === 'warn' ? 'text-amber-400' : 'text-forest'}`}>
+      <span aria-hidden="true">{notice.kind === 'bad' ? '✗' : notice.kind === 'warn' ? '!' : '✓'}</span>
+      <span className="text-parchment/90">{notice.text}</span>
+    </div>
   ) : null
 
   const close = () => { setDialog(null); focusInput() }
@@ -479,7 +482,7 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
     try {
       const r = await engine()!.call('POST', '/api/record/export', { matterId: data?.matterId || null, format })
       say(t('commands.exported', 'Saved the AI record: {{file}}', { file: r.file }))
-    } catch (err) { say((err as Error).message, 'bad') }
+    } catch (err) { say(friendly(err), 'bad') }
   }
   if (error) return <p className="text-red-400">{error}</p>
   if (!data) return <p className="text-antique">{t('common.loading', 'Loading…')}</p>

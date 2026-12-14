@@ -1,4 +1,8 @@
 {
+  "errorBoundary": {
+    "title": "In diesem Teil der App ist etwas schiefgelaufen",
+    "next": "Nächster Schritt: Erneut versuchen. Bleibt es bestehen, starten Sie die App neu und öffnen Sie die Hilfe — Gespräche und Dokumente werden von der Engine auf diesem Computer aufbewahrt."
+  },
   "common": {
     "save": "Speichern",
     "cancel": "Abbrechen",
@@ -1103,11 +1107,20 @@
     "example1": "Fassen Sie die Dokumente dieser Akte zusammen",
     "example1q": "Welche Fristen gelten bei einem Geschäftsraummietvertrag?",
     "example2": "Ist ein zweijähriges Wettbewerbsverbot nach österreichischem Recht durchsetzbar?",
+    "example3": "Welche Fristen laufen in dieser Akte?",
+    "example3q": "Was sollte ich zuerst in einem Vertrag prüfen?",
+    "setupCta": "KI einrichten",
+    "matterCta": "Akte wählen",
+    "examplesHint": "Oder beginnen Sie mit einem Beispiel:",
+    "errorTitle": "Diese Antwort konnte nicht geschrieben werden",
+    "errorNext": "Nächster Schritt: Erneut versuchen — Enter im Fragenfeld drücken oder mit /model die KI wechseln und noch einmal fragen. Dieses Gespräch bleibt hier.",
+    "noEngineHelp": "Nächster Schritt: Starten Sie diese App neu, damit die Engine mitstartet. Bleibt es bestehen, öffnen Sie die Hilfe.",
     "askedIn": "gefragt in {{where}}",
     "attachSentence": "Wird mit Ihrer Frage gesendet, gemäß Ihrer Regel für Mandantendaten.",
     "placeholderRunning": "Befehle gehen auch jetzt: /model, /data …",
     "placeholder": "Frage eingeben — / für Befehle",
     "stopHint": "Anhalten (Esc): Die bisherige Antwort bleibt erhalten",
+    "stopLabel": "Anhalten",
     "send": "Senden",
     "as": "als {{who}}",
     "answeredIn": "beantwortet in {{where}}",

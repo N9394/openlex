@@ -1,4 +1,8 @@
 {
+  "errorBoundary": {
+    "title": "Something went wrong in this part of the app",
+    "next": "What to do next: try again. If it keeps happening, restart the app and open Help — your conversations and documents are kept by the engine on this computer."
+  },
   "common": {
     "save": "Save",
     "cancel": "Cancel",
@@ -1103,11 +1107,20 @@
     "example1": "Summarise the documents of this matter",
     "example1q": "Which deadlines apply to a commercial lease?",
     "example2": "Is a two-year non-compete enforceable under Austrian law?",
+    "example3": "What deadlines run in this matter?",
+    "example3q": "What should I check first in a contract?",
+    "setupCta": "Set up AI",
+    "matterCta": "Choose a matter",
+    "examplesHint": "Or start with an example:",
+    "errorTitle": "This answer could not be written",
+    "errorNext": "What to do next: try again — press Enter in the question field, or switch the AI with /model and ask again. This conversation stays here.",
+    "noEngineHelp": "What to do next: restart this app so the engine starts with it. If it keeps happening, open Help.",
     "askedIn": "asked in {{where}}",
     "attachSentence": "Sent with your question, under your client-data rule.",
     "placeholderRunning": "Commands work meanwhile: /model, /data …",
     "placeholder": "Ask a question — / for commands",
     "stopHint": "Stop (Esc): the answer so far is kept",
+    "stopLabel": "Stop",
     "send": "Send",
     "as": "as {{who}}",
     "answeredIn": "answered in {{where}}",
