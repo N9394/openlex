@@ -16,21 +16,23 @@ const os = require('os')
 const { USERDATA_DIRS } = require('./config')
 const { ingestPack: ingestIntoQdrant } = require('./pack_ingest')
 
-const REGISTRY_PATH = path.join(os.homedir(), '.lexvault', 'pack-registry.json')
+const REGISTRY_PATH = process.env.LEXVAULT_REGISTRY_PATH || path.join(os.homedir(), '.lexvault', 'pack-registry.json')
 
+function registryPath() { return process.env.LEXVAULT_REGISTRY_PATH || REGISTRY_PATH }
 function loadRegistry() {
-  try { return JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8')) } catch { return { installed: {} } }
+  try { return JSON.parse(fs.readFileSync(registryPath(), 'utf8')) } catch { return { installed: {} } }
 }
 
 function saveRegistry(reg) {
-  fs.mkdirSync(path.dirname(REGISTRY_PATH), { recursive: true })
-  fs.writeFileSync(REGISTRY_PATH, JSON.stringify(reg, null, 2))
+  const rp = registryPath()
+  fs.mkdirSync(path.dirname(rp), { recursive: true })
+  fs.writeFileSync(rp, JSON.stringify(reg, null, 2))
 }
 
 function scanPacks() {
   const packs = []
   const seen = new Set()
-  for (const dir of USERDATA_DIRS) {
+  for (const dir of require('./config').USERDATA_DIRS) {
     const packsDir = path.join(dir, 'packs')
     if (!fs.existsSync(packsDir)) continue
     for (const f of fs.readdirSync(packsDir)) {
@@ -112,7 +114,7 @@ async function removePack(jurisdiction, opts = {}) {
 
   // Remove the .lvpack + citation directory for this jurisdiction.
   const filesDeleted = []
-  for (const dir of USERDATA_DIRS) {
+  for (const dir of require('./config').USERDATA_DIRS) {
     const packsDir = path.join(dir, 'packs')
     if (!fs.existsSync(packsDir)) continue
     for (const f of fs.readdirSync(packsDir)) {
@@ -134,4 +136,4 @@ async function removePack(jurisdiction, opts = {}) {
   return { jurisdiction: code, points_deleted: deleted, files_deleted: filesDeleted }
 }
 
-module.exports = { scanPacks, ingest, removePack, installedJurisdictions }
+module.exports = { scanPacks, ingest, removePack, installedJurisdictions, loadRegistry, saveRegistry }
