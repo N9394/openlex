@@ -227,15 +227,14 @@ test("verifySignature: accepts valid signature when key is set", () => {
 
   // Run verification in a subprocess with the env var set
   const script = `
-    const m = require("${path.resolve(__dirname, "../src/pack_ingest.js").replace(/\\/g, "/")}");
-    const fs = require("fs");
-    const path = require("path");
+    const m = require("./src/pack_ingest");
     const manifest = ${JSON.stringify(manifest)};
-    const dir = "${dir.replace(/\\/g, "/")}";
+    const dir = ${JSON.stringify(dir)};
     try { m.verifySignature(manifest, dir); console.log("OK"); }
     catch (e) { console.log("ERR:" + e.message); }
   `;
   const out = execFileSync(process.execPath, ["-e", script], {
+    cwd: path.resolve(__dirname, ".."),
     env: { ...process.env, LEXVAULT_PUBLIC_KEY_PEM: pubPem },
     encoding: "utf8",
   });
@@ -252,15 +251,14 @@ test("verifySignature: rejects tampered signature when key is set", () => {
   fs.writeFileSync(path.join(dir, "signature.ed25519"), Buffer.from("bogus"));
 
   const script = `
-    const m = require("${path.resolve(__dirname, "../src/pack_ingest.js").replace(/\\/g, "/")}");
-    const fs = require("fs");
-    const path = require("path");
+    const m = require("./src/pack_ingest");
     const manifest = ${JSON.stringify(manifest)};
-    const dir = "${dir.replace(/\\/g, "/")}";
+    const dir = ${JSON.stringify(dir)};
     try { m.verifySignature(manifest, dir); console.log("OK"); }
     catch (e) { console.log("ERR:" + e.message); }
   `;
   const out = execFileSync(process.execPath, ["-e", script], {
+    cwd: path.resolve(__dirname, ".."),
     env: { ...process.env, LEXVAULT_PUBLIC_KEY_PEM: pubPem },
     encoding: "utf8",
   });
@@ -276,15 +274,14 @@ test("verifySignature: throws on missing signature file when key is set", () => 
   const manifest = { files: { "data.bin": { sha256: "abc123" } } };
 
   const script = `
-    const m = require("${path.resolve(__dirname, "../src/pack_ingest.js").replace(/\\/g, "/")}");
-    const fs = require("fs");
-    const path = require("path");
+    const m = require("./src/pack_ingest");
     const manifest = ${JSON.stringify(manifest)};
-    const dir = "${dir.replace(/\\/g, "/")}";
+    const dir = ${JSON.stringify(dir)};
     try { m.verifySignature(manifest, dir); console.log("OK"); }
     catch (e) { console.log("ERR:" + e.message); }
   `;
   const out = execFileSync(process.execPath, ["-e", script], {
+    cwd: path.resolve(__dirname, ".."),
     env: { ...process.env, LEXVAULT_PUBLIC_KEY_PEM: pubPem },
     encoding: "utf8",
   });
