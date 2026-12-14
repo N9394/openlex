@@ -197,24 +197,6 @@ input[type="checkbox"]:checked {
   animation: fadeIn 0.3s ease-out forwards;
 }
 
-/* Slide in from left */
-@keyframes slideInLeft {
-  from { transform: translateX(-100%); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
-}
-
-.animate-slide-in {
-  animation: slideInLeft 0.2s ease-out forwards;
-}
-
-/* Stagger children */
-.stagger > *:nth-child(1) { animation-delay: 0ms; }
-.stagger > *:nth-child(2) { animation-delay: 50ms; }
-.stagger > *:nth-child(3) { animation-delay: 100ms; }
-.stagger > *:nth-child(4) { animation-delay: 150ms; }
-.stagger > *:nth-child(5) { animation-delay: 200ms; }
-.stagger > *:nth-child(6) { animation-delay: 250ms; }
-
 /* Sidebar transition */
 .sidebar {
   @apply transition-all duration-300 ease-in-out;
@@ -258,31 +240,6 @@ input[type="checkbox"]:checked {
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-/* Verification pulse animation */
-@keyframes verifyPulse {
-  0%, 100% { border-color: rgba(245, 158, 11, 0.4); }
-  50% { border-color: rgba(245, 158, 11, 0.15); }
-}
-
-.verify-pulse {
-  animation: verifyPulse 2s ease-in-out infinite;
-}
-
-/* Smooth fade-out from pending pulse to verified border */
-@keyframes verifyComplete {
-  0% { border-color: rgba(245, 158, 11, 0.4); }
-  100% { border-color: rgba(34, 197, 94, 0.3); }
-}
-
-.verify-complete {
-  animation: verifyComplete 0.6s ease-out forwards;
-}
-
-/* Verification transition: pending → verified */
-.verify-transition {
-  transition: border-color 0.5s ease-out, box-shadow 0.5s ease-out;
 }
 
 /* Dialog close + icon-only controls: a >=24 px hit area around the icon
@@ -449,4 +406,26 @@ input[type="checkbox"]:checked {
 
 .prose-custom-xs li {
   @apply mb-1 text-cream-dark text-xs;
+}
+
+/* Reduced motion (P2-1, mirroring the Word pane): when the OS asks for
+   reduced motion, no decorative motion — transitions stop, entrance
+   animations (fade-in, Tailwind pulse/shimmer) stop, and CSS smooth
+   scrolling is off. The one functional exception is the loading spinner:
+   slowed (2.5s vs 1s) rather than stilled, so progress stays understandable
+   next to its text label. Elements that relied on a `forwards` end-state
+   (fade-in dialogs) simply render in their natural state, which is the
+   animation's end state (status words carry the meaning). The spin
+   keyframes are defined here so the exception does not depend on Tailwind
+   emitting its own. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .animate-spin {
+    animation: spin 2.5s linear infinite !important;
+  }
 }
