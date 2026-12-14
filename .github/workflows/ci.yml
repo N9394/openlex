@@ -83,6 +83,18 @@ jobs:
           second=$(cut -d' ' -f1 dist/*.tar.gz.sha256)
           echo "first $first"; echo "second $second"
           [ "$first" = "$second" ] || { echo "::error::the CLI tarball is not reproducible"; exit 1; }
+      - name: Generate CLI SBOM (CycloneDX, npm sbom)
+        run: |
+          VERSION=$(node -p "require('./sidecar/package.json').version")
+          (cd "dist/openlex-$VERSION/sidecar" && npm sbom --sbom-format cyclonedx --omit dev --omit optional --package-lock-only) > "dist/openlex-$VERSION.cdx.json"
+          node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('dist/openlex-'+process.argv[1]+'.cdx.json','utf8'));if(!s||!Array.isArray(s.components)||s.components.length===0){console.error('CLI SBOM unparseable or empty');process.exit(1);}console.log('CLI SBOM: '+s.components.length+' components (specVersion '+(s.specVersion||'?')+')');" "$VERSION"
+      - name: Upload CLI SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-sbom
+          path: dist/openlex-*.cdx.json
+          if-no-files-found: error
+          retention-days: 7
 
   # The desktop app's screens: TypeScript build, the client tests (answers
   # load nothing remote, the page's Content-Security-Policy), then a layout check in
@@ -213,6 +225,25 @@ jobs:
         run: node scripts/prepare-resources.js --linux --x64
       - name: Build the AppImage (unsigned, not published)
         run: npx electron-builder --linux --x64 --publish never
+      - name: Generate desktop SBOM (CycloneDX, syft via anchore/sbom-action)
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          path: desktop/electron/dist/linux-unpacked
+          format: cyclonedx-json
+          output-file: desktop/electron/desktop-out/OpenLex-linux-x64.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Validate desktop SBOM (parse + non-empty)
+        working-directory: ${{ github.workspace }}
+        run: |
+          node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('desktop-out/OpenLex-linux-x64.cdx.json','utf8'));if(!s||!Array.isArray(s.components)||s.components.length===0){console.error('desktop SBOM unparseable or empty');process.exit(1);}console.log('desktop SBOM: '+s.components.length+' components (specVersion '+(s.specVersion||'?')+')');"
+      - name: Upload desktop SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-sbom-linux-x64
+          path: desktop-out/OpenLex-linux-x64.cdx.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Smoke test (packaged files, bundled engine, the whole app under Xvfb)
         run: xvfb-run -a node scripts/smoke-packaged.js --launch
       - name: Size
