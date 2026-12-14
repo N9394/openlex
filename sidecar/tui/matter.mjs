@@ -597,7 +597,7 @@ export function Matter({ matterId = null }) {
   const showSaved = async () => {
     try {
       const { items } = await ctx.api.saved(matterId || undefined)
-      if (!items.length) return sys('Nothing saved with this matter yet. /save keeps the last answer here.', 'info')
+      if (!items.length) return sys('Nothing saved with this matter yet. Once you have an answer, /save keeps it here.', 'info')
       sys(`Saved with this ${matterId ? 'matter' : 'quick question'} (${items.length}):`, 'info')
       for (const it of items.slice(0, 20)) sys(`${it.createdAt.slice(0, 10)} · ${it.kind} · ${it.title}${it.tags.length ? ` (${it.tags.map((t) => `#${t}`).join(' ')})` : ''}`, 'info')
       if (items.length > 20) sys(`… and ${items.length - 20} more in the desktop app (Saved).`, 'info')
@@ -781,7 +781,7 @@ export function Matter({ matterId = null }) {
   /** "Based on" in full for the last answer (Ctrl+B, /sources). */
   const lastAnswer = [...msgs].reverse().find((m) => m.role === 'ai' && m.act)
   const openSources = () => {
-    if (!lastAnswer || !basedOn(lastAnswer.act).length) return sys('Nothing to show yet: the last answer did not use any law or document passages.', 'info')
+    if (!lastAnswer || !basedOn(lastAnswer.act).length) return sys('Nothing to base it on yet: the last answer used no law or document passages. Ask about a document or the law and the sources are listed here.', 'info')
     setSource(null)
     setMode('sources')
   }
@@ -966,7 +966,7 @@ export function Matter({ matterId = null }) {
         <//>`
   } else if (mode === 'docs') {
     body = html`<${Box} flexDirection="column">
-      ${docs.length ? docs.slice(0, rows - 11).map((d) => html`<${Text} key=${d.path} wrap="truncate-middle">${sym.bullet} ${d.name}<${Text} dimColor>  ${shortPath(path.dirname(d.path))}<//><//>`) : html`<${Text} dimColor>No documents yet. Choose "Add documents".<//>`}
+      ${docs.length ? docs.slice(0, rows - 11).map((d) => html`<${Text} key=${d.path} wrap="truncate-middle">${sym.bullet} ${d.name}<${Text} dimColor>  ${shortPath(path.dirname(d.path))}<//><//>`) : html`<${Text} dimColor>No documents yet. Choose "Add documents" to attach files OpenLex can read.<//>`}
       ${docs.length > rows - 11 ? html`<${Text} dimColor>… and ${docs.length - (rows - 11)} more<//>` : null}
     <//>`
   } else if (mode === 'add') {
@@ -1027,7 +1027,7 @@ export function Matter({ matterId = null }) {
 export function emptyLines({ folder = false, matter = false, folderShort = '' } = {}) {
   const L = [{ segs: [{ t: matter ? 'Ask anything about this matter: its documents, the law, a draft.' : folder ? `Ask about the documents in ${folderShort}, or any legal question.` : 'Ask a legal question. Nothing here is tied to a matter.', dim: false }] }, { segs: [{ t: ' ' }] }, { segs: [{ t: 'Try:', bold: true }] }]
   for (const e of examples({ folder, matter })) L.push({ segs: [{ t: `  ${sym.prompt} `, color: color.accent }, { t: e }] })
-  L.push({ segs: [{ t: ' ' }] }, { segs: [{ t: 'Drag a file into this window to ask about it. ? shows help.', dim: true }] })
+  L.push({ segs: [{ t: ' ' }] }, { segs: [{ t: `Type below and press Enter ${sym.sep} drag a file here ${sym.sep} ? shows help.`, dim: true }] })
   return L
 }
 

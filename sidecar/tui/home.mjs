@@ -66,9 +66,9 @@ export function Home({ note = null }) {
     ${matters === null
       ? html`<${Spinner} label="Loading your matters…" />`
       : html`<${Box} flexDirection="column" marginTop=${ready && !note && !ctx.folder ? 0 : 1}>
-          ${empty ? html`<${Box} marginBottom=${1}><${Text}>No matters yet. Press <${Text} bold color=${color.accent}>N<//> to create your first matter${ctx.folder ? html` — or <${Text} bold color=${color.accent}>Q<//> to ask about this folder now` : ''}.<//><//>` : null}
+          ${empty ? html`<${Box} marginBottom=${1}><${Text}>No matters yet. Press <${Text} bold color=${color.accent}>N<//> to create your first matter${ctx.folder ? ' — or press ' : ', or press '}<${Text} bold color=${color.accent}>Q<//>${ctx.folder ? ' to ask about this folder now' : ' to ask a quick question without one'}.<//><//>` : null}
           ${filter !== null ? html`<${TextField} value=${filter} onChange=${setFilter} onSubmit=${() => list[0] && choose({ value: list[0].id })} prefix="/ " noHelp placeholder="part of a matter or client name" />` : null}
-          ${filter !== null && !list.length ? html`<${Text} dimColor>No matter matches “${filter}”.<//>` : null}
+          ${filter !== null && !list.length ? html`<${Text} dimColor>No matter matches "${filter}". Press Esc to clear the filter.<//>` : null}
           <${Menu} items=${items} onSelect=${choose} maxVisible=${10} isActive=${filter === null || list.length > 0} />
           ${matters.some((m) => m.privileged) ? html`<${Box} marginTop=${1}><${Text} dimColor>[privileged] matters never leave this computer.<//><//>` : null}
         <//>`}

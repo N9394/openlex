@@ -1409,6 +1409,65 @@ test('every command is in a menu (Ctrl+K) and the examples suit the folder', asy
   assert.ok(lines.some((l) => /Try:/.test(l)))
 })
 
+test('empty states: status + hint + next action, and honest key hints (P2-2)', async () => {
+  const mt = await import('../tui/matter.mjs')
+  // Unit: the empty conversation offers examples and says what to do next,
+  // and every line fits the 80-column screen.
+  for (const args of [{}, { folder: true, folderShort: '~/Clients/Alpine' }, { matter: true }]) {
+    const lines = mt.emptyLines(args).map((l) => l.segs.map((s) => s.t).join(''))
+    const joined = flat(lines.join('\n'))
+    assert.match(joined, /Try:/)
+    assert.match(joined, /Type below and press Enter/)
+    assert.match(joined, /\? shows help/)
+    for (const l of lines) assert.ok(l.length <= 78, `empty-conversation line fits 80 cols: "${l}"`)
+  }
+  const savedMatters = state.matters
+  prefs({ setupDone: true })
+  state.matters = []; state.activity = []; state.record = []
+  try {
+    const r = show(h(App))
+    let f = await waitFor(r, 'No matters yet')
+    assert.match(flat(f), /No matters yet\. Press N to create your first matter, or press Q to ask a quick question without one\./)
+    capture('home empty (P2-2)', f)
+    await press(r, '/', 'zzz')
+    f = await waitFor(r, 'No matter matches')
+    assert.match(flat(f), /No matter matches "zzz"\. Press Esc to clear the filter\./)
+    await press(r, 'esc')
+    await press(r, 'q')
+    // The quick conversation may already hold answers from earlier tests in
+    // this process (module-level state), so the empty chat itself is pinned
+    // by the emptyLines unit assertions above; here the field just needs to
+    // be ready for the command legs below.
+    f = await waitFor(r, 'Type your question')
+    r.unmount()
+  } finally {
+    state.matters = savedMatters
+  }
+  // Activity and record, opened from the quick chat with empty histories.
+  prefs({ setupDone: true })
+  state.matters = savedMatters; state.activity = []; state.record = []
+  const r = show(h(App))
+  await waitFor(r, 'Your matters')
+  await press(r, 'q')
+  await waitFor(r, 'Type your question')
+  await press(r, '/activity', 'enter')
+  let f = await waitFor(r, 'Nothing yet')
+  assert.match(flat(f), /Nothing yet\. Each question and larger task in this matter is listed here:/)
+  assert.match(flat(f), /Ask a question or start a task and it appears here\./)
+  assert.ok(!/choose a request/.test(f), 'no list-navigation hint on an empty activity list')
+  capture('activity empty (P2-2)', f)
+  await press(r, 'esc'); await sleep(150)
+  await press(r, '/record', 'enter')
+  f = await waitFor(r, 'Nothing recorded yet')
+  assert.match(flat(f), /Ask a question or start a task and it is recorded here\./)
+  capture('record empty (P2-2)', f)
+  await press(r, 'l')
+  f = await waitFor(r, 'Nothing left this computer')
+  assert.match(flat(f), /Press l to show everything, or ask a question and the record fills in here\./)
+  capture('record left-only empty (P2-2)', f)
+  r.unmount()
+})
+
 test('keys: Esc never quits; Ctrl+C stops a running answer, then twice quits (with a hint)', async () => {
   prefs({ setupDone: true })
   const r = show(h(App))

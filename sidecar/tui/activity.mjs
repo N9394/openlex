@@ -34,7 +34,7 @@ export function RecentActivity({ matterId = null }) {
   let body
   if (records === null) body = html`<${Spinner} label="Loading what OpenLex did…" />`
   else if (error) body = html`<${Note} kind="bad">${error}<//>`
-  else if (!records.length) body = html`<${Text} dimColor wrap="wrap">Nothing yet. Each question and each larger piece of work in this matter is listed here: what was asked, what OpenLex looked at, where the data went and the result.<//>`
+  else if (!records.length) body = html`<${Text} dimColor wrap="wrap">Nothing yet. Each question and larger task in this matter is listed here: what was asked, what OpenLex looked at, where the data went and the result. Ask a question or start a task and it appears here.<//>`
   else {
     const described = records.map((r) => describeRecord(r))
     const cur = described[Math.min(at, described.length - 1)]
@@ -48,5 +48,6 @@ export function RecentActivity({ matterId = null }) {
       <//>
     <//>`
   }
-  return html`<${Frame} title="Recent activity" subtitle=${matter?.title || (matterId ? '' : 'quick questions')} status=${ctx.status(matter)} keys=${`↑↓ choose a request ${sym.sep} Esc back`}>${body}<//>`
+  const keyHints = records?.length ? `↑↓ choose a request ${sym.sep} Esc back` : `Esc back`
+  return html`<${Frame} title="Recent activity" subtitle=${matter?.title || (matterId ? '' : 'quick questions')} status=${ctx.status(matter)} keys=${keyHints}>${body}<//>`
 }
