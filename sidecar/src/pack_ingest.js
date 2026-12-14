@@ -31,6 +31,10 @@ const BINARY_BYTES = VECTOR_DIM / 8 // 128
 // The original chunk_id is preserved separately in the payload, so search
 // results still reference the upstream identifier.
 function toQdrantId(raw) {
+  if (typeof raw === 'bigint') {
+    if (raw >= 0n && raw <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(raw)
+    raw = raw.toString()
+  }
   if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) return raw
   if (typeof raw === 'string') {
     if (/^\d+$/.test(raw)) {
@@ -387,11 +391,12 @@ async function ingestPack(packPath, opts = {}) {
           indices[k] = sparseSlice.readUInt32LE(sparseCursor); sparseCursor += 4
           values[k] = sparseSlice.readFloatLE(sparseCursor); sparseCursor += 4
         }
+        const chunkId = typeof row.chunk_id === 'bigint' ? row.chunk_id.toString() : row.chunk_id
         points[j] = {
-          id: toQdrantId(row.chunk_id),
+          id: toQdrantId(chunkId),
           vector: { dense: Array.from(vec), sparse: { indices, values } },
           payload: {
-            chunk_id: row.chunk_id,
+            chunk_id: chunkId,
             content: row.content,
             source_name: row.source_name,
             source_type: row.source_type,
