@@ -450,3 +450,26 @@ input[type="checkbox"]:checked {
 .prose-custom-xs li {
   @apply mb-1 text-cream-dark text-xs;
 }
+
+/* Reduced motion (P2-1, mirroring the Word pane): when the OS asks for
+   reduced motion, no decorative motion — transitions stop, entrance
+   animations (fade/slide/stagger/verify pulse, Tailwind pulse/shimmer)
+   stop, and CSS smooth scrolling is off. The one functional exception is
+   the loading spinner: slowed (2.5s vs 1s) rather than stilled, so progress
+   stays understandable next to its text label. Elements that relied on a
+   `forwards` end-state (fade-in dialogs, slide-in panels) simply render in
+   their natural state, which is the animation's end state; the one
+   exception is verify-complete's border tint, which is simply not applied
+   (status words carry the meaning). The spin keyframes are defined here so
+   the exception does not depend on Tailwind emitting its own. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .animate-spin {
+    animation: spin 2.5s linear infinite !important;
+  }
+}

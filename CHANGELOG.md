@@ -5,6 +5,7 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 ## [Unreleased]
 
 ### Fixed
+- **Desktop app: honours the operating system's reduced-motion setting.** With "reduce motion" on, decorative motion stops — dialog fade/slide entrances, verification pulses, shimmer and pulse statuses, button/sidebar/tooltip transitions and CSS smooth scrolling — mirroring the Word pane. The loading spinner keeps turning but slowed (2.5s instead of 1s) so progress stays understandable beside its text label, and elements that relied on an animation's end state (fade-in dialogs) render directly in that state. Programmatic smooth scrolling in a few views (document risk/clause jump links) is not gated by this change yet and is a follow-up.
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
 
 ### Security

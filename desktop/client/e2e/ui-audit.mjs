@@ -151,6 +151,89 @@ async function runAppPass(browser, { tag, lang, theme, sizes, dialogSizes }) {
       fail(`${tag}/answer`, `answer table did not appear within ${ANSWER_TIMEOUT_MS}ms`)
     }
 
+    // P2-1 reduced motion (first pass only): under emulated
+    // prefers-reduced-motion, transitions stop and the palette's fade-in
+    // entrance is off with the panel fully visible; the loading spinner,
+    // if on screen, runs slowed (2.5s). Controls re-measured with motion
+    // allowed so the leg cannot pass vacuously.
+    if (tag === 'app-en-light') {
+      const whereR = `${tag}/reduced-motion`
+      const measureMotion = () => page.evaluate(() => {
+        let maxTrans = 0
+        for (const el of document.querySelectorAll('button, a, aside, .sidebar')) {
+          const d = parseFloat(getComputedStyle(el).transitionDuration) || 0
+          if (d > maxTrans) maxTrans = d
+        }
+        const spin = document.querySelector('.animate-spin')
+        return { maxTrans, spinDur: spin ? getComputedStyle(spin).animationDuration : null, spinName: spin ? getComputedStyle(spin).animationName : null }
+      })
+      const paletteAnim = () => page.evaluate(() => {
+        const el = document.querySelector('[data-testid=palette] .animate-fade-in')
+        if (!el) return null
+        const cs = getComputedStyle(el)
+        return { name: cs.animationName, opacity: cs.opacity }
+      })
+      try {
+        const before = await measureMotion()
+        if (!(before.maxTrans > 0)) fail(whereR, `control (motion allowed) shows no transitions to stop (max=${before.maxTrans}s)`)
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await page.waitForTimeout(200)
+        const during = await measureMotion()
+        if (during.maxTrans > 0) fail(whereR, `transitions still run under reduced motion (max=${during.maxTrans}s)`)
+        else if (before.maxTrans > 0) ok(whereR, `transitions stopped under reduced motion (control max was ${before.maxTrans}s)`)
+        // the palette searching spinner, polled while a search is held in
+        // flight by a delayed /api/find (the fake stack answers too fast to
+        // catch it otherwise): slowed under reduced motion, full speed in
+        // the control
+        const pollSpin = async () => {
+          for (let i = 0; i < 45; i++) {
+            const s = await page.evaluate(() => {
+              const el = document.querySelector('[data-testid=palette] .animate-spin')
+              if (!el) return null
+              const cs = getComputedStyle(el)
+              return { name: cs.animationName, dur: cs.animationDuration }
+            })
+            if (s) return s
+            await page.waitForTimeout(100)
+          }
+          return null
+        }
+        const delayFind = async (route) => { await new Promise((r) => setTimeout(r, 3000)); await route.continue().catch(() => {}) }
+        const spinWhileSearching = async () => {
+          await page.route('**/__engine/api/find**', delayFind)
+          try {
+            await page.fill('[data-testid=palette-input]', 'ab').catch(() => {})
+            return await pollSpin()
+          } finally {
+            await page.unroute('**/__engine/api/find**', delayFind).catch(() => {})
+          }
+        }
+        await openPalette(page)
+        await page.waitForTimeout(150)
+        const pal = await paletteAnim()
+        if (!pal || pal.name !== 'none' || pal.opacity !== '1') fail(whereR, `palette under reduced motion: ${JSON.stringify(pal)}, want animation none + opacity 1`)
+        else ok(whereR, 'palette entrance animation off under reduced motion, panel fully visible at once')
+        await shot(page, tag, '09-reduced-motion-palette')
+        const spinReduced = await spinWhileSearching()
+        if (!spinReduced || spinReduced.name !== 'spin' || spinReduced.dur !== '2.5s') fail(whereR, `spinner under reduced motion: ${JSON.stringify(spinReduced)}, want spin 2.5s while searching`)
+        else ok(whereR, 'spinner slowed to 2.5s/turn under reduced motion (still turning, with its label)')
+        await page.keyboard.press('Escape'); await page.waitForTimeout(300)
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+        await openPalette(page)
+        await page.waitForTimeout(80)
+        const pal2 = await paletteAnim()
+        if (!pal2 || pal2.name !== 'fadeIn') fail(whereR, `palette control (motion allowed): ${JSON.stringify(pal2)}, want fadeIn`)
+        else ok(whereR, 'control: palette fadeIn runs again with motion allowed')
+        const spinControl = await spinWhileSearching()
+        if (!spinControl || spinControl.name !== 'spin' || spinControl.dur !== '1s') fail(whereR, `spinner control (motion allowed): ${JSON.stringify(spinControl)}, want spin 1s while searching`)
+        else ok(whereR, 'control: spinner runs at 1s/turn with motion allowed')
+        await page.keyboard.press('Escape'); await page.waitForTimeout(300)
+      } catch (e) {
+        fail(whereR, `reduced-motion leg failed: ${String(e.message).split('\n')[0]}`)
+        await page.emulateMedia({ reducedMotion: 'no-preference' }).catch(() => {})
+      }
+    }
+
     // Cmd-K palette + Escape, at each dialog size.
     for (const [w, h] of dialogSizes) {
       const where = `${tag}/palette ${w}x${h}`
