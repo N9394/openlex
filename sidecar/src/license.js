@@ -189,4 +189,4 @@ class LicenseWatchdog {
   }
 }
 
-module.exports = { LicenseWatchdog, loadToken, saveToken }
+module.exports = { LicenseWatchdog, loadToken, saveToken, _verifySignature: verifySignature, _loadPublicKey: loadPublicKey, _readCachedLicense: readCachedLicense }
