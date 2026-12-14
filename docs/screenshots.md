@@ -6,11 +6,11 @@ calls, no real keys, no client data. The matter ("2026-014 · Alpine share
 deal") and every answer are test-harness fixtures — the "answer" is the fake
 model's fixed test text (§879 ABGB table), shown to demonstrate layout only.
 **Illustrative, not legal advice, and no quality claim about any real model.**
-This refresh was captured at merged main `6d4dc05` (after the PR#63 UI audit
-fixes: 24 px targets, Escape/focus layering), full `screens.mjs` matrix,
-Linux/headless-Chrome harness — macOS/Windows claims are harness-emulated
-only; for the packaged app on macOS/Windows use the
-[UI manual checklist](UI-CHECKLIST.md).
+This refresh was captured at merged main `d73563b` (after PR #124 P0-1 focus
+ring, #126 P0-2 primary action, #127 P0-3 empty states, #129/#130/#131),
+full `screens.mjs` matrix, Linux/headless-Chrome harness — macOS/Windows
+claims are harness-emulated only; for the packaged app on macOS/Windows use
+the [UI manual checklist](UI-CHECKLIST.md).
 
 ## Gallery
 
@@ -94,9 +94,10 @@ Output: one folder per pass (`app-en-light`, `app-de-light`, `app-en-dark`,
 the redaction-check dialog before waiting for the answer table (15 s clear
 failure instead of a 60 s timeout), each pass gets a fresh fake-model stack,
 one failing step cannot abort the rest, and page/console errors are recorded
-per pass. The 2026-12-14 refresh run completed the full matrix at `6d4dc05`
-with **no failed steps** (`layout-report.json.__failures` empty, 147 shots
-checked): no horizontal scroll and no primary targets under 24 px in any
-gallery shot. Two dialogs still flag small *inline* text buttons (16 px high)
-in the `/data` and `/law` dialogs — visible in the gallery as-is; that is the
-current UI at this head, not a capture defect.
+per pass. The 2026-12-14 refresh run completed the full matrix at `d73563b`
+(with PR #124/#126/#127/#129/#130/#131 merged) with **no failed steps**
+(`layout-report.json.__failures` empty, 146 shots checked): no horizontal
+scroll and no primary targets under 24 px in any gallery shot. Two dialogs
+still flag small *inline* text buttons (16 px high) in the `/data` and `/law`
+dialogs — visible in the gallery as-is; that is the current UI at this head,
+not a capture defect (same inlineTiny remainder as the prior refresh).
