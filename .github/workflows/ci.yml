@@ -225,6 +225,9 @@ jobs:
         run: node scripts/prepare-resources.js --linux --x64
       - name: Build the AppImage (unsigned, not published)
         run: npx electron-builder --linux --x64 --publish never
+      - name: Prepare desktop SBOM output dir
+        working-directory: desktop/electron
+        run: mkdir -p desktop-out
       - name: Generate desktop SBOM (CycloneDX, syft via anchore/sbom-action)
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
@@ -234,14 +237,14 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: Validate desktop SBOM (parse + non-empty)
-        working-directory: ${{ github.workspace }}
+        working-directory: desktop/electron
         run: |
           node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('desktop-out/OpenLex-linux-x64.cdx.json','utf8'));if(!s||!Array.isArray(s.components)||s.components.length===0){console.error('desktop SBOM unparseable or empty');process.exit(1);}console.log('desktop SBOM: '+s.components.length+' components (specVersion '+(s.specVersion||'?')+')');"
       - name: Upload desktop SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-sbom-linux-x64
-          path: desktop-out/OpenLex-linux-x64.cdx.json
+          path: desktop/electron/desktop-out/OpenLex-linux-x64.cdx.json
           if-no-files-found: error
           retention-days: 7
       - name: Smoke test (packaged files, bundled engine, the whole app under Xvfb)
