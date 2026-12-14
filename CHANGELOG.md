@@ -8,6 +8,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
 
 ### Security
+- **Local API boundary hardening (P0 audit slice).** The engine's static add-in file handler now refuses symlink escapes (realpath must stay inside the add-in root) in addition to the existing path-normalization guard. The desktop LLM proxy now caps buffered chat request bodies (20 MB) to prevent unbounded memory use. A regression test enumerates listeners (engine, OAuth callback, desktop LLM proxy — all 127.0.0.1-only) and pins CORS/origin refusal, path traversal + symlink escape rejection, and request body size limits. Reads stay behind the loopback bind + host/origin request guard; writes additionally require the hub token (see the Local API entry below).
+
+### Security
 - **Desktop app: the licence token no longer reaches the page.** `lexvault:identity` used to include the activation token (`lv_live_…` from `<userData>/token.txt`) in the identity handed to the renderer, where any script running in the app window could have read and sent it. The identity is now built by an allowlist (`main/identity.js`): edition, email, entitlements and whether a token is stored — never the token itself. Read and reload-entitlements go through the same helper. Links with embedded credentials (`https://trusted.example@evil.example/`) are also no longer opened in the system browser: the web-guard now applies the same strict external-URL rule as the IPC sender guard.
 
 ### Added
@@ -17,6 +20,7 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 
 ### Security
 - **Prompt injection: engine-sounding prefixes no longer skip the data block.** A web page or connector result beginning with `ERROR:`, `BLOCKED:`, `NO RESULTS` or `SEARCH ERROR` was treated as OpenLex's own message: it reached the AI unwrapped and did not count as "something was read", so the after-reading questions and the copied-passage check did not apply. Now only the engine's own complete one-line messages are exempt from wrapping, and every allowed read of outside text counts as read — whatever it starts with. Six new red-team cases (English and German) cover the prefix pages, spaced/zero-width block-close attempts and a bidi-hidden instruction.
+- **Local API: changing anything now needs the hub token.** Every `POST /api/…` request — answering a permission prompt, saving an API key, changing the data policy, adding a connector — must send `Authorization: Bearer <token>` from `~/.lexvault/run/hub.token`, unless it comes from one of the panes in the browser. Until now any local program could make those calls without a token; reads (GET) are unchanged. The CLI, terminal app and desktop app already send the token. Own integrations that POST to the engine need to read the token file and send it (see `docs/LOCAL_API.md`).
 
 ## [0.3.4] - 2026-10-31
 
