@@ -767,7 +767,7 @@ function LocalDownload({ det, onDownload, onRecheck }: { det: Detect; onDownload
           <p className="text-forest">✓ {t('modelPicker.ollamaRunning', 'Ollama is running on this computer.')}</p>
           {rec.installed
             ? <p className="text-antique">{t('modelPicker.recInstalled', '{{name}} is already downloaded: choose it in the list above.', { name: rec.title })}</p>
-            : <button type="button" className="btn-primary !py-1.5 text-sm inline-flex items-center gap-1.5" onClick={() => onDownload(rec.name)}><Download size={14} /> {t('modelPicker.downloadRec', 'Download {{name}}', { name: rec.title })}</button>}
+            : <button type="button" className="btn-secondary !py-1.5 text-sm inline-flex items-center gap-1.5" onClick={() => onDownload(rec.name)}><Download size={14} /> {t('modelPicker.downloadRec', 'Download {{name}}', { name: rec.title })}</button>}
           {others.length > 0 && (
             <p className="text-antique">
               {t('modelPicker.orSmaller', 'Or:')}{' '}

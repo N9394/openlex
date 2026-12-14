@@ -70,7 +70,7 @@ export default function LocalMemorySetting() {
         {de ? 'Dieser Computer' : 'This computer'}: {info.detected.ramGB} GB {de ? 'Arbeitsspeicher' : 'memory'}{info.detected.vramGB ? `, ${info.detected.vramGB} GB ${de ? 'Grafikspeicher' : 'graphics memory'}${info.detected.gpu ? ` (${info.detected.gpu})` : ''}` : ''}{info.detected.unified ? (de ? ' (gemeinsam mit der Grafik)' : ' (shared with graphics)') : ''}. {de ? 'Das Modell selbst braucht' : 'The model itself needs'} {info.model.gb} GB. {w.cloud}
       </p>
       <div className="flex gap-2">
-        <button type="button" className="btn-primary !py-1.5 text-sm" onClick={() => save(false)}>{de ? 'Übernehmen' : 'Use this'}</button>
+        <button type="button" className="btn-secondary !py-1.5 text-sm" onClick={() => save(false)}>{de ? 'Übernehmen' : 'Use this'}</button>
         <button type="button" className="btn-secondary !py-1.5 text-sm" onClick={() => save(true)}>{w.auto} ({info.auto.gb} GB)</button>
       </div>
       {msg && <p className={`text-xs ${msg.ok ? 'text-forest' : 'text-red-400'}`} role="status">{msg.text}</p>}

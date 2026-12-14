@@ -123,7 +123,7 @@ export default function DraftCard({ id }: { id: string }) {
         <div className="text-xs text-antique">{passage ? <>{t('draft.passage', 'Working on the selected passage')}: <span className="text-parchment italic">“{clip(passage, 120)}”</span> <button type="button" className="underline" onClick={() => setPassage('')}>{t('draft.wholeInstead', 'use the whole draft')}</button></> : t('draft.whole', 'Working on the whole draft — select a passage above to work on just that.')}</div>
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); revise() }}>
           <input value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder={t('draft.instruction', 'What to change, e.g. "make the notice period three months"')} className="input flex-1 !py-1.5 text-sm" data-testid="draft-instruction" />
-          <button type="submit" disabled={!!busy || !instruction.trim() || dirty} className="btn-primary !px-3 !py-1.5 text-xs inline-flex items-center gap-1"><Wand2 size={13} /> {busy === 'revise' ? '…' : t('draft.change', 'Change')}</button>
+          <button type="submit" disabled={!!busy || !instruction.trim() || dirty} className="btn-secondary !px-3 !py-1.5 text-xs inline-flex items-center gap-1"><Wand2 size={13} /> {busy === 'revise' ? '…' : t('draft.change', 'Change')}</button>
         </form>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={!!busy || dirty} onClick={suggest} className="btn-secondary !px-3 !py-1.5 text-xs inline-flex items-center gap-1"><Lightbulb size={13} /> {busy === 'ideas' ? '…' : t('draft.ideas', 'Ideas to improve it')}</button>
@@ -170,7 +170,7 @@ export default function DraftCard({ id }: { id: string }) {
                   <input value={fills[x.value] || ''} onChange={(e) => setFills((f) => ({ ...f, [x.value]: e.target.value }))} className="input flex-1 !py-1 text-xs" placeholder={x.placeholder ? '' : `[${x.name.toUpperCase()}]`} />
                 </label>
               ))}
-              <button type="button" disabled={!!busy || !Object.values(fills).some((x) => x.trim())} onClick={fillIn} className="btn-primary !px-3 !py-1 text-xs">{t('draft.fillIn', 'Fill in')}</button>
+              <button type="button" disabled={!!busy || !Object.values(fills).some((x) => x.trim())} onClick={fillIn} className="btn-secondary !px-3 !py-1 text-xs">{t('draft.fillIn', 'Fill in')}</button>
             </>
           )}
         </div>

@@ -222,9 +222,9 @@ function Recommended({ onDone }: { onDone: (text: string) => void }) {
           <div className="h-2 rounded bg-tobacco/40 overflow-hidden"><div className="h-full bg-accent transition-all" style={{ width: `${pct || 0}%` }} /></div>
         </div>
       ) : sug.installed ? (
-        <button type="button" className="btn-primary !px-5 !py-2 inline-flex items-center gap-2" onClick={() => use(sug.filename).catch((err) => setMsg(friendly(err)))}><Check size={16} /> {t('setup.useRec', 'Use {{name}}', { name: sug.title })}</button>
+        <button type="button" className="btn-secondary !px-5 !py-2 inline-flex items-center gap-2" onClick={() => use(sug.filename).catch((err) => setMsg(friendly(err)))}><Check size={16} /> {t('setup.useRec', 'Use {{name}}', { name: sug.title })}</button>
       ) : (
-        <button type="button" className="btn-primary !px-5 !py-2 inline-flex items-center gap-2" onClick={download} data-testid="setup-recommended-download"><Download size={16} /> {t('setup.downloadRec', 'Download and use {{name}}', { name: sug.title })}</button>
+        <button type="button" className="btn-secondary !px-5 !py-2 inline-flex items-center gap-2" onClick={download} data-testid="setup-recommended-download"><Download size={16} /> {t('setup.downloadRec', 'Download and use {{name}}', { name: sug.title })}</button>
       )}
       {msg && <p className="text-sm text-red-400" role="status">{msg}</p>}
     </div>
