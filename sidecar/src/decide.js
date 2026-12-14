@@ -120,7 +120,7 @@ function cleanQuestions(questions) {
  */
 async function systemOne({ state, questions, signal, task = null, use = null } = {}) {
   const cfg = use === 'gowa' ? { ...GOWA } : loadConfig()
-  if (!cfg) throw new Error('No decision model configured (Settings → Decision model, or POST /api/decide/config { url } or { provider: "gowa" })')
+  if (!cfg) throw new Error('No decision model configured (Settings › Decision model, or POST /api/decide/config { url } or { provider: "gowa" })')
   const qs = cleanQuestions(questions)
   const own = Object.values(qs).filter((q) => q.state).length
   if ((state === undefined || state === null || state === '') && own < Object.keys(qs).length) throw new Error('state is required')

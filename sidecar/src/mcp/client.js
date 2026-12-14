@@ -197,7 +197,7 @@ async function callTool(qualified, args) {
   const decision = policy.check(descriptor, matter)
   if (!decision.allowed) {
     policy.audit({ provider: descriptor.id, model: t.name, matter, call: 'mcp', decision: 'blocked', reason: decision.reason })
-    return { output: `BLOCKED by data policy: ${decision.reason}. The user can allow "mcp:${t.server}" in Settings → Data policy.` }
+    return { output: `BLOCKED by data policy: ${decision.reason}. The user can allow "mcp:${t.server}" in Settings › Data policy.` }
   }
   const t0 = Date.now()
   try {

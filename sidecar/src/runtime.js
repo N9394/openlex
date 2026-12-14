@@ -297,7 +297,7 @@ async function ensureLlama() {
 
   const modelPath = resolveModelPath()
   if (!modelPath) {
-    return { ok: false, owned: false, reason: `model not installed — run setup to download ${LLM_MODEL} (Settings → Download model)` }
+    return { ok: false, owned: false, reason: `model not installed — run setup to download ${LLM_MODEL} (Settings › Download model)` }
   }
 
   const bin = findLlamaServer()

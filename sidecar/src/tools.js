@@ -283,7 +283,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
       const query = String(args.query || '').trim()
       if (!query) return { output: 'ERROR: search_firm_library requires a query' }
       const library = require('./library')
-      if (!library.status().files) return { output: 'FIRM LIBRARY EMPTY — no folders indexed (Settings → Firm library).' }
+      if (!library.status().files) return { output: 'FIRM LIBRARY EMPTY — no folders indexed (Settings › Firm library).' }
       let hits
       try {
         hits = await library.search(query, { matterId: require('./policy').currentMatter(), limit: 6 })

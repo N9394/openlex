@@ -84,8 +84,8 @@ function explain(s, { name = 'The document', pages = null, lang = 'en' } = {}) {
     return `${name}${size} is read in full by ${SERVICE(s)}.${s.cache ? ' Follow-up questions reuse the provider\'s cache, so they cost less.' : ''}`
   }
   if (s.kind === 'local') {
-    if (de) return `${name}${size} ist länger, als der Speicher der lokalen KI auf einmal fasst: OpenLex liest es anhand der Gliederung Teil für Teil. Mehr Speicher (Einstellungen → Speicher für die lokale KI) lässt mehr auf einmal lesen.`
-    return `${name}${size} is longer than the local AI's memory holds at once, so OpenLex reads it part by part from its outline. More memory (Settings → Memory for the local AI) lets it read more at once.`
+    if (de) return `${name}${size} ist länger, als der Speicher der lokalen KI auf einmal fasst: OpenLex liest es anhand der Gliederung Teil für Teil. Mehr Speicher (Einstellungen › Speicher für die lokale KI) lässt mehr auf einmal lesen.`
+    return `${name}${size} is longer than the local AI's memory holds at once, so OpenLex reads it part by part from its outline. More memory (Settings › Memory for the local AI) lets it read more at once.`
   }
   if (de) return `${name}${size} ist länger als das, was ${s.label} auf einmal lesen kann: OpenLex liest es anhand der Gliederung in großen Teilen.`
   return `${name}${size} is longer than ${SERVICE(s)} can read at once, so OpenLex reads it in large parts, guided by its outline.`

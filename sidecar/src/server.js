@@ -1460,7 +1460,7 @@ async function handle(req, res) {
       // Same recovery as /api/chat: respawn llama when it died since startup.
       const ready = await engineReady()
       if (!ready?.ok) {
-        sendSse(res, { type: 'error', message: `local engine unavailable: ${ready.reason || 'unknown'} — Settings → Download model, then retry` })
+        sendSse(res, { type: 'error', message: `local engine unavailable: ${ready.reason || 'unknown'} — Settings › Download model, then retry` })
         return res.end()
       }
       const opts = review.options(body)
@@ -1670,7 +1670,7 @@ async function handle(req, res) {
       // respawns the local one when nothing answers.
       const ready = await engineReady()
       if (!ready?.ok) {
-        sendSse(res, { type: 'error', message: `local engine unavailable: ${ready.reason || 'unknown'} — Settings → Download model, then retry` })
+        sendSse(res, { type: 'error', message: `local engine unavailable: ${ready.reason || 'unknown'} — Settings › Download model, then retry` })
         return res.end()
       }
       // The conversation: the window's own (sessionId: the terminal app and
