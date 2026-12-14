@@ -18,7 +18,6 @@ body:
       label: Where did it happen?
       options:
         - Desktop app
-        - Word add-in
         - Outlook add-in
         - Terminal app / CLI (`openlex`)
         - Engine / local API (`sidecar/`)

@@ -1,5 +1,5 @@
 // "/" commands in the App's chat — the same commands as the terminal app
-// and the Word pane (the engine's one list: GET /api/commands). Typing "/"
+// (the engine's one list: GET /api/commands). Typing "/"
 // opens one small menu above the question field (↑ ↓ choose, Enter run,
 // Tab fill in, Esc close; Ctrl+K / ⌘K opens the search, which lists them too). Commands run through
 // the engine; the few that need a choice open a small dialog (which AI,
@@ -18,7 +18,6 @@ import { Check, ClipboardList, Download, Lock, X } from 'lucide-react'
 import EmptyState from './EmptyState'
 import { ModelPicker, PickerProvider } from './ModelPicker'
 import AgentEditor from './AgentEditor'
-import { useWordLink } from '../lib/hub'
 import { ChatCommand, PROVIDER_WORDS, agentDescription, agentTitle, didYouMean, engine, filterCommands, loadCommands, matterFolderName, menuQuery, parseCommand } from '../lib/commands'
 import { Basis, friendly, patternWords, sourcesNote } from '../lib/turn'
 import LawSources from './LawSources'
@@ -46,7 +45,7 @@ type Dialog =
 const mattersBridge = () => (typeof window !== 'undefined' && (window as any).lexvault?.matters) || null
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')
 
-/** The App's active matter (shared with Word through the engine), or null. */
+/** The App's active matter (shared through the engine), or null. */
 async function activeMatter(): Promise<Matter | null> {
   const b = mattersBridge()
   if (!b) return null
@@ -80,7 +79,6 @@ export function useChatCommands(opts: {
   const { input, setInput, focusInput, lastAnswer, lastBasis, newConversation, setQuickAgent, running } = opts
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
-  const word = useWordLink()
   const lang = /^de/i.test(i18n.language || '') ? 'de' : 'en'
   const [commands, setCommands] = useState<ChatCommand[]>([])
   const [pick, setPick] = useState(0)
@@ -218,12 +216,6 @@ export function useChatCommands(opts: {
       }
       case 'investigate': case 'diligence': case 'draft':
         return opts.tool ? opts.tool(name, arg) : say(t('commands.notHere', 'This command does not work here.'), 'warn')
-      case 'word': {
-        const text = lastAnswer()
-        if (!text) return say(t('commands.noAnswer', 'There is no answer yet.'), 'warn')
-        if (!word.connected) return say(t('commands.noWord', 'Word is not open with the OpenLex pane. Open it, then try again.'), 'warn')
-        try { await word.sendToWord(text, { source: 'Research' }); return say(t('commands.sentToWord', 'Sent the last answer to Word.')) } catch (err) { return say((err as Error).message, 'bad') }
-      }
       case 'activity': return setDialog({ kind: 'activity' })
       case 'record': return setDialog({ kind: 'record', all: /^all\b/i.test(arg) })
       case 'clear':
@@ -258,7 +250,7 @@ export function useChatCommands(opts: {
       case 'analyse': return opts.analyse ? opts.analyse(arg) : say(t('commands.notHere', 'This command does not work here.'), 'warn')
       default: return say(t('commands.unknown', 'There is no command /{{name}}. Type /help to see the commands.', { name }), 'warn')
     }
-  }, [keep, lastAnswer, lastBasis, navigate, newConversation, running, say, setInput, setQuickAgent, t, word])
+  }, [keep, lastAnswer, lastBasis, navigate, newConversation, running, say, setInput, setQuickAgent, t])
 
   /** In handleSubmit: true when the text was a command (then it is not sent as a question). */
   const intercept = useCallback((text: string) => {
@@ -449,7 +441,7 @@ function HelpList({ commands, onRun }: { commands: ChatCommand[]; onRun: (name: 
   )
 }
 
-/** /matter: choose the matter the App works on (shared with Word): the same searchable list as the sidebar. */
+/** /matter: choose the matter the App works on: the same searchable list as the sidebar. */
 function MatterChoice({ onDone }: { onDone: (text: string) => void }) {
   const { t } = useTranslation()
   const { matters, active, choose } = useMatters()

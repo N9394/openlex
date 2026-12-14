@@ -210,7 +210,6 @@
     "stopGeneration": "Stop generation",
     "multiJurisdictionDb": "Multi-jurisdiction database",
     "saveDescription": "Save the latest research response to your vault for future reference.",
-    "sendToWord": "Send to Word (insert at cursor)",
     "attachFolder": "Attach a folder (every document in it)"
   },
   "navigator": {
@@ -737,7 +736,7 @@
       "answersShort": "answers: {{x}}",
       "ui": "OpenLex in",
       "answers": "Answers in",
-      "saved": "Saved. Word and the terminal app follow.",
+      "saved": "Saved. The terminal app follows.",
       "hint": "Quotes from documents and the law stay in their own language."
     },
     "size": {
@@ -858,8 +857,6 @@
     "nowMatter": "Now working on {{title}}.",
     "copied": "Copied the last answer.",
     "copyFailed": "Copying did not work. Select the answer and copy it by hand, or use /save.",
-    "noWord": "Word is not open with the OpenLex pane. Open it, then try again.",
-    "sentToWord": "Sent the last answer to Word.",
     "cleared": "New conversation. The documents are still there.",
     "unknown": "There is no command /{{name}}. Type /help to see the commands.",
     "didYouMean": "There is no command /{{name}}. Did you mean /{{guess}}? Press Enter to use it.",
@@ -1079,8 +1076,8 @@
     "backInField": "Your question is back in the field: press Enter to try again.",
     "notifyTitle": "OpenLex answered",
     "notifyBody": "Your question is answered — click to view.",
-    "deleteConfirm": "Delete this conversation in every window (the terminal, Word and this app)? The documents of the matter stay.",
-    "attachTextOnly": "{{name}}: only text files can be attached here for now. For Word and PDF files use the Word pane or the terminal app, or add them to the matter.",
+    "deleteConfirm": "Delete this conversation in every window (the terminal and this app)? The documents of the matter stay.",
+    "attachTextOnly": "{{name}}: only text files can be attached here for now. For Word and PDF files, add them to the matter first, or open them in the terminal app.",
     "attachTooLarge": "{{name}} is too large to attach (2 MB at most).",
     "attachUnreadable": "{{name}} could not be read.",
     "quick": "Quick question",
@@ -1098,7 +1095,7 @@
     "workingAs": "Working as: {{who}}",
     "emptyMatter": "Ask anything about this matter",
     "emptyQuick": "Ask a legal question",
-    "emptyMatterHelp": "Its documents, the law, a draft. This conversation is the same in the terminal app and in Word.",
+    "emptyMatterHelp": "Its documents, the law, a draft. This conversation is the same in the terminal app.",
     "emptyQuickHelp": "Nothing here is tied to a matter. Choose a matter in the sidebar (or /matter) to keep the conversation with it.",
     "example1": "Summarise the documents of this matter",
     "example1q": "Which deadlines apply to a commercial lease?",
@@ -1361,9 +1358,7 @@
   },
   "tools": {
     "savedWithMatter": "Saved with the matter (Saved).",
-    "sentToWord": "Sent to Word (inserted at the cursor).",
     "save": "Save with the matter",
-    "sendToWord": "Send to Word",
     "gone": "The result could not be opened",
     "chooseRoom": "Choose the data room folder (or attach its documents): OpenLex reads them on this computer, then starts the review.",
     "chooseDocs": "Choose the documents to investigate (or a folder, or drop them here): then the investigation starts.",
@@ -1564,7 +1559,7 @@
   "record": {
     "needsApp": "The AI record is available in the desktop app.",
     "title": "AI record",
-    "intro": "What the AI did — each question and each larger piece of work: when, which AI and where it ran, what was looked up online. Never the content. The same record as /record in the chat, the terminal app and Word.",
+    "intro": "What the AI did — each question and each larger piece of work: when, which AI and where it ran, what was looked up online. Never the content. The same record as /record in the chat and the terminal app.",
     "thisMatter": "This matter: {{title}}",
     "noMatter": "No matter chosen",
     "all": "All matters"
@@ -1801,9 +1796,7 @@
     "appOnly": "The OpenLex hub is available in the desktop app.",
     "title": "Hub",
     "intro": "For IT and power users. Everyday settings are under Settings.",
-    "engine": "One local engine for the app and Word.",
-    "wordOn": "Word connected",
-    "wordOff": "Word not open.",
+    "engine": "One local engine for the app.",
     "moved": "Which AI and where client data may go are now under Settings.",
     "library": "Firm library",
     "files": "files",
@@ -1823,12 +1816,11 @@
     "translate": "Translate",
     "compare": "Compare versions",
     "clauses": "Firm clauses",
-    "clausesText": "Your firm's own wording from the precedents in the firm library — most used first. Send one to the cursor in Word.",
+    "clausesText": "Your firm's own wording from the precedents in the firm library — most used first. Copy one into your document.",
     "clauseType": "Clause type…",
     "words": "words…",
-    "insert": "Insert in Word",
     "connectors": "Connectors",
-    "noConnectors": "No connectors. Add MCP servers in Word's Settings → Connectors, or in ~/.lexvault/mcp-servers.json."
+    "noConnectors": "No connectors. Add MCP servers in ~/.lexvault/mcp-servers.json."
   },
   "agents": {
     "associate": "Assistant",

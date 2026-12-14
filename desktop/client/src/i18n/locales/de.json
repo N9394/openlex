@@ -210,7 +210,6 @@
     "stopGeneration": "Generierung anhalten",
     "multiJurisdictionDb": "Multi-Jurisdiktions-Datenbank",
     "saveDescription": "Speichern Sie die letzte Recherche-Antwort im Tresor zur späteren Nutzung.",
-    "sendToWord": "An Word senden (an der Cursorposition einfügen)",
     "attachFolder": "Ordner anhängen (alle Dokumente darin)"
   },
   "navigator": {
@@ -737,7 +736,7 @@
       "answersShort": "Antworten: {{x}}",
       "ui": "OpenLex auf",
       "answers": "Antworten auf",
-      "saved": "Gespeichert. Word und die Terminal-App übernehmen das.",
+      "saved": "Gespeichert. Die Terminal-App übernimmt das.",
       "hint": "Zitate aus Dokumenten und Gesetzen bleiben in ihrer Sprache."
     },
     "size": {
@@ -858,8 +857,6 @@
     "nowMatter": "Sie arbeiten jetzt an {{title}}.",
     "copied": "Die letzte Antwort wurde kopiert.",
     "copyFailed": "Kopieren hat nicht funktioniert. Markieren und kopieren Sie die Antwort von Hand, oder verwenden Sie /save.",
-    "noWord": "Word ist nicht mit dem OpenLex-Bereich geöffnet. Öffnen Sie ihn und versuchen Sie es erneut.",
-    "sentToWord": "Die letzte Antwort wurde an Word gesendet.",
     "cleared": "Neues Gespräch. Die Dokumente sind weiterhin da.",
     "unknown": "Es gibt keinen Befehl /{{name}}. Tippen Sie /help, um die Befehle zu sehen.",
     "didYouMean": "Es gibt keinen Befehl /{{name}}. Meinten Sie /{{guess}}? Mit Enter verwenden.",
@@ -1079,8 +1076,8 @@
     "backInField": "Ihre Frage steht wieder im Eingabefeld: Drücken Sie die Eingabetaste, um es erneut zu versuchen.",
     "notifyTitle": "OpenLex hat geantwortet",
     "notifyBody": "Ihre Frage ist beantwortet – zum Ansehen klicken.",
-    "deleteConfirm": "Dieses Gespräch in jedem Fenster löschen (Terminal, Word und diese App)? Die Dokumente der Akte bleiben erhalten.",
-    "attachTextOnly": "{{name}}: Hier können derzeit nur Textdateien angehängt werden. Für Word- und PDF-Dateien verwenden Sie den Word-Bereich oder die Terminal-App, oder fügen Sie sie der Akte hinzu.",
+    "deleteConfirm": "Dieses Gespräch in jedem Fenster löschen (Terminal und diese App)? Die Dokumente der Akte bleiben erhalten.",
+    "attachTextOnly": "{{name}}: Hier können derzeit nur Textdateien angehängt werden. Für Word- und PDF-Dateien fügen Sie sie zuerst zur Akte hinzu, oder öffnen Sie sie in der Terminal-App.",
     "attachTooLarge": "{{name}} ist zu groß zum Anhängen (höchstens 2 MB).",
     "attachUnreadable": "{{name}} konnte nicht gelesen werden.",
     "quick": "Schnelle Frage",
@@ -1098,7 +1095,7 @@
     "workingAs": "Arbeitet als: {{who}}",
     "emptyMatter": "Fragen Sie alles zu dieser Akte",
     "emptyQuick": "Stellen Sie eine Rechtsfrage",
-    "emptyMatterHelp": "Ihre Dokumente, das Recht, ein Entwurf. Dieses Gespräch ist in der Terminal-App und in Word dasselbe.",
+    "emptyMatterHelp": "Ihre Dokumente, das Recht, ein Entwurf. Dieses Gespräch ist in der Terminal-App dasselbe.",
     "emptyQuickHelp": "Nichts hier gehört zu einer Akte. Wählen Sie in der Seitenleiste eine Akte (oder /matter), um das Gespräch bei ihr zu führen.",
     "example1": "Fassen Sie die Dokumente dieser Akte zusammen",
     "example1q": "Welche Fristen gelten bei einem Geschäftsraummietvertrag?",
@@ -1365,9 +1362,7 @@
   },
   "tools": {
     "savedWithMatter": "Bei der Akte gespeichert (Gespeichert).",
-    "sentToWord": "An Word gesendet (an der Cursorposition eingefügt).",
     "save": "Bei der Akte speichern",
-    "sendToWord": "An Word senden",
     "gone": "Das Ergebnis konnte nicht geöffnet werden",
     "chooseRoom": "Wählen Sie den Ordner des Datenraums (oder hängen Sie seine Dokumente an): OpenLex liest sie auf diesem Computer und beginnt dann die Prüfung.",
     "chooseDocs": "Wählen Sie die Dokumente für die Untersuchung (oder einen Ordner, oder ziehen Sie sie hierher): Danach beginnt die Untersuchung.",
@@ -1568,7 +1563,7 @@
   "record": {
     "needsApp": "Das KI-Protokoll gibt es in der Desktop-App.",
     "title": "KI-Protokoll",
-    "intro": "Was die KI getan hat — jede Frage und jede größere Arbeit: wann, welche KI und wo sie lief, was online nachgeschlagen wurde. Nie der Inhalt. Dasselbe Protokoll wie /record im Chat, in der Terminal-App und in Word.",
+    "intro": "Was die KI getan hat — jede Frage und jede größere Arbeit: wann, welche KI und wo sie lief, was online nachgeschlagen wurde. Nie der Inhalt. Dasselbe Protokoll wie /record im Chat und in der Terminal-App.",
     "thisMatter": "Diese Akte: {{title}}",
     "noMatter": "Keine Akte gewählt",
     "all": "Alle Akten"
@@ -1860,9 +1855,7 @@
     "appOnly": "Der OpenLex-Hub ist Teil der Desktop-App.",
     "title": "Hub",
     "intro": "Für IT und Fortgeschrittene. Die alltäglichen Einstellungen finden Sie unter Einstellungen.",
-    "engine": "Eine lokale Engine für die App und Word.",
-    "wordOn": "Word verbunden",
-    "wordOff": "Word ist nicht geöffnet.",
+    "engine": "Eine lokale Engine für die App.",
     "moved": "Welche KI und wohin Mandantendaten dürfen, finden Sie jetzt unter Einstellungen.",
     "library": "Kanzleibibliothek",
     "files": "Dateien",
@@ -1882,12 +1875,11 @@
     "translate": "Übersetzen",
     "compare": "Fassungen vergleichen",
     "clauses": "Kanzleiklauseln",
-    "clausesText": "Die eigenen Formulierungen Ihrer Kanzlei aus den Mustern der Bibliothek, die meistgenutzten zuerst. Eine davon an die Cursorposition in Word senden.",
+    "clausesText": "Die eigenen Formulierungen Ihrer Kanzlei aus den Mustern der Bibliothek, die meistgenutzten zuerst. Kopieren Sie eine davon in Ihr Dokument.",
     "clauseType": "Klauselart…",
     "words": "Wörter…",
-    "insert": "In Word einfügen",
     "connectors": "Anbindungen",
-    "noConnectors": "Keine Anbindungen. MCP-Server fügen Sie in Word unter Einstellungen → Erweitert → Anbindungen hinzu, oder in ~/.lexvault/mcp-servers.json."
+    "noConnectors": "Keine Anbindungen. MCP-Server fügen Sie in ~/.lexvault/mcp-servers.json hinzu."
   },
   "agents": {
     "associate": "Assistenz",

@@ -2,7 +2,7 @@
 /**
  * The chat commands ("/model", "/record", "/help" …) — one list for every
  * window, so a lawyer meets the same commands in the terminal app, the
- * Word pane and the desktop app ("one OpenLex, three windows").
+ * desktop app (the Word pane surface is dormant, F-25).
  *
  * Each front end reads this list and runs the commands it supports:
  *   tui    the terminal app (tui/matter.mjs: requires this file)
@@ -36,14 +36,13 @@ const COMMANDS = [
   { name: 'analyse', args: '[document]', en: 'full analysis of a document: summary, risks, deadlines, obligations, clauses — export to Word, PDF or CSV', de: 'vollständige Analyse eines Dokuments: Zusammenfassung, Risiken, Fristen, Pflichten, Klauseln — Export nach Word, PDF oder CSV', surfaces: ALL },
   { name: 'investigate', args: '[question | liability | exit | obligations | advantages]', en: 'one question across several documents: findings quoted per document, compared and double-checked — export to Word, PDF or CSV', de: 'eine Frage über mehrere Dokumente: Feststellungen mit Zitat je Dokument, verglichen und gegengeprüft — Export nach Word, PDF oder CSV', surfaces: ['tui', 'app'] },
   { name: 'diligence', args: '[buyer | seller] [share | asset | merger]', en: 'due diligence of a data room: a review grid per document, red flags, what is missing — export to Excel, CSV, Word or PDF', de: 'Due Diligence eines Datenraums: Prüfraster je Dokument, Red Flags, was fehlt — Export nach Excel, CSV, Word oder PDF', surfaces: ['tui', 'app'] },
-  { name: 'draft', args: '[what to write]', en: 'write a draft, or work on an attached document: fill-ins, changes by instruction, a law check — export to Word or PDF, send to Word', de: 'einen Entwurf schreiben oder ein angehängtes Dokument bearbeiten: Platzhalter, Änderungen auf Anweisung, Rechtsprüfung — Export nach Word oder PDF, an Word senden', surfaces: ['tui', 'app'] },
+  { name: 'draft', args: '[what to write]', en: 'write a draft, or work on an attached document: fill-ins, changes by instruction, a law check — export to Word or PDF', de: 'einen Entwurf schreiben oder ein angehängtes Dokument bearbeiten: Platzhalter, Änderungen auf Anweisung, Rechtsprüfung — Export nach Word oder PDF', surfaces: ['tui', 'app'] },
   { name: 'saved', args: '', en: 'what is saved with this matter: answers, notes, clauses, documents, drafts', de: 'was bei dieser Akte gespeichert ist: Antworten, Notizen, Klauseln, Dokumente, Entwürfe', surfaces: ['tui', 'app'] },
   { name: 'agent', args: '[new | edit NAME | from-chat]', en: 'make your own agent, or change one: its name, what it does, which sources it uses, where it runs', de: 'einen eigenen Agenten anlegen oder ändern: Name, Aufgabe, Quellen, wo er läuft', surfaces: ['tui', 'app'] },
   { name: 'team', args: '[parallel | debate | review] [agents…]', en: 'a panel: several agents answer at once, argue a question out, or draft and review', de: 'ein Panel: mehrere Agenten antworten gleichzeitig, streiten eine Frage aus oder entwerfen und prüfen', surfaces: ['tui', 'app'] },
   { name: 'judge', args: 'on|off', en: 'check answers with a second pass (recommended)', de: 'Antworten in einem zweiten Durchgang prüfen (empfohlen)', surfaces: ['tui', 'app'] },
   { name: 'copy', args: '', en: 'copy the last answer', de: 'die letzte Antwort kopieren', surfaces: ['tui', 'app'] },
   { name: 'save', args: '[title]', en: 'keep the last answer with the matter (Saved; in the terminal also as a file)', de: 'die letzte Antwort bei der Akte behalten (Gespeichert; im Terminal auch als Datei)', surfaces: ['tui', 'app'] },
-  { name: 'word', args: '', en: 'send the last answer to Word', de: 'die letzte Antwort an Word senden', surfaces: ['app'] },
   { name: 'transcript', args: '', en: 'print this conversation in the terminal when you quit', de: 'dieses Gespräch beim Beenden im Terminal ausgeben', surfaces: ['tui'] },
   { name: 'activity', args: '', en: 'what OpenLex did recently, and where data went', de: 'was OpenLex zuletzt getan hat und wohin Daten gingen', surfaces: ['tui', 'app'] },
   { name: 'record', args: '[all]', en: 'the AI record: what the AI did, to show a client', de: 'das KI-Protokoll: was die KI getan hat, zum Vorzeigen', surfaces: ALL },

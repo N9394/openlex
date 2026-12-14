@@ -13,10 +13,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Markdown from '../components/Markdown'
-import { BookOpen, Check, ChevronDown, ChevronUp, Clock, Copy, FileSearch, FileText, FolderOpen, Lock, MessageSquare, Paperclip, Plus, Send, Sparkles, Square, Trash2, Users, X } from 'lucide-react'
+import { BookOpen, Check, ChevronDown, ChevronUp, Clock, Copy, FileSearch, FolderOpen, Lock, MessageSquare, Paperclip, Plus, Send, Sparkles, Square, Trash2, Users, X } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { useWindowWidth, NARROW_CHAT } from '../lib/viewport'
-import { useWordLink, hubBridge } from '../lib/hub'
+import { hubBridge } from '../lib/hub'
 import { useChatCommands } from '../components/ChatCommands'
 import { ModelLabel } from '../components/ModelPicker'
 import i18n from '../i18n'
@@ -93,7 +93,6 @@ function when(iso?: string | null) {
 export default function Research() {
   const { t } = useTranslation()
   const location = useLocation()
-  const wordLink = useWordLink()
   const hasEngine = !!engine()?.stream
 
   const [matter, setMatter] = useState<Matter | null>(null)
@@ -130,7 +129,6 @@ export default function Research() {
   const sidebarCollapsed = !listOpen
   const setSidebarCollapsed = (v: boolean) => setListOpen(!v)
   const [copied, setCopied] = useState<string | null>(null)
-  const [sentToWord, setSentToWord] = useState<string | null>(null)
   const [openSteps, setOpenSteps] = useState<Record<string, boolean>>({})
   // Panel (agents working together): its setup, whether it answers the next questions, the setup dialog.
   const [panelSpec, setPanelSpec] = useState<PanelSpec | null>(null)
@@ -473,7 +471,7 @@ export default function Research() {
   }
 
   const deleteConversation = async (c: Conversation) => {
-    if (!confirm(t('chat.deleteConfirm', 'Delete this conversation in every window (the terminal, Word and this app)? The documents of the matter stay.'))) return
+    if (!confirm(t('chat.deleteConfirm', 'Delete this conversation in every window (the terminal and this app)? The documents of the matter stay.'))) return
     try {
       await engine()!.call('POST', '/api/session/clear', { sessionId: c.id })
       const list = await loadList(matterId)
@@ -596,10 +594,6 @@ export default function Research() {
     if (!ok) { try { ok = !!(await (window as any).lexvault?.copyText?.(m.content)) } catch { /* none */ } }
     if (ok) { setCopied(m.id); setTimeout(() => setCopied(null), 2000) }
   }
-  const toWord = async (m: Message) => {
-    try { await wordLink.sendToWord(m.content, { source: 'Research' }); setSentToWord(m.id); setTimeout(() => setSentToWord(null), 2000) } catch (err) { sys(friendly(err), 'bad') }
-  }
-
   const current = conversations.find((c) => c.id === sessionId)
   const title = matter ? matter.title : t('chat.quick', 'Quick question')
   const otherWindows = useMemo(() => (current?.clients || []).filter((c) => c !== 'app').map((c) => WINDOW_WORDS[c] || c), [current])
@@ -716,7 +710,7 @@ export default function Research() {
               </div>
               <p className="text-antique text-sm max-w-lg mx-auto mb-6">
                 {matter
-                  ? t('chat.emptyMatterHelp', 'Its documents, the law, a draft. This conversation is the same in the terminal app and in Word.')
+                  ? t('chat.emptyMatterHelp', 'Its documents, the law, a draft. This conversation is the same in the terminal app.')
                   : t('chat.emptyQuickHelp', 'Nothing here is tied to a matter. Choose a matter in the sidebar (or /matter) to keep the conversation with it.')}
               </p>
               <ul className="space-y-1 text-sm text-parchment">
@@ -749,7 +743,7 @@ export default function Research() {
               )
             }
             return <Answer key={m.id} onPermission={setPerm} m={m} now={now} live={!!running && m === messages[messages.length - 1]} openSteps={!!openSteps[m.id]} toggleSteps={() => setOpenSteps((s) => ({ ...s, [m.id]: !s[m.id] }))}
-              onCopy={() => copy(m)} copied={copied === m.id} onWord={wordLink.connected && m.content ? () => toWord(m) : null} sentToWord={sentToWord === m.id} onStop={stop} matterId={matterId} />
+              onCopy={() => copy(m)} copied={copied === m.id} onStop={stop} matterId={matterId} />
           })}
           </div>
         </div>
@@ -861,9 +855,9 @@ export default function Research() {
 
 // ── one answer ─────────────────────────────────────────────────────────────
 
-function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, sentToWord, onStop, matterId = null, onPermission }: {
+function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onStop, matterId = null, onPermission }: {
   m: Message; now: number; live: boolean; matterId?: string | null; openSteps: boolean; toggleSteps: () => void; onPermission?: (ev: any) => void
-  onCopy: () => void; copied: boolean; onWord: (() => void) | null; sentToWord: boolean; onStop: () => void
+  onCopy: () => void; copied: boolean; onStop: () => void
 }) {
   const { t } = useTranslation()
   const act = m.act
@@ -884,11 +878,6 @@ function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, 
           </div>
           {!running && m.content && (
             <div className="flex items-center gap-2">
-              {onWord && (
-                <button onClick={onWord} className="p-1.5 -my-1 rounded text-antique hover:text-accent transition-colors" title={t('research.sendToWord', 'Send to Word (insert at cursor)')} aria-label={t('research.sendToWord', 'Send to Word (insert at cursor)')}>
-                  {sentToWord ? <Check size={14} className="text-forest" /> : <FileText size={14} />}
-                </button>
-              )}
               <button onClick={onCopy} className="p-1.5 -my-1 rounded text-antique hover:text-accent transition-colors" title={t('research.copyResponse', 'Copy response')} aria-label={t('research.copyResponse', 'Copy response')}>
                 {copied ? <Check size={14} className="text-forest" /> : <Copy size={14} />}
               </button>

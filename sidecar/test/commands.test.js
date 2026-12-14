@@ -36,7 +36,10 @@ test('per window: only what that window can run, in its language', () => {
   const tui = commands.list({ surface: 'tui' }).map((c) => c.name)
   assert.deepStrictEqual(tui, ['model', 'key', 'data', 'as', 'privileged', 'permissions', 'folder', 'sources', 'law', 'analyse', 'investigate', 'diligence', 'draft', 'saved', 'agent', 'team', 'judge', 'copy', 'save', 'transcript', 'activity', 'record', 'clear', 'help'])
   const app = commands.list({ surface: 'app' })
-  for (const n of ['help', 'model', 'data', 'matter', 'copy', 'save', 'word', 'activity', 'record', 'clear']) assert.ok(app.some((c) => c.name === n), `app has /${n}`)
+  for (const n of ['help', 'model', 'data', 'matter', 'copy', 'save', 'activity', 'record', 'clear']) assert.ok(app.some((c) => c.name === n), `app has /${n}`)
+  // F-25: no /word in the app — the Word add-in is not shipped, so the app
+  // must not offer to send answers into it.
+  assert.ok(!app.some((c) => c.name === 'word'), 'no /word in the app (F-25)')
   // The app's chat runs on the engine, so these work there too (as in the terminal app).
   for (const n of ['as', 'sources', 'privileged', 'permissions', 'law']) assert.ok(app.some((c) => c.name === n), `app has /${n}`)
   assert.ok(!app.some((c) => c.name === 'transcript'), 'no terminal-only commands in the app')

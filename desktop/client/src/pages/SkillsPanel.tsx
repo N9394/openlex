@@ -1,6 +1,6 @@
 // Skills + playbook builder for the OpenLex hub (Phase 7.2).
 // Skills are SKILL.md files: bundled starters plus the firm's own in the
-// workspace skills/ folder. Run one in Word or the CLI with "/name".
+// workspace skills/ folder. Run one in the terminal app with "/name".
 import { useCallback, useEffect, useState } from 'react'
 import { Sparkles, ClipboardList } from 'lucide-react'
 
@@ -43,7 +43,7 @@ export function SkillsPanel({ e, activeMatter, docs }: { e: Engine; activeMatter
   return (
     <section className={card}>
       <h2 className="flex items-center gap-2 font-serif text-xl text-parchment mb-1"><Sparkles size={18} /> Skills</h2>
-      <p className="text-antique text-sm mb-3">Reusable instructions for the assistant. Start a message with <code>/name</code> in Word or the CLI; OpenLex also suggests a matching skill. Firm skills live in the workspace <code>skills/</code> folder and replace a bundled one with the same name.</p>
+      <p className="text-antique text-sm mb-3">Reusable instructions for the assistant. Start a message with <code>/name</code> in the terminal app; OpenLex also suggests a matching skill. Firm skills live in the workspace <code>skills/</code> folder and replace a bundled one with the same name.</p>
       <ul className="text-sm space-y-1 mb-3">
         {skills.map((s) => (
           <li key={s.name} className="flex items-start gap-2">

@@ -5,4 +5,4 @@ contact_links:
     about: "Vulnerabilities (data-policy bypass, key leak, install/update bypass) go through private reporting — never a public issue. See SECURITY.md."
   - name: Guides and documentation
     url: https://github.com/N9394/openlex/tree/main/docs/guides
-    about: "Getting started, client-data rules, Word add-in, desktop app and troubleshooting guides live in docs/guides."
+    about: "Getting started, client-data rules, desktop app and troubleshooting guides live in docs/guides."

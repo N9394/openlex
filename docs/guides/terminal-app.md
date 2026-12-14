@@ -28,7 +28,7 @@ Open Terminal (macOS), Windows Terminal or any Linux terminal and type:
 openlex
 ```
 
-OpenLex starts in the background if it isn't running yet. This takes a few seconds the first time. When you quit the app, it stops OpenLex again unless Word or the desktop app started it.
+OpenLex starts in the background if it isn't running yet. This takes a few seconds the first time. When you quit the app, it stops OpenLex again unless the desktop app started it.
 
 Start it **in the folder of a client or matter** and OpenLex works there: `cd ~/Clients/Alpine` and then `openlex` (or `openlex --folder ~/Clients/Alpine` from anywhere). See *Working in a folder* below.
 
@@ -200,7 +200,7 @@ Type `/` in the question field to see the commands. They change things without l
 | `/clear` | Start a new conversation in this matter. |
 | `/help` | The list of commands. |
 
-Ctrl+K shows the same list without typing `/`. Under the newest answer a dim line suggests what to do next. A change of AI applies from your next question; an answer that is being written finishes with the AI it started with. Other words after `/` use your firm's instructions of that name. Changes made in Word or with the `openlex` command appear here too.
+Ctrl+K shows the same list without typing `/`. Under the newest answer a dim line suggests what to do next. A change of AI applies from your next question; an answer that is being written finishes with the AI it started with. Other words after `/` use your firm's instructions of that name. Changes made with the `openlex` command appear here too.
 
 ## When OpenLex asks first
 
@@ -211,7 +211,7 @@ OpenLex reads documents and searches the law without asking. Before it **saves, 
 - **Always allow** (A): don't ask again anywhere.
 - **Don't allow** (n or Esc): OpenLex carries on without it and tells you what it could not do.
 
-Deleting a file is asked every time. Nothing happens until you choose. If you don't answer within five minutes, the answer is no. Your firm can allow or block things for everyone; a firm block always wins. To see or remove what you allowed: Settings → *What OpenLex may do without asking*, or `/permissions`. The Word pane shows the same question as a card with the same four buttons.
+Deleting a file is asked every time. Nothing happens until you choose. If you don't answer within five minutes, the answer is no. Your firm can allow or block things for everyone; a firm block always wins. To see or remove what you allowed: Settings → *What OpenLex may do without asking*, or `/permissions`.
 
 ## When something goes wrong
 

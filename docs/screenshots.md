@@ -64,16 +64,6 @@ EU-hosted and own-account cloud providers. No key is ever shown in captures.
 Analyse, investigate, draft, due diligence, review grid, plans, matter desk,
 hub.
 
-### Word pane (350 px, fake Office.js host)
-
-![Word task pane with redaction summary and answer table](images/word-pane.png)
-
-The pane served by the engine in a stand-in Word host: question, redaction
-summary ("0 hidden — checked by you"), answer table, and the data line
-("Your data: Sent to GPT (OpenAI) — names and numbers hidden…"). Real Word
-behaviour is covered by the [manual checklist](UI-CHECKLIST.md), not this
-harness.
-
 ## Regenerate
 
 Needs Node 22+, the built client (`desktop/client/dist`), engine dependencies

@@ -40,14 +40,14 @@ Check what is in effect with `openlex map` (add `--matter <id>` to see one matte
 
 ## The firm's own data
 
-- **Precedents and past work:** add folders to the firm library (Word pane or desktop app → Settings → Library). They are indexed on each computer, never uploaded.
+- **Precedents and past work:** add folders to the firm library (desktop app → More tools → Hub → Firm library). They are indexed on each computer, never uploaded.
 - **Your DMS and the databases you subscribe to:** connect them as sources. See [Data sources](../SOURCES.md).
 
 ## Rolling out
 
 1. Decide where the AI runs and get the keys or the cloud account ([Choose your AI](choose-your-ai.md)).
 2. Write the firm's `openlex.json`, and lock what must not change.
-3. Install the Word add-in and/or the desktop app on each machine, or the terminal app for technical staff.
+3. Install the desktop app on each machine, or the terminal app for technical staff.
 4. Point everyone's workspace at the firm folder.
 
 We offer paid help with all of this, from planning to training. See [setup and data services](https://openlex.pinemarshlands.com/#services).

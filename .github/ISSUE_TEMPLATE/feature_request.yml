@@ -16,7 +16,6 @@ body:
       label: Surface
       options:
         - Desktop app
-        - Word add-in
         - Outlook add-in
         - Terminal app / CLI (`openlex`)
         - Engine / local API (`sidecar/`)

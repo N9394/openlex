@@ -137,7 +137,7 @@ function AiPanel({ onDone }: { onDone: (text: string) => void }) {
   )
 }
 
-/** 5 Language: the App's language, and the language of the answers (in the engine: Word and the terminal follow). */
+/** 5 Language: the App's language, and the language of the answers (in the engine: the terminal app follows). */
 function LanguagePanel({ say }: { say: (text: string, kind?: 'ok' | 'warn' | 'bad') => void }) {
   const { t, i18n } = useTranslation()
   const ui: Lang = /^de/i.test(i18n.language || '') ? 'de' : 'en'
@@ -149,7 +149,7 @@ function LanguagePanel({ say }: { say: (text: string, kind?: 'ok' | 'warn' | 'ba
   }
   const setAns = async (a: AnswerLang) => {
     setAnswers(a)
-    try { await engine()?.call('POST', '/api/config/agent', { answerLang: a }); say(t('settings.lang.saved', 'Saved. Word and the terminal app follow.')) } catch (err) { say(friendly(err), 'bad') }
+    try { await engine()?.call('POST', '/api/config/agent', { answerLang: a }); say(t('settings.lang.saved', 'Saved. The terminal app follows.')) } catch (err) { say(friendly(err), 'bad') }
   }
   return (
     <div className="space-y-5">

@@ -1,5 +1,16 @@
 # OpenLex Word add-in
 
+> **Not shipped (F-25, 2026-12-14).** This pane does not load reliably in
+> Word: the manifest points at `https://localhost:18001`, the engine serves
+> plain HTTP unless a trusted localhost certificate (`scripts/gen-cert.sh`
+> + `scripts/trust-cert-*.sh`) is installed, the Add-ins picker can sit
+> behind a Microsoft sign-in, and no ribbon button appeared after a
+> refreshed sideload on the audit machine. Until a signed, discoverable
+> manifest is verified in a fresh Word profile, the app and the guides
+> present no Word add-in and offer no "send to Word". This folder stays
+> for development; the blockers to clear are listed in the repo README,
+> "Word add-in".
+
 Office.js Word add-in: task pane (Chat / Document / Suggestions / Settings)
 + ribbon tab ("OpenLex Chat", "Analyze Document"). Thin UI — all agent work
 happens in the sidecar at `http://127.0.0.1:18001`.

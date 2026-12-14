@@ -2,12 +2,11 @@
 
 OpenLex is free and open source. You don't need an account to use it.
 
-There are three ways in. They share one engine on your computer, so your matters, settings and documents are the same everywhere:
+There are two ways in. They share one engine on your computer, so your matters, settings and documents are the same everywhere:
 
 | | For | Install |
 |---|---|---|
 | **Terminal app** | Everyone, on macOS, Linux and Windows. The leanest version. | One line in the terminal (below) |
-| **Word add-in** | Working inside contracts: review, suggested edits as tracked changes, law search | Installer from the [download page](https://openlex.pinemarshlands.com/download) |
 | **Desktop app** | Research, document analysis, due diligence | One line in the terminal (below), or the installer from [GitHub Releases](https://github.com/N9394/openlex/releases/latest) ([how to install](desktop-app.md)) |
 
 ## 1. Install
@@ -76,7 +75,7 @@ Every answer cites its sources: the statute section, or a verbatim quote from yo
 - [Your matters](matters.md): analyse a whole document (`openlex analyse contract.docx`), see a matter at a glance, find things again
 - [Choose your AI](choose-your-ai.md): local, your own key, or your firm's cloud
 - [Client data rules](client-data-rules.md): per matter, privileged matters, EU only, hiding names
-- [Word add-in](word-add-in.md) · [Desktop app](desktop-app.md)
+- [Desktop app](desktop-app.md)
 - [Set up OpenLex for your firm](firm-setup.md)
 - [Troubleshooting](troubleshooting.md)
 - Need help setting it up? [We offer paid setup and data services.](https://openlex.pinemarshlands.com/#services)

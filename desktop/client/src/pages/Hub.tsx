@@ -1,12 +1,11 @@
-// Hub (More tools, for IT and power users): the same engine the Word plugin uses —
+// Hub (More tools, for IT and power users): the same local engine everything uses —
 // firm library, whole-matter workflows, firm clauses, connectors. Which AI and
 // the client-data rule moved to Settings (they were duplicates here).
 // Talks to the engine through window.lexvault.engine (main/engine.js IPC).
 import { useCallback, useEffect, useState } from 'react'
-import { Library, Plug, ListChecks, Link2, BookOpen, Languages } from 'lucide-react'
+import { Library, Plug, ListChecks, BookOpen, Languages } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { languageName } from '../i18n'
-import { useWordLink } from '../lib/hub'
 import { SkillsPanel } from './SkillsPanel'
 
 interface Engine {
@@ -32,7 +31,6 @@ function Section({ icon: Icon, title, children }: { icon: any; title: string; ch
 export default function Hub() {
   const e = engine()
   const { t } = useTranslation()
-  const word = useWordLink()
   const [docs, setDocs] = useState<{ name: string; path: string }[]>([])
   const [langs, setLangs] = useState<Record<string, string>>({})
   const [docA, setDocA] = useState('')
@@ -103,18 +101,13 @@ export default function Hub() {
       })
     } finally { setBusy(false) }
   }
-  const sendToWord = async (text: string) => {
-    try { await (window as any).lexvault.hub.sendToWord(text, { source: 'clause library' }); setMsg(word.connected ? 'Sent to Word.' : 'Queued for Word — open the add-in to insert it.') }
-    catch (err: any) { setMsg(err.message) }
-  }
-
   return (
     <div className="p-8 max-w-4xl mx-auto space-y-5">
       <div>
         <h1 className="font-serif text-3xl text-parchment mb-1">{t('hub.title', 'Hub')}</h1>
         <p className="text-antique text-sm mb-1">{t('hub.intro', 'For IT and power users. Everyday settings are under Settings.')}</p>
         <p className="text-antique text-sm flex items-center gap-2">
-          {t('hub.engine', 'One local engine for the app and Word.')} {word.connected ? <span className="flex items-center gap-1 text-forest"><Link2 size={13} /> {t('hub.wordOn', 'Word connected')}</span> : t('hub.wordOff', 'Word not open.')}
+          {t('hub.engine', 'One local engine for the app.')}
         </p>
         {msg && <p className="text-cream text-sm mt-2">{msg}</p>}
       </div>
@@ -172,7 +165,7 @@ export default function Hub() {
       <SkillsPanel e={e} activeMatter={activeMatter} docs={docs} />
 
       <Section icon={BookOpen} title={t('hub.clauses', 'Firm clauses')}>
-        <p className="text-antique text-sm mb-2">{t('hub.clausesText', "Your firm's own wording from the precedents in the firm library — most used first. Send one to the cursor in Word.")}</p>
+        <p className="text-antique text-sm mb-2">{t('hub.clausesText', "Your firm's own wording from the precedents in the firm library — most used first. Copy one into your document.")}</p>
         <div className="flex gap-2">
           <select className={input} value={clauseType} onChange={(ev) => setClauseType(ev.target.value)}>
             <option value="">{t('hub.clauseType', 'Clause type…')}</option>
@@ -185,7 +178,6 @@ export default function Hub() {
             <details key={c.heading + c.documents.join()} className="border border-tobacco rounded p-2">
               <summary className="text-cream text-sm cursor-pointer">{c.heading} <span className="text-antique text-xs">· {c.uses} doc{c.uses === 1 ? '' : 's'}: {c.documents.slice(0, 3).join(', ')}</span></summary>
               <p className="text-antique text-sm whitespace-pre-wrap mt-2">{c.text}</p>
-              <button className={`${ghost} mt-2`} onClick={() => sendToWord(c.text)}>{t('hub.insert', 'Insert in Word')}</button>
             </details>
           ))}
         </div>
@@ -193,7 +185,7 @@ export default function Hub() {
 
       <Section icon={Plug} title={t('hub.connectors', 'Connectors')}>
         <ul className="text-sm text-cream space-y-1">
-          {mcp.length === 0 && <li className="text-antique">{t('hub.noConnectors', "No connectors. Add MCP servers in Word's Settings → Connectors, or in ~/.lexvault/mcp-servers.json.")}</li>}
+          {mcp.length === 0 && <li className="text-antique">{t('hub.noConnectors', "No connectors. Add MCP servers in ~/.lexvault/mcp-servers.json.")}</li>}
           {mcp.map((s) => <li key={s.name}>{s.name} — {s.connected ? `${s.tools.length} tools` : s.error || 'not connected'} <span className="text-xs text-antique">({s.remote ? 'external' : 'local'})</span></li>)}
         </ul>
       </Section>

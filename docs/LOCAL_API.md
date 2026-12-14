@@ -1,6 +1,6 @@
 # OpenLex local API
 
-The OpenLex engine is one local process that every front end shares: the Word add-in, the Outlook add-in, the desktop app and the `openlex` CLI. They all see the same matters, data policy, model provider, firm library, clause library and audit log. Nothing here needs a network connection, except calls the data policy allows (cloud models, web sources).
+The OpenLex engine is one local process that every front end shares: the desktop app and the `openlex` CLI (the Word and Outlook panes in `add-in/` are not shipped in this build — see F-25 in the repo README; the endpoints below that the panes used still serve the app and CLI). References below to a Word pane describe that dormant pane; no shipped build can open it. They all see the same matters, data policy, model provider, firm library, clause library and audit log. Nothing here needs a network connection, except calls the data policy allows (cloud models, web sources).
 
 This page documents the API for people building their own integrations, such as a DMS plug-in, a script or another editor.
 
@@ -16,7 +16,7 @@ The engine writes `~/.lexvault/run/sidecar.json` while it runs (mode 0600, remov
 - `ca` is the certificate to trust for that URL. Pass it as the CA, and don't disable verification.
 - If `pid` is no longer running, the file is stale.
 
-To start the engine yourself, run `openlex serve` or `npm start` in `sidecar/`. The desktop app starts it automatically when Word isn't already running it.
+To start the engine yourself, run `openlex serve` or `npm start` in `sidecar/`. The desktop app starts it automatically when it isn't already running.
 
 ## Access rules
 
@@ -39,17 +39,17 @@ Long-running routes answer with Server-Sent Events: `Content-Type: text/event-st
 |---|---|---|
 | GET | `/health` | Liveness. |
 | GET | `/api/status` | Model/provider state: `{ model: { name, provider, local, loaded, error } }`. |
-| GET | `/api/features` | The feature switches from `openlex.json` (`{ features: { grid: true, plans: true, translate: false, … } }`). Front ends hide what a firm turned off: the desktop app hides the Review grid (`grid`) and Plans (`plans`) under "More tools", the Word pane its menu entries (see [HARNESS.md](HARNESS.md#features)). |
+| GET | `/api/features` | The feature switches from `openlex.json` (`{ features: { grid: true, plans: true, translate: false, … } }`). Front ends hide what a firm turned off: the desktop app hides the Review grid (`grid`) and Plans (`plans`) under "More tools", the dormant Word pane (not shipped, F-25) its menu entries (see [HARNESS.md](HARNESS.md#features)). |
 | GET | `/api/setup/status`, `/api/license/status` | First-run and licence state. |
 
 ### Asking and drafting
 | Method | Path | Body / query | What |
 |---|---|---|---|
 | POST | `/api/chat` | `{ message, text?, docId, sessionId?, matterId?, interactive?, allow?, yes?, files?, folder?, folderConfirmed? }` | Runs the agent on a document (`text`) or a free question. `sessionId` (optional): the conversation the turn belongs to (default: the document's, `docId`); the terminal app and the desktop app send one per matter conversation, so every window can list and continue it. SSE events: `step`, `reasoning`, `law` (sources found), `text` (answer, possibly streamed in pieces), `suggestion` (a proposed change: `{ type, severity, summary, anchor, proposed_text, basis, verdict }`), `scorecard`, `note`, `model` (see *What OpenLex is doing*), `permission` / `permission_result` (see *Permissions*), `done`. `files` (optional): the names of the files whose text is in `text`, for the activity log. |
-| GET | `/api/sessions` | `?matterId=&limit=` | The conversations of a matter from every window (terminal app, Word pane, desktop app), newest first: `{ sessions: [{ id, title, matterId, clients, turns, updatedAt }] }`. Without `matterId`: those without a matter. |
+| GET | `/api/sessions` | `?matterId=&limit=` | The conversations of a matter from every window (terminal app, desktop app; a dormant pane reports as `word`), newest first: `{ sessions: [{ id, title, matterId, clients, turns, updatedAt }] }`. Without `matterId`: those without a matter. |
 | GET | `/api/session` | `?id=` | One conversation: `{ id, matterId, messages: [{ role, content, at, client, matterId, sources?, data?, online?, stopped?, agent? }] }`. `sources` = the law the answer used, `data` / `online` = where its data went (as the `model` events said). Never document text. |
 | POST | `/api/session/clear` | `{ sessionId }` or `{ docId }` | Forgets one conversation (in every window). |
-| POST | `/api/document/analyze` | `{ text, styles?, docId, side?, playbook?, focus?, interactive? }` | Contract review, clause by clause (the Word pane's "Review this contract"). `side`: whom you act for (`neutral`, `ours`, `supplier`, `customer`, `landlord`, `tenant`, `employer`, `employee`, `discloser`, `recipient`, or a short free text). `playbook`: a firm checklist name (as in `/api/workflows/playbooks`). `focus`: topics (`liability`, `termination`, `payment`, `warranty`, `ip`, `confidentiality`, `data`, `law`, or short free text). SSE: per clause a `step` with `kind: "clause"`, `position` (0-based), `total` and `detail.clause`; the agent's own `step`s; `model`; `suggestion` (with `clause: { index, heading, position }`); `warning` (e.g. the checklist could not be loaded, or only the first 30 parts are reviewed); `error` with `recoverable: true` when one clause failed and the review goes on; `permission` when `interactive: true`; finally `done` with `{ comments, stopped, total }`. Closing the connection stops after the current clause. |
+| POST | `/api/document/analyze` | `{ text, styles?, docId, side?, playbook?, focus?, interactive? }` | Contract review, clause by clause (the dormant pane's "Review this contract"). `side`: whom you act for (`neutral`, `ours`, `supplier`, `customer`, `landlord`, `tenant`, `employer`, `employee`, `discloser`, `recipient`, or a short free text). `playbook`: a firm checklist name (as in `/api/workflows/playbooks`). `focus`: topics (`liability`, `termination`, `payment`, `warranty`, `ip`, `confidentiality`, `data`, `law`, or short free text). SSE: per clause a `step` with `kind: "clause"`, `position` (0-based), `total` and `detail.clause`; the agent's own `step`s; `model`; `suggestion` (with `clause: { index, heading, position }`); `warning` (e.g. the checklist could not be loaded, or only the first 30 parts are reviewed); `error` with `recoverable: true` when one clause failed and the review goes on; `permission` when `interactive: true`; finally `done` with `{ comments, stopped, total }`. Closing the connection stops after the current clause. |
 | POST | `/api/review/export` | `{ title, side?, findings: [{ clause, summary, severity, status, basis, checked, proposed }], format: "docx"\|"pdf", docId?, matterId? }` | Writes the review (summary by severity, accepted/rejected counts, each finding with its legal basis) into the matter's folder in your files folder. Returns `{ file }`. |
 | GET | `/api/law/section` | `?chunk_id=` | Full text of a law chunk from the local packs: `{ source_name, section, content }`. |
 | GET | `/api/activity` | `?matterId=&limit=20` | What OpenLex did for each recent request of a matter (no `matterId`: requests without a matter), newest first. See *What OpenLex is doing*. |
@@ -169,7 +169,7 @@ A front end started in a folder (the terminal app, `openlex ask`) sends it with 
 | | | `{ type: "chronology", matterId, folder? }` | Dated events, with each date checked against the quote. |
 | | | `{ type: "translate", file, target, glossary?, matterId? }` | Word translation, side-by-side review file, and per-paragraph number and glossary checks. |
 | | | `{ type: "compare", fileA, fileB, rate?, matterId? }` | Paragraph and word diff, with changes rated by materiality. |
-| | | `{ type: "analyse", files \| file \| docId, matterId? }` | Document analysis (below). `docId` analyses the Word document the pane has mapped. |
+| | | `{ type: "analyse", files \| file \| docId, matterId? }` | Document analysis (below). `docId` analyses the document a pane has mapped (dormant pane, F-25). |
 
 All workflows stream `progress` events and end with `{ type: "done", files, stats }`. The output files are written to the matter's workspace folder. A `file` can be an absolute path or a file name inside the matter's folders.
 
@@ -315,12 +315,12 @@ Any endpoint that speaks the System One API (`POST {url}/v1/systemone`): a local
 | POST | `/api/mcp/servers/remove` | `{ name }` | Remove a server. |
 | POST | `/api/web/login` | `{ url }` | Opens a visible browser for the lawyer to sign in. The session is kept and the password never is. |
 
-### Hub (app ↔ Word, needs the hub token)
+### Hub (app ↔ pane, needs the hub token)
 | Method | Path | What |
 |---|---|---|
 | GET | `/api/hub/info` | Who is connected. |
-| GET | `/api/hub/events?from=myapp` | SSE stream of hub events: `insert-text`, `open-in-app`, `provider-changed` (also after a key is saved), `policy-changed`, `matter-changed`, `permissions-changed`. Events name the front end that caused them (`from`: `word`, `tui`, `cli`, or the `X-OpenLex-Client` header), so a change made in the terminal reaches Word and the other way round. |
-| POST | `/api/hub/events` | `{ type, data }`. Publish an event, for example `{ "type": "insert-text", "data": { "text": "…" } }` puts text at the cursor in Word. |
+| GET | `/api/hub/events?from=myapp` | SSE stream of hub events: `insert-text`, `open-in-app`, `provider-changed` (also after a key is saved), `policy-changed`, `matter-changed`, `permissions-changed`. Events name the front end that caused them (`from`: `word`, `tui`, `cli`, or the `X-OpenLex-Client` header), so a change made in the terminal reaches the other windows and the other way round. |
+| POST | `/api/hub/events` | `{ type, data }`. Publish an event, for example `{ "type": "insert-text", "data": { "text": "…" } }` puts text at the cursor in the receiving pane (the Word pane is dormant, F-25). |
 
 ### Workspace and packs
 `GET /api/workspace`, `POST /api/workspace/reveal`, `POST /api/config/workspace`, `GET /api/packs`, `POST /api/packs/ingest`, `POST /api/packs/delete`, `GET /api/jurisdictions`, and `POST /api/download/{model,pack}` manage the local workspace folder, law packs and model downloads.
@@ -342,4 +342,4 @@ Every `LEXVAULT_*` variable can also be given as `OPENLEX_*`, for example `OPENL
 | `OPENLEX_KEY_<PROVIDER>` | API key override, for example `OPENLEX_KEY_ANTHROPIC`. |
 | `OPENLEX_TRUSTED_ORIGINS` | Extra allowed `Origin`s, comma-separated. |
 | `OPENLEX_OCR=0` / `OPENLEX_OCR_LANGS` | Turns OCR off, or sets the OCR languages. |
-| `LEXVAULT_KEEPALIVE=1` | Keeps the engine running when Word and Outlook are closed. |
+| `LEXVAULT_KEEPALIVE=1` | Keeps the engine running after the app and panes close. |

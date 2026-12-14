@@ -1,4 +1,4 @@
-// The matter the App works on (shared with Word and the terminal through
+// The matter the App works on (shared with the terminal through
 // the engine: window.lexvault.matters). A button with the full matter name
 // opens a searchable list (number, title, client, a privileged badge) and a
 // short "New matter" form. The active matter decides the client-data rule
@@ -6,9 +6,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, Folder, FolderOpen, Link2, Lock, Plus, Search, SearchX, X } from 'lucide-react'
+import { Check, ChevronDown, Folder, FolderOpen, Lock, Plus, Search, SearchX, X } from 'lucide-react'
 import EmptyState from './EmptyState'
-import { hubBridge, useWordLink } from '../lib/hub'
+import { hubBridge } from '../lib/hub'
 
 export interface Matter {
   id: string
@@ -196,7 +196,6 @@ export default function MatterPicker() {
   const { t } = useTranslation()
   const { matters, active, choose } = useMatters()
   const [open, setOpen] = useState<'list' | 'new' | null>(null)
-  const word = useWordLink()
   if (!mattersBridge()) return null
   const current = matters.find((m) => m.id === active)
   return (
@@ -218,7 +217,6 @@ export default function MatterPicker() {
         {current && (current.privileged || current.policy?.mode === 'local-only'
           ? <span className="flex items-center gap-1 text-forest"><Lock size={11} /> {t('matters.localOnly', 'stays on this computer')}</span>
           : <span>{t('matters.followsRule', 'follows your client-data rule')}</span>)}
-        {word.connected && <span className="flex items-center gap-1"><Link2 size={11} /> Word</span>}
         <button type="button" onClick={() => setOpen('new')} className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-1 hover:text-accent" title={t('matters.new', 'New matter')} data-testid="new-matter">
           <Plus size={13} /> {t('matters.newShort', 'New')}
         </button>

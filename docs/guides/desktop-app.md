@@ -88,4 +88,4 @@ With a local model, your computer sets the speed. With your own cloud key or you
 
 ## Settings
 
-The app shares its settings with the Word add-in and the terminal app: the AI model, client data rules, matters and the firm library.
+The app shares its settings with the terminal app: the AI model, client data rules, matters and the firm library.

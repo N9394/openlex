@@ -4,6 +4,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+- **Word add-in no longer presented as available (F-25).** The pane does not load reliably in Word (manifest requires a trusted `https://localhost:18001` certificate the shipped engine did not serve, no ribbon button after sideload, Add-ins picker behind a Microsoft sign-in), so the app, README and guides no longer promise it: the sidebar matter line, "Send to Word" buttons, the `/word` command, the Word guide and the pane screenshot are removed, and copy that said conversations/record are "the same in Word" now names only the app and terminal. Reading and exporting `.docx` files is unchanged. The add-in code stays in `add-in/` for development until a signed, discoverable manifest is verified in a fresh Word profile.
+
 ### Fixed
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
 

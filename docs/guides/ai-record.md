@@ -4,7 +4,6 @@ A client, your data protection officer or a bar auditor may ask: *What did the A
 
 ## Where to find it
 
-- **Word:** ☰ *What can I do here?* (Ctrl+K / ⌘K) → **AI record for this matter** or **AI record — all matters**. Or click **see the AI record** on the *Your data* line, or **Open the AI record** in the matter overview. Esc or *← Back to the conversation* returns.
 - **Terminal app:** `/record` in a conversation (`/record all` for every matter), Ctrl+K, or **AI record** in the matter menu.
 - **Command line:** `openlex record --matter ID` (see below).
 
@@ -17,8 +16,8 @@ At the top is one line that sums it up, for example:
 Below it, every entry, newest first. Open one to see the details:
 
 ```
-! 29 Oct 2026 14:02 · Question: “Can the seller limit liability?” (Word)
-    Asked in: Word
+! 29 Oct 2026 14:02 · Question: “Can the seller limit liability?” (the terminal app)
+    Asked in: the terminal app
     Matter: Alpine share deal
     AI: Claude (Anthropic, EU) — sent outside this computer, names hidden · 3 calls
     Looked up online: RIS (Austria's federal law database) — only search words or a web address were sent
@@ -31,7 +30,7 @@ Below it, every entry, newest first. Open one to see the details:
 
 ## What is recorded
 
-- **Each request:** when, from which window (Word, the terminal app, the command line), the short title of what was asked (the first words of the question, or the name of the checklist), the result (answered, the number of proposed changes, the names of files saved) and how long it took.
+- **Each request:** when, from which window (the terminal app, the command line), the short title of what was asked (the first words of the question, or the name of the checklist), the result (answered, the number of proposed changes, the names of files saved) and how long it took.
 - **Each AI call:** which AI service and where it ran — on this computer, or an online service and its region (for example *Claude (Anthropic, EU)*) — and whether client names were hidden before sending. AI calls are grouped under the request they belong to.
 - **Each online lookup:** only the website or database (for example RIS, EUR-Lex, or a web address's host name).
 - **Each permission decision:** what OpenLex wanted to do (save a file, open a web page …), whether it was allowed, and who decided: you, your firm's rule, your saved rule, or nobody answered in time. Routine steps the standard settings allow (reading, searching) are counted, not listed.
@@ -45,7 +44,7 @@ The short title of a request is the start of the question as you typed it. If ev
 
 ## Checking that nothing was changed
 
-Every line of the record carries a fingerprint of the line before it (SHA-256). If a line is changed, removed or moved, **Check the record** (Word), `v` (terminal app) or `openlex record --verify` says so and names the first line where the chain breaks:
+Every line of the record carries a fingerprint of the line before it (SHA-256). If a line is changed, removed or moved, `v` (terminal app) or `openlex record --verify` says so and names the first line where the chain breaks:
 
 ```
 ✗ Record changed: Audit log (AI calls, online lookups, permissions) — Line 7 was changed after it was written.
@@ -59,7 +58,7 @@ Lines written before this feature existed are sealed once, the first time OpenLe
 
 ## Exporting
 
-**Export PDF** / **Export CSV** (Word), `p` / `c` (terminal app), or `openlex record --export pdf|csv|md`. The file goes into the matter's folder (or a `records` folder in your files folder for all matters) and contains:
+`p` / `c` (terminal app), or `openlex record --export pdf|csv|md`. The file goes into the matter's folder (or a `records` folder in your files folder for all matters) and contains:
 
 1. *What this record shows and what it never contains* — a one-page explanation for the reader,
 2. the summary,

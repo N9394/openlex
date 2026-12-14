@@ -11,7 +11,7 @@ It is a help that takes work off your hands, not a guarantee. OpenLex can miss t
 - Only when something could leave your computer: your [client-data rule](client-data-rules.md) allows an online AI service for this matter, and the request would use it.
 - **Only this computer** (local-only rule, a privileged matter, or the AI on this computer): no check, because nothing leaves. The line under the answer says "Stayed on this computer".
 - It is **on by default** for every online call that carries your question or a document. You can switch it off in Settings → Where client data may go → "Redaction check before cloud use (recommended)". Your firm can switch it on for everyone and lock it (see below).
-- It covers the chat, the full analysis, the contract review in Word, a panel of agents, and runs over several documents (one check for all documents before the run starts, with a list of the documents). Investigation and due diligence runs are checked the same way.
+- It covers the chat, the full analysis, the contract review, a panel of agents, and runs over several documents (one check for all documents before the run starts, with a list of the documents). Investigation and due diligence runs are checked the same way.
 - Other work that runs in the background (for example a review grid, a plan, a draft) hides names and numbers automatically with the same rules, without the check window. In the AI record those calls say "names and numbers hidden (pseudonymised)" without "checked by you".
 
 ## What you see
@@ -25,7 +25,7 @@ It is a help that takes work off your hands, not a guarantee. OpenLex can miss t
 
 Your choices are remembered for the matter: what you hid joins the matter's list, what you unticked stays as it is next time. So the second document of a matter is faster. You can edit both lists in Settings → Where client data may go → "Lists for …" (the active matter).
 
-The Word pane shows the same check as a compact list (with a field to add text). The terminal app shows a numbered list: a number and Enter switches a line on or off, `+` adds text, `s` sends, Esc cancels.
+The terminal app shows a numbered list: a number and Enter switches a line on or off, `+` adds text, `s` sends, Esc cancels.
 
 ## What OpenLex looks for
 

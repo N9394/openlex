@@ -6,7 +6,7 @@
 //   Check    the passage against the law found on this computer (+ a second check)
 //   Fill-ins names, dates, amounts … to replace everywhere (contract → template)
 //   Versions every change is kept; any earlier version comes back
-// Export Word, PDF, Markdown; Send to Word; Save with the matter.
+// Export Word, PDF, Markdown; Save with the matter.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Markdown from './Markdown'
 import { useTranslation } from 'react-i18next'
@@ -177,7 +177,7 @@ export default function DraftCard({ id }: { id: string }) {
       )}
       {error && <div className="text-xs text-red-400">✗ {error}</div>}
       <div className="text-[11px] text-antique">{t('draft.aiNote', 'Written by AI — read it in full before you use it. No statutes are cited from memory.')}</div>
-      <ExportButtons path="/api/draft/export" id={d.id} formats={['docx', 'pdf', 'md']} wordText={v.text}
+      <ExportButtons path="/api/draft/export" id={d.id} formats={['docx', 'pdf', 'md']}
         save={{ matterId: d.matterId, kind: 'draft', title: d.title, content: v.text, source: { kind: 'draft', id: d.id } }} />
     </div>
   )

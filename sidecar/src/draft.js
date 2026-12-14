@@ -23,7 +23,7 @@
  *                 sources only when the matter's data rules allow web access),
  *                 a verdict (supported / issue / nothing found) and a second
  *                 check whether the clause is unlawful
- *   - export      Word, PDF, Markdown; "Send to Word" inserts it at the cursor
+ *   - export      Word, PDF, Markdown
  *
  * Kept on this computer: ~/.lexvault/drafts/<id>.json with every version
  * (the old Workshop lost everything after two hours). No statute citations

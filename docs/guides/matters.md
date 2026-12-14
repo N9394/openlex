@@ -8,7 +8,7 @@ Two things lawyers ask for most: "what is in this document?" and "where are we o
 openlex analyse contract.docx --matter <id>
 ```
 
-(In the terminal app or Word, type `/analyse` instead. Without `--matter`, the report goes into a general folder.)
+(In the terminal app, type `/analyse` instead. Without `--matter`, the report goes into a general folder.)
 
 OpenLex reads the whole document and writes a report in the document's own language:
 
@@ -47,7 +47,7 @@ This shows everything OpenLex already knows about the matter, sorted into cards.
 | Card | What is on it |
 |---|---|
 | Summary | The matter, its data rules, and one line per analysed document |
-| Documents | The matter's folders, linked Word documents, analysed files |
+| Documents | The matter's folders, analysed files |
 | Key findings and risks | From analyses and the latest review, high risks first |
 | Deadlines | Overdue checklist items first, then upcoming dates (next first), then periods |
 | Decisions and approvals | Plans you approved, your decisions at checkpoints, checklist items marked done |

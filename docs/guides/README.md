@@ -11,7 +11,6 @@ Plain-language guides for lawyers and firms. For developers: [harness map](../HA
    - [Redaction check](redaction-check.md): see and change what is hidden before anything goes to an online AI
 6. [The AI record](ai-record.md): show your client or DPO what the AI did, check it, export it
    - [Hidden instructions in documents](hidden-instructions.md): what OpenLex does about prompt injection, and what you should do
-7. [Word add-in](word-add-in.md)
-8. [Desktop app](desktop-app.md)
-9. [Set up OpenLex for your firm](firm-setup.md)
-10. [Troubleshooting](troubleshooting.md)
+7. [Desktop app](desktop-app.md)
+8. [Set up OpenLex for your firm](firm-setup.md)
+9. [Troubleshooting](troubleshooting.md)

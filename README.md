@@ -1,6 +1,6 @@
 # OpenLex
 
-Open-source, local-first legal AI. OpenLex reads contracts, searches the law and drafts with you, in **Microsoft Word**, in the **desktop app** or in your **terminal**. It runs on your machine, uses the model you choose, and every answer quotes its source.
+Open-source, local-first legal AI. OpenLex reads contracts, searches the law and drafts with you, in the **desktop app** or in your **terminal**. It runs on your machine, uses the model you choose, and every answer quotes its source.
 
 **OpenLex drafts, you decide.** It prepares reviews, research and suggested edits; the lawyer reviews every result and remains responsible for the advice and the documents that leave the office.
 
@@ -19,27 +19,24 @@ openlex serve
 
 ![Chat answer with table and data line](docs/images/chat-answer.png)
 
-![Word pane with answer](docs/images/word-pane.png)
-
 More screens (data rules, law sources, settings, command palette):
 [screenshots gallery](docs/screenshots.md) — test-harness captures with a
 fake model; answers shown are illustrative, not legal advice.
 
 ## Guides
 
-Start with [Getting started](docs/guides/getting-started.md). All guides: [docs/guides](docs/guides/README.md) (choose your AI, client data rules, Word add-in, desktop app, firm setup, troubleshooting).
+Start with [Getting started](docs/guides/getting-started.md). All guides: [docs/guides](docs/guides/README.md) (choose your AI, client data rules, desktop app, firm setup, troubleshooting).
 
 ## What's in this repository
 
 | Product | Path | What it is |
 |---|---|---|
 | **Engine + CLI** | `sidecar/` | The local engine every front end shares (agent loop, model providers, data policy, matters, firm library, workflows, law search, MCP, local API) and the `openlex` command line. Node ≥ 20. |
-| **Word add-in** (+ Outlook) | `add-in/` | The task pane in Word (review, suggested edits as tracked changes and comments, review grid, skills) and the Outlook mail pane. Served by the engine. |
 | **Desktop app** | `desktop/` | Electron shell (`electron/`), React UI (`client/`), the app's API server (`server/`, compiled JavaScript, with newer modules in `server-fixes/`; **legacy, being replaced by the engine**). Runs the local model, Qdrant, embeddings and the engine. |
 | Skills and playbooks | `sidecar/skills/`, `sidecar/playbooks/` | Starter skills (`SKILL.md`) and review checklists. Firms add their own as files. |
 | Docs | `docs/` | [Harness map](docs/HARNESS.md) (`openlex.json`), [Local API](docs/LOCAL_API.md). |
 | Benchmarks | `benchmarks/legalbench/` | LegalBench runner, judge and leaderboard. |
-| Scripts | `scripts/` | Install script, CLI package, Word plugin installers, certificates. |
+| Scripts | `scripts/` | Install script, CLI package, certificates. |
 
 ## What it does
 
@@ -77,7 +74,7 @@ The CLI needs Node.js 20 or newer (the desktop app does not). Models are not inc
 
 ## Use the CLI
 
-Start the engine once (`openlex serve`, or open Word with the add-in, or the desktop app); every command talks to it.
+Start the engine once (`openlex serve`, or the desktop app); every command talks to it.
 
 ```bash
 openlex serve                                   # the local engine (keeps running)
@@ -123,17 +120,9 @@ openlex decide "text" --question "Is Austrian law chosen?"   # System One decisi
 
 ## Word add-in
 
-Development:
+Not included in this build. The pane in `add-in/` does not load reliably in Word yet: its manifest points at `https://localhost:18001`, the shipped engine served plain HTTP without a trusted localhost certificate, and the Add-ins picker sat behind a Microsoft sign-in (audit F-25, 2026-12-14). Until a signed, discoverable manifest is verified in a fresh Word profile, OpenLex presents no Word pane — no ribbon button, no "send to Word" in the app. Reading and exporting `.docx` files works in the desktop and terminal apps. The add-in code stays in the repository for development; see its README for the exact blockers.
 
-```bash
-cd sidecar && npm install && npm start            # the engine (or: openlex serve)
-scripts/gen-cert.sh && scripts/trust-cert-mac.sh  # localhost certificate (Office.js needs HTTPS)
-add-in/sideload-mac.sh                            # load the add-in into Word
-```
-
-Outlook: with the engine running, add `add-in/outlook-manifest.xml` via Outlook → Get Add-ins → My add-ins → Add a custom add-in → From file.
-
-Installers: `scripts/package-mac.sh` (pkg; fetches llama.cpp and Qdrant from their official releases) and `scripts/package-win.sh` (NSIS). Code-only updates: `scripts/build-update.sh`. Ready-made installers are on the [download page](https://openlex.pinemarshlands.com/download).
+Code-only updates: `scripts/build-update.sh`.
 
 ## Desktop app
 
@@ -164,7 +153,7 @@ Everything lives under `~/.lexvault` (the name is kept for compatibility): `prov
 ```bash
 cd sidecar && npm test                                    # engine (offline)
 OPENLEX_TEST_NETWORK=1 node --test test/web.test.js       # + live RIS and browser
-node --test desktop/electron/test/*.test.js               # app ↔ Word hub, engine bootstrap
+node --test desktop/electron/test/*.test.js               # app hub, engine bootstrap
 bash scripts/package-cli.sh && bash scripts/check-cli-tarball.sh   # build and check the CLI tarball
 ```
 
