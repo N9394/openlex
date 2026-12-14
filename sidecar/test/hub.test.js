@@ -23,7 +23,7 @@ describe('hub token', () => {
     assert.equal(a.length, 64)
     assert.match(a, /^[a-f0-9]{64}$/)
     const st = fs.statSync(hub.TOKEN_PATH)
-    assert.equal((st.mode & 0o777).toString(8), '600')
+    if (process.platform !== 'win32') assert.equal((st.mode & 0o777).toString(8), '600')
   })
 
   it('tokenOk accepts correct Bearer and rejects missing/wrong/short/non-Bearer', () => {
