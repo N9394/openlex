@@ -519,7 +519,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
   const evidence = [] // what the sources said (tool outputs), for the second pass and a panel's checks
   const toolHistory = [] // compressed hop results — caps context growth
   const analysisSummary = [] // running findings across hops (compact)
-  const toolCache = new Map() // tool:args → output (breaks analysis loops)
+  const toolCache = new Map() // tool:args → { output, sourced } (breaks analysis loops)
 
   // Compression is handled by compression.js — tooltrim-style structured
   // extraction at the boundary. The model can call compress_context to
@@ -647,6 +647,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
     // cached result without burning a hop or an LLM call.
     const cacheKey = toolName + ':' + JSON.stringify(call.args || {})
     let output
+    let sourced = false // provenance: output came from the tool (readTool path), not the engine
     let r = null
     if (suppress) {
       output = 'That section is ALREADY in your context verbatim (full document text or PRE-READ SECTIONS). Do not re-fetch it — proceed with your analysis of it.'
@@ -658,7 +659,9 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         break
       }
     } else if (toolCache.has(cacheKey)) {
-      output = toolCache.get(cacheKey)
+      const cached = toolCache.get(cacheKey)
+      output = cached.output
+      sourced = cached.sourced // provenance is cached with the output
     } else {
       const hooks = require('./hooks')
       const gate = hooks.has('before_tool') ? await hooks.run('before_tool', { tool: toolName, args: call.args || {}, matterId: require('./policy').currentMatter() }) : { decision: 'allow' }
@@ -686,7 +689,10 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         if (hooks.has('after_tool')) hooks.run('after_tool', { tool: toolName, args: call.args || {}, ok: !/^ERROR|BLOCKED/.test(String(r.output || '')), chars: String(r.output || '').length, matterId: require('./policy').currentMatter() }).catch(() => {})
       }
       output = r.output
-      if (perm?.allowed) turn.readTool(toolName, call.args || {}, output)
+      if (perm?.allowed) {
+        turn.readTool(toolName, call.args || {}, output)
+        sourced = true
+      }
       // Handle delegate_task: spawn a fresh LLM call with focused context
       if (r.delegate) {
         emit('step', { text: `delegating: ${call.args.task?.slice(0, 60)}…`, kind: 'delegate' })
@@ -718,7 +724,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         const after = toolHistory.reduce((s, h) => s + h.content.length, 0)
         output = `[Compressed: ${before} → ${after} chars, evicted ${toEvict.length} tool results]`
       }
-      toolCache.set(cacheKey, output)
+      toolCache.set(cacheKey, { output, sourced })
     }
     // Streaming notes: the agent's `remember` calls become clickable
     // bookmarks in the pane (note events carry the section index).
@@ -747,7 +753,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
     const isDup = toolHistory.some((h) => h.content.startsWith(`Tool result (${toolName}):`) && h._dedupKey === dedupKey)
     const entry = isDup
       ? { role: 'user', content: `Tool result (${toolName}): [same as previous call — no new findings]`, _dedupKey: dedupKey }
-      : { role: 'user', content: `Tool result (${toolName}):\n${untrusted.forModel(toolName, compressed, call.args)}`, _dedupKey: dedupKey }
+      : { role: 'user', content: `Tool result (${toolName}):\n${untrusted.forModel(toolName, compressed, call.args, { sourced })}`, _dedupKey: dedupKey }
     toolHistory.push(entry)
     // Eviction: keep last 3 tool results, evict older ones (Pichay-style).
     // The model can re-request evicted results via expand() if needed.
@@ -780,7 +786,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         { role: 'system', content: sysCtx('analyzing', toolName) },
         { role: 'user', content: userMessage },
         { role: 'assistant', content: JSON.stringify(call) },
-        { role: 'tool', content: untrusted.forModel(toolName, output, call.args) },
+        { role: 'tool', content: untrusted.forModel(toolName, output, call.args, { sourced }) },
       ], { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'analyzing', thinking: true, emit, toolNames: toolNames() })
     } catch (hopErr) {
       console.warn('[agent] hop LLM failed:', hopErr.message)

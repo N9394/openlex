@@ -83,7 +83,8 @@ function wrap(text, label) {
  * web page that begins "ERROR: …" or "NO RESULTS …" is outside text and
  * must be wrapped and counted like any other — content can never prove
  * that the engine wrote it. (readTool does not use this at all: a result
- * the lawyer allowed counts as read whatever it starts with.)
+ * the lawyer allowed counts as read whatever it starts with. forModel
+ * applies the exemption only without sourced provenance.)
  */
 const OWN_TEMPLATES = [
   /^ERROR: The lawyer declined: .*\. Do not retry this tool; continue without it and tell the lawyer what you could not do\.$/,
@@ -98,11 +99,18 @@ function isOwnMessage(text) {
   return !t.includes('\n') && OWN_TEMPLATES.some((re) => re.test(t))
 }
 
-/** A tool result as the model gets it: wrapped when it comes from outside. */
-function forModel(tool, output, args = {}) {
+/**
+ * A tool result as the model gets it: wrapped when it comes from outside.
+ * `opts.sourced` marks provenance: the output came from the tool itself
+ * (the readTool path), so the own-message exemption never applies —
+ * sourced content cannot borrow engine voice by shape. Without it the
+ * presentation is engine-origin (a real decline, a suppress note) and
+ * the exemption stands.
+ */
+function forModel(tool, output, args = {}, opts = {}) {
   const src = sourceOf(tool)
   const text = String(output ?? '')
-  if (!src || !text.trim() || isOwnMessage(text)) return text
+  if (!src || !text.trim() || (!opts.sourced && isOwnMessage(text))) return text
   return wrap(text, labelFor(tool, args, src))
 }
 
