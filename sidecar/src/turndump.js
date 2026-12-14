@@ -95,4 +95,4 @@ function logTool(toolName, toolArgs) {
   } catch { /* never break the agent */ }
 }
 
-module.exports = { logTurn, logTool, estMessages, FILE }
+module.exports = { logTurn, logTool, estMessages, FILE, safeStr, sid, rotateIfNeeded, MAX_BYTES }
