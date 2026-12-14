@@ -65,7 +65,13 @@ function sha256OfFile(p) {
 }
 
 function verifyFiles(manifest, unpackedDir) {
+  const root = path.resolve(unpackedDir)
   for (const [name, info] of Object.entries(manifest.files)) {
+    // Reject path traversal: resolved path must stay inside unpackedDir.
+    const resolved = path.resolve(unpackedDir, name)
+    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+      throw new Error(`path traversal in manifest file name: ${name}`)
+    }
     const p = path.join(unpackedDir, name)
     if (!fs.existsSync(p)) throw new Error(`missing ${name} from pack`)
     const stat = fs.statSync(p)
@@ -494,7 +500,7 @@ async function dropStaleVersions(code, keepVersion) {
   return res?.result?.operation_id ? 1 : 0
 }
 
-module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions }
+module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions, toQdrantId, readManifest, sha256OfFile, verifyFiles, verifySignature }
 
 // NOTE: This file is shared with the Electron App (product/electron/sidecars/
 // pack_ingest.js). Keep both in sync when changing ingest behavior.
