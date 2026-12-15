@@ -26,23 +26,24 @@ test('URLs that the URL parser rewrites into loopback forms are refused', async 
 })
 
 test('a redirect from a public page into the local network is refused; credentials do not follow to another site', async () => {
-  const real = globalThis.fetch
+  // safeFetch (checked path) connects via the pinned transport, not global
+  // fetch; the test seam replaces that transport while validation and
+  // redirect handling stay in safeFetch itself.
   const seen = []
-  globalThis.fetch = async (url, init) => {
-    seen.push({ url: String(url), auth: init.headers && init.headers.Authorization, redirect: init.redirect })
-    if (String(url) === 'http://8.8.8.8/a') return new Response('', { status: 302, headers: { location: 'http://127.0.0.1:18001/api/sessions' } })
-    if (String(url) === 'http://8.8.8.8/b') return new Response('', { status: 301, headers: { location: 'http://1.1.1.1/c' } })
-    if (String(url) === 'http://8.8.8.8/loop') return new Response('', { status: 302, headers: { location: '/loop' } })
+  guard._setTransportForTest(async (u, init) => {
+    seen.push({ url: String(u), auth: init.headers && (init.headers.Authorization || init.headers.authorization) })
+    if (String(u) === 'http://8.8.8.8/a') return new Response('', { status: 302, headers: { location: 'http://127.0.0.1:18001/api/sessions' } })
+    if (String(u) === 'http://8.8.8.8/b') return new Response('', { status: 301, headers: { location: 'http://1.1.1.1/c' } })
+    if (String(u) === 'http://8.8.8.8/loop') return new Response('', { status: 302, headers: { location: '/loop' } })
     return new Response('ok', { status: 200 })
-  }
+  })
   try {
     await assert.rejects(() => guard.safeFetch('http://8.8.8.8/a', {}), /private network|local/)
     assert.ok(!seen.some((s) => s.url.includes('127.0.0.1')), 'never connected to the local address')
-    assert.ok(seen.every((s) => s.redirect === 'manual'))
     const r = await guard.safeFetch('http://8.8.8.8/b', { headers: { Authorization: 'Bearer secret' } })
     assert.strictEqual(await r.text(), 'ok')
     assert.strictEqual(seen.at(-1).url, 'http://1.1.1.1/c')
     assert.strictEqual(seen.at(-1).auth, undefined, 'Authorization dropped on a cross-site redirect')
     await assert.rejects(() => guard.safeFetch('http://8.8.8.8/loop', {}), /too many redirects/)
-  } finally { globalThis.fetch = real }
+  } finally { guard._setTransportForTest(null) }
 })
