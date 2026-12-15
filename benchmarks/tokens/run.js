@@ -395,10 +395,10 @@ async function worker(profileName, keep) {
   })
   // 8 · retry-probe (one askJson whose first reply is not JSON)
   await runStage('retry-probe', async () => {
-    const out = await R('workflows').askJson([
+    const out = await policy.withMatter(matterId, () => R('workflows').askJson([
       { role: 'system', content: 'You answer questions as JSON. Marker: BENCH-RETRY-PROBE.' },
       { user: undefined, role: 'user', content: 'Return {"ok": true} as JSON.' },
-    ].filter((m) => m.content), 200, 'extract')
+    ].filter((m) => m.content), 200, 'extract'))
     if (!JSON.stringify(out).includes('"ok":true')) throw new Error('retry probe did not recover')
   })
 
