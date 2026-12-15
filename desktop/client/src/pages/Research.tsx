@@ -523,18 +523,18 @@ export default function Research() {
     const r = await pick({ multiple: true })
     if (!r?.ok || !r.files?.length) return
     const arr = r.files as { name: string; data: string; size: number }[]
-    if (arr.length > 10) { setFlash(t('research.maxFiles', 'You can attach at most 10 files at once.')); return }
-    const sid = sidRef.current
+    if (arr.length > 10) { sys(t('research.maxFiles', 'You can attach at most 10 files at once.'), 'warn'); return }
+    const sid = sessionId || `app:${matterId || 'quick'}:${Date.now().toString(36)}`
+    if (!sessionId) setSessionId(sid)
     for (const pf of arr) {
       const no = refusal({ name: pf.name, size: pf.size })
-      if (no) { setFlash(no); continue }
-      if (files.some((x) => x.name === pf.name && x.bytes === pf.size)) { setFlash(t('research.duplicate', '{{name}} is already attached.', { name: pf.name })); continue }
+      if (no) { sys(no, 'warn'); continue }
+      if (files.some((x) => x.name === pf.name && x.bytes === pf.size)) { sys(t('research.duplicate', '{{name}} is already attached.', { name: pf.name }), 'warn'); continue }
       setAttaching((n) => [...n, pf.name])
       try {
         const a = await attachPicked(pf, { matterId, sessionId: sid })
         setFiles((prev) => prev.some((x) => x.name === a.name && x.bytes === a.bytes) ? prev : [...prev, a])
-        setFlash(null)
-      } catch (err) { setFlash(friendly(err)) }
+      } catch (err) { sys(`${pf.name}: ${friendly(err)}`, 'bad') }
       finally { setAttaching((n) => n.filter((x) => x !== pf.name)) }
     }
   }
