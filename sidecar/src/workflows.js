@@ -82,6 +82,28 @@ function parts(text) {
   return out
 }
 
+/**
+ * Remove verbatim-duplicate paragraphs from a document's text, keeping the
+ * first occurrence of each. Returns the deduplicated text (paragraphs joined
+ * by blank lines). Paragraphs are compared after normalising internal
+ * whitespace so trailing-space differences do not defeat dedupe. Empty
+ * paragraphs are dropped. This is a pure, deterministic transform: it never
+ * changes a non-duplicate paragraph and never reorders content.
+ */
+function dedupeParagraphs(text) {
+  const seen = new Set()
+  const out = []
+  for (const para of String(text || '').split(/\n\s*\n/)) {
+    const trimmed = para.trim()
+    if (!trimmed) continue
+    const key = trimmed.replace(/\s+/g, ' ')
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed)
+  }
+  return out.join('\n\n')
+}
+
 // ── verification ─────────────────────────────────────────────────────────
 const norm = (s) => String(s || '')
   .replace(/[‘’‚‛]/g, "'")
@@ -325,7 +347,8 @@ async function runReview({ matterId, folder, playbook: pbName, onProgress, signa
     onProgress?.({ step: 'document', index: i + 1, total: docs.length, name })
     let text
     try { text = await readDoc(file) } catch (err) { stats.errors.push(`${name}: ${err.message}`); continue }
-    const ps = parts(text)
+    const deduped = dedupeParagraphs(text)
+    const ps = parts(deduped)
     for (const [pi, part] of ps.entries()) {
       let items
       try { items = await askJson(reviewPrompt(playbook, name, part, pi, ps.length), 2500) } catch (err) { stats.errors.push(`${name}: ${err.message}`); continue }
@@ -384,7 +407,8 @@ async function runChronology({ matterId, folder, onProgress, signal } = {}) {
     onProgress?.({ step: 'document', index: i + 1, total: docs.length, name })
     let text
     try { text = await readDoc(file) } catch (err) { stats.errors.push(`${name}: ${err.message}`); continue }
-    const ps = parts(text)
+    const deduped = dedupeParagraphs(text)
+    const ps = parts(deduped)
     for (const [pi, part] of ps.entries()) {
       let items
       try { items = await askJson(chronologyPrompt(name, part, pi, ps.length), 2500) } catch (err) { stats.errors.push(`${name}: ${err.message}`); continue }
@@ -428,4 +452,4 @@ function matterLabel(matterId) {
   return m ? (m.number ? `${m.number} ${m.title}` : m.title) : 'default'
 }
 
-module.exports = { runReview, runChronology, draftPlaybook, savePlaybook, parts, quoteInSource, extractJson, parseDate, datesInText, loadPlaybook, bundledPlaybooks, DEFAULT_PLAYBOOK, readDoc, listDocs, matterFolders, matterLabel, askJson, csvCell, norm, canonicalDates, MONTHS }
+module.exports = { runReview, runChronology, draftPlaybook, savePlaybook, parts, dedupeParagraphs, quoteInSource, extractJson, parseDate, datesInText, loadPlaybook, bundledPlaybooks, DEFAULT_PLAYBOOK, readDoc, listDocs, matterFolders, matterLabel, askJson, csvCell, norm, canonicalDates, MONTHS }
