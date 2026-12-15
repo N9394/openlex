@@ -130,6 +130,15 @@ cat dist/openlex-X.Y.Z.tar.gz.sha256                 # compare with the release'
 
 `package-cli.sh` sorts the entries, sets owner 0:0, normalises file modes and sets every timestamp to the commit time; npm installs exactly what `sidecar/package-lock.json` lists. The release workflow builds the tarball twice and fails if the two differ. On macOS, install GNU tar first (`brew install gnu-tar`); a different npm major version than the release workflow's can change the result.
 
+The build trims `pdfjs-dist` to the only files the engine uses (`legacy/build/pdf.mjs`):
+`build/`, `web/`, `types/` and `image_decoders/` are removed after `npm ci`
+(see `scripts/package-cli.sh` and `desktop/electron/scripts/prepare-resources.js`).
+Text extraction runs with `disableFontFace` + `useSystemFonts:false` and never needs
+those; cmaps and `standard_fonts` are kept. This saves ~14 MB unpacked / ~5 MB
+compressed per build. If a future change starts importing
+`pdfjs-dist/build`, `pdfjs-dist/web`, `pdfjs-dist/types` or
+`pdfjs-dist/image_decoders`, the pruning must be updated in both places.
+
 ## What the SBOM covers
 
 `openlex-X.Y.Z.cdx.json` lists the npm packages installed into the tarball (production dependencies, no optional native modules), generated with `npm sbom` from the lockfile. It does not list the few browser libraries vendored as files under `add-in/lib/`, the law data packs, or models (those are not in the tarball).

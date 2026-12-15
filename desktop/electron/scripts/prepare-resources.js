@@ -144,6 +144,11 @@ async function main() {
     copyDir(path.join(REPO, 'add-in'), path.join(RES_ENGINE, 'add-in'), { filter: (n) => n !== 'node_modules' })
     execSync('npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --loglevel=error', { cwd: RES_ENGINE, stdio: 'inherit' })
     rmRf(path.join(RES_ENGINE, 'node_modules', '.bin'))
+    // Trim pdfjs-dist to the only build we ship (legacy/build/pdf.mjs). See
+    // scripts/package-cli.sh for rationale (~14 MB unpacked saved).
+    for (const sub of ['build', 'web', 'types', 'image_decoders']) {
+      rmRf(path.join(RES_ENGINE, 'node_modules', 'pdfjs-dist', sub))
+    }
     const native = findFiles(path.join(RES_ENGINE, 'node_modules'), (n) => n.endsWith('.node'))
     if (native.length) throw new Error(`native module in the engine's node_modules (it runs on Electron's Node, every platform):\n  ${native.join('\n  ')}`)
   })
