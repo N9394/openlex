@@ -27,6 +27,50 @@ const { DATA_DIR } = require('./config')
 const DIR = path.join(DATA_DIR, 'activity')
 const MAX_RECORDS = 200
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
+
+/** A short internal error-code token, or '' when the value is not one (turndump safeErrCode bounds). */
+function errToken(value) {
+  const t = String(value ?? '').trim()
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(t) ? t : ''
+}
+
+/**
+ * The persisted error label (item132): this record is metadata-only, so a
+ * raw message — provider bodies and absolute paths ride in err.message —
+ * never lands in the file. An HTTP status (from .status/.statusCode, or an
+ * `HTTP n:` prefix in a message, the shape httpError builds) renders
+ * `HTTP n`; a short code token (`ECONNREFUSED`, `SPEND_CAP`) passes
+ * through; anything else is `Error`. A truthy error with no usable label
+ * still labels `Error` (failure is never silently dropped). Never throws:
+ * hostile shapes (throwing getters, self-referential messages) label
+ * `Error` instead of propagating into see()/finish() callers.
+ */
+function errLabel(value) {
+  if (!value) return ''
+  try {
+    if (typeof value === 'object') {
+      for (const cand of [value.status, value.statusCode]) {
+        const st = Number(cand)
+        if (cand != null && cand !== '' && Number.isFinite(st) && st >= 100 && st <= 599) return `HTTP ${Math.trunc(st)}`
+      }
+      if (typeof value.code === 'number' && Number.isFinite(value.code) && value.code >= 100 && value.code <= 599) return `HTTP ${Math.trunc(value.code)}`
+      const code = errToken(value.code) || errToken(value.name)
+      if (code && code !== 'Error') return code
+      return errLabel(value.message) || 'Error'
+    }
+    const text = String(value).trim()
+    if (!text) return ''
+    const re = /\bHTTP[ _-]?(\d{3}):/gi
+    let m
+    while ((m = re.exec(text.slice(0, 200)))) {
+      const n = Number(m[1])
+      if (n >= 100 && n <= 599) return `HTTP ${n}`
+    }
+    return errToken(text) || 'Error'
+  } catch {
+    return 'Error'
+  }
+}
 const hostOf = (u) => { try { return new URL(String(u)).hostname } catch { return '' } }
 
 /**
@@ -104,24 +148,25 @@ function start({ matterId = null, kind = 'question', asked = '', client = null, 
     else if (e.type === 'progress' && e.name) look({ document: clip(e.name, 80) })
     else if (e.type === 'progress' && e.document) look({ document: clip(e.document, 80) })
     else if (e.type === 'done' && e.stopped) stopped = true
-    else if (e.type === 'error') failed = clip(e.message, 200)
+    else if (e.type === 'error') failed = errLabel(e.message)
   }
   // extra: metadata a kind of request adds (a panel: which agents, which AI services — never what was said).
   const finish = ({ aborted = false, files: out = [], error = '', extra = null } = {}) => {
     try {
+      const errText = errLabel(error) || (error ? 'Error' : '') || failed
       const record = {
         ...rec,
         data: rec.data.map(({ key, ...x }) => x),
         ms: Date.now() - t0,
-        result: error || failed ? 'failed' : (aborted || stopped) ? 'stopped' : 'done',
-        ...(error || failed ? { error: clip(error || failed, 200) } : {}),
+        result: errText ? 'failed' : (aborted || stopped) ? 'stopped' : 'done',
+        ...(errText ? { error: errText } : {}),
         ...(out.length ? { saved: out.filter(Boolean).map((f) => path.basename(String(f)).slice(0, 80)).slice(0, 10) } : {}),
         ...(extra && extra.panel ? { panel: panelMeta(extra.panel) } : {}),
       }
       require('./chain').append(fileFor(matterId), record)
       return record
     } catch (err) {
-      console.warn('[activity] write failed:', err.message)
+      console.warn('[activity] write failed:', errLabel(err) || 'Error')
       return null
     }
   }
