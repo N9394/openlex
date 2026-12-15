@@ -49,6 +49,16 @@ fi
 # No symlinks: Windows' tar.exe cannot create them without admin rights or
 # Developer Mode. npm's .bin links are not used at runtime.
 rm -rf "$STAGE/sidecar/node_modules/.bin"
+# Trim pdfjs-dist to the only build we ship (legacy/build/pdf.mjs). The other
+# subdirs (build/, web/, types/, image_decoders/, standard_fonts/, cmaps) are
+# the viewer UI, TS defs, image decoders and font bundles that text extraction
+# never uses (we run with disableFontFace + useSystemFonts:false and OCR scans
+# via tesseract). Saves ~14 MB unpacked. Keep cmaps? text extraction of CJK
+# PDFs needs cmap files; keep cmaps + standard_fonts to be safe (2 MB).
+rm -rf "$STAGE/sidecar/node_modules/pdfjs-dist/build" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/web" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/types" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/image_decoders"
 if find "$STAGE" -type l | grep -q .; then
   echo "symlink found — the tarball would not unpack on Windows" >&2
   find "$STAGE" -type l >&2
