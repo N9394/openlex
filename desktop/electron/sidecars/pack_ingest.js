@@ -17,8 +17,19 @@ const { spawnSync } = require('child_process')
 
 const QDRANT_LOCAL_URL = process.env.LEXVAULT_LOCAL_QDRANT_URL || 'http://127.0.0.1:16333'
 const COLLECTION = process.env.LEXVAULT_LOCAL_COLLECTION || 'legal_chunks_local'
-const PUBLIC_KEY_PEM = process.env.LEXVAULT_PUBLIC_KEY_PEM || null
+// Dev-only explicit opt-in. Never default/prod: unsigned ingest is allowed ONLY
+// when this is set, and env key overrides are also gated behind it.
 const ALLOW_UNSIGNED_PACKS = process.env.LEXVAULT_ALLOW_UNSIGNED_PACKS === '1'
+// Pinned Ed25519 public key (trust root, B-on-A). Public key only — private key
+// is held offline by the owner. Rotation = ship a new pinned key in a signed
+// release with an old+new overlap window; revocation v1 = drop old key in next
+// signed app release. See docs/security/pack-signing.md.
+const PINNED_PACK_SIGNING_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAugzxMKcg8B2uuzq9E6qHgRgZakiLhGjJudu7jkJwH1Y=
+-----END PUBLIC KEY-----
+`
+// Dev-only key override (explicit, gated). Ignored unless ALLOW_UNSIGNED_PACKS=1.
+const ENV_PUBLIC_KEY_PEM = process.env.LEXVAULT_PUBLIC_KEY_PEM || null
 
 const VECTOR_DIM = 1024
 const BINARY_BYTES = VECTOR_DIM / 8 // 128
@@ -76,13 +87,49 @@ function verifyFiles(manifest, unpackedDir) {
   }
 }
 
-function verifySignature(manifest, unpackedDir) {
-  if (!PUBLIC_KEY_PEM) {
-    if (ALLOW_UNSIGNED_PACKS) {
-      console.warn('[pack_ingest] no public key embedded — skipping signature verify (LEXVAULT_ALLOW_UNSIGNED_PACKS=1, DEV ONLY)')
-      return
-    }
-    throw new Error('refusing to ingest pack: no public key configured (set LEXVAULT_PUBLIC_KEY_PEM, or LEXVAULT_ALLOW_UNSIGNED_PACKS=1 for explicit dev-only opt-in)')
+function loadPinnedPublicKey() {
+  const pem = String(PINNED_PACK_SIGNING_PUBLIC_KEY_PEM || '').trim()
+  return pem || null
+}
+
+// Resolve which key to use and whether unsigned is allowed.
+// Returns { keyPem: string|null, source: 'pinned'|'env-dev'|'dev-unsigned' }.
+// Throws on prod-unsafe config (env override without dev opt-in) or missing key.
+function resolvePackSigningPublicKey({
+  allowUnsigned = ALLOW_UNSIGNED_PACKS,
+  envKey = ENV_PUBLIC_KEY_PEM,
+  pinned = loadPinnedPublicKey(),
+} = {}) {
+  const devOptIn = allowUnsigned === true
+  const envKeyNorm = (envKey || '').trim() || null
+  const pinnedKey = (pinned || '').trim() || null
+
+  // Dev-only explicit opt-in gate.
+  if (devOptIn) {
+    // Dev may verify against an explicit env key (signed-dev path) or skip
+    // signature entirely (unsigned-dev path). Never the default/prod path.
+    if (envKeyNorm) return { keyPem: envKeyNorm, source: 'env-dev' }
+    return { keyPem: null, source: 'dev-unsigned' }
+  }
+
+  // Prod/default: env override is not allowed (no prod bypass).
+  if (envKeyNorm) {
+    throw new Error('refusing to ingest pack: LEXVAULT_PUBLIC_KEY_PEM is a dev-only override (set LEXVAULT_ALLOW_UNSIGNED_PACKS=1 for explicit opt-in; no prod bypass)')
+  }
+
+  // Default: pinned trust root (B-on-A).
+  if (pinnedKey) return { keyPem: pinnedKey, source: 'pinned' }
+
+  // No key at all in prod/default => fail closed.
+  throw new Error('refusing to ingest pack: no pack-signing public key configured (pinned key missing; set LEXVAULT_ALLOW_UNSIGNED_PACKS=1 for explicit dev-only unsigned opt-in)')
+}
+
+function verifySignature(manifest, unpackedDir, opts = {}) {
+  const { keyPem, source } = resolvePackSigningPublicKey(opts)
+  if (!keyPem) {
+    // dev-unsigned only — resolvePackSigningPublicKey already enforced the gate.
+    console.warn('[pack_ingest] no public key — skipping signature verify (LEXVAULT_ALLOW_UNSIGNED_PACKS=1, DEV ONLY)')
+    return
   }
   const sigPath = path.join(unpackedDir, 'signature.ed25519')
   if (!fs.existsSync(sigPath)) throw new Error('missing signature.ed25519')
@@ -90,7 +137,12 @@ function verifySignature(manifest, unpackedDir) {
   const payload = Object.keys(manifest.files).sort()
     .map(name => `${name}\0${manifest.files[name].sha256}`)
     .join('\n')
-  const publicKey = crypto.createPublicKey(PUBLIC_KEY_PEM)
+  let publicKey
+  try {
+    publicKey = crypto.createPublicKey(keyPem)
+  } catch (err) {
+    throw new Error(`invalid pack-signing public key (${source}): ${err.message}`)
+  }
   const ok = crypto.verify(null, Buffer.from(payload, 'utf8'), publicKey, sig)
   if (!ok) throw new Error('signature did NOT verify — refusing to ingest')
 }
@@ -525,7 +577,15 @@ async function dropStaleVersions(code, keepVersion) {
   return res?.result?.operation_id ? 1 : 0
 }
 
-module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions }
+module.exports = {
+  ingestPack,
+  deleteJurisdiction,
+  dropStaleVersions,
+  // Exported for tests / audit of the trust-root contract.
+  resolvePackSigningPublicKey,
+  loadPinnedPublicKey,
+  PINNED_PACK_SIGNING_PUBLIC_KEY_PEM,
+}
 
 // NOTE: This file is shared with the Electron App (desktop/electron/sidecars/
 // pack_ingest.js and sidecar/src/pack_ingest.js). Keep both in sync when
