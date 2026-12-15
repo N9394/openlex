@@ -61,6 +61,14 @@ async function httpError(res, label) {
   return err
 }
 
+/** Code/status-only label for an error being logged — never err.message, which may embed a provider body excerpt. */
+function errLabel(err) {
+  if (err && err.status) return `HTTP ${err.status}`
+  if (err && err.code) return String(err.code)
+  if (err && err.name) return err.name
+  return 'Error'
+}
+
 /** Yield parsed JSON payloads from an SSE response body. */
 async function* sseEvents(res) {
   const decoder = new TextDecoder()
@@ -85,4 +93,4 @@ function timeoutSignal(ms, outer) {
   return AbortSignal.any(signals)
 }
 
-module.exports = { CACHE_MARK, stripCache, normalizeMessages, httpError, sseEvents, timeoutSignal }
+module.exports = { CACHE_MARK, stripCache, normalizeMessages, httpError, errLabel, sseEvents, timeoutSignal }

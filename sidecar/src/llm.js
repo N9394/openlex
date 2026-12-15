@@ -27,7 +27,7 @@ const ADAPTERS = {
 }
 
 // The local model gets the prompt without the cache mark (providers/common.js).
-const { stripCache } = require('./providers/common')
+const { stripCache, errLabel } = require('./providers/common')
 const plain = (messages) => messages.map((m) => (typeof m.content === 'string' && m.content.includes('openlex:cache') ? { ...m, content: stripCache(m.content) } : m))
 
 function active() {
@@ -74,7 +74,7 @@ async function routed(kind, messages, opts, runLocal, runCloud) {
       if (!firstErr || (firstErr.code === 'POLICY_BLOCKED' && err.code !== 'POLICY_BLOCKED')) firstErr = err
       const last = i === cands.length - 1
       if (last || streamed || !retryable(err) || opts.signal?.aborted) throw err.code === 'POLICY_BLOCKED' && firstErr ? firstErr : err
-      console.warn(`[llm] ${c.provider.id} failed for ${opts.role || opts.phase || kind} (${String(err.message).slice(0, 120)}), trying ${cands[i + 1].provider.id}`)
+      console.warn(`[llm] ${c.provider.id} failed for ${opts.role || opts.phase || kind} (${errLabel(err)}), trying ${cands[i + 1].provider.id}`)
     }
   }
   throw firstErr || new Error('no model provider available')
