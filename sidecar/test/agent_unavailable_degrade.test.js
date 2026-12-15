@@ -225,3 +225,37 @@ test('hop-k2-then-write-500 (item73 degrade-then-escape composed): hop degrades,
   assert.ok(result.text.length > 0)
   assertNoCanary([result.text, ...warns], 'hop-k2-composed')
 })
+
+test('writeForce-400 (site :870, non-retryable): plan ok, write tool-call, force 400 -> resolves, no canary', async () => {
+  const { result, warns } = await runArm([
+    { type: 'ok', content: 'I need to look.' }, // plan -> no tool, goes to write
+    { type: 'ok', content: '{"tool":"search_law","args":{"query":"delivery"}}' }, // write returns tool call -> force decision
+    { type: '400' }, // force :870 non-retryable
+  ])
+  assert.equal(typeof result.text, 'string')
+  assert.ok(result.text.length > 0)
+  assertNoCanary([result.text, ...warns], 'writeForce-400')
+})
+
+test('writeTrunc-400 (site :900, non-retryable): write truncated JSON then retry 400 -> resolves fallback, no canary', async () => {
+  const truncated = '{"tool":"propose_suggestions","args":{"suggestions":[{"summary":"x","type":"flag-favoring","sectionIndex":0,"anchor":{"text":"The Seller shall deliver."},"proposed_text":"ok"'
+  const { result, warns } = await runArm([
+    { type: 'ok', content: 'Plan prose.' }, // plan
+    { type: 'ok', content: truncated }, // write returns truncated JSON
+    { type: '400' }, // retry :900 non-retryable
+  ])
+  assert.equal(typeof result.text, 'string')
+  assert.ok(result.text.length > 0)
+  assertNoCanary([result.text, ...warns], 'writeTrunc-400')
+})
+
+test('writeHard-400 (site :910, non-retryable): rewrite ask, prose write, hard-retry 400 -> resolves, no canary', async () => {
+  const { result, warns } = await runArm([
+    { type: 'ok', content: 'I will rewrite it.' }, // plan
+    { type: 'ok', content: 'Here is a rewritten clause in prose, not a suggestion JSON.' }, // write prose (bad for rewrite)
+    { type: '400' }, // hard retry :910 non-retryable
+  ], 'rewrite clause 1 to be shorter')
+  assert.equal(typeof result.text, 'string')
+  assert.ok(result.text.length > 0)
+  assertNoCanary([result.text, ...warns], 'writeHard-400')
+})
