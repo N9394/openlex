@@ -116,6 +116,11 @@ for bindir in /usr/bin /bin /usr/sbin /sbin /opt/node22/bin; do
 done
 # Prefer node >= 20.
 [ -x /opt/node22/bin/node ] && ln -sf /opt/node22/bin/node "$CLEANBIN/node"
+# CI runners install node via setup-node outside the dirs above (e.g.
+# hostedtoolcache), so fall back to the node already on PATH.
+if [ ! -e "$CLEANBIN/node" ] && command -v node >/dev/null 2>&1; then
+  ln -sf "$(command -v node)" "$CLEANBIN/node"
+fi
 
 run_install() { # run_install DIR [stub-dir-or-empty] [extra env K=V ...]
   local dir="$1"; shift
