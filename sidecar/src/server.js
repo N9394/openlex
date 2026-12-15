@@ -1935,7 +1935,9 @@ async function handle(req, res) {
 
     return sendJson(res, 404, { error: 'not found', path: p })
   } catch (err) {
-    if (!res.headersSent) sendJson(res, err.status || 500, { error: err.message })
+    const status = err.status || 500
+    if (status >= 500) console.error('[server] unhandled:', err && (err.stack || err.message || String(err)))
+    if (!res.headersSent) sendJson(res, status, { error: status >= 500 ? 'internal error' : err.message })
     else res.end()
   }
 }
@@ -1949,13 +1951,16 @@ if (fs.existsSync(config.HTTPS_CERT) && fs.existsSync(config.HTTPS_KEY)) {
     cert: fs.readFileSync(config.HTTPS_CERT),
     key: fs.readFileSync(config.HTTPS_KEY),
   }, handle)
-} else {
+} else if (require.main === module) {
   console.warn('[sidecar] no localhost cert — serving plain HTTP. Run scripts/gen-cert.sh + trust-cert-*.sh for Office.js.')
 }
 
+module.exports = { handle, server: null }
+
 // Bind to loopback only — the add-in and sidecar are on the same machine.
 const server = httpsServer || http.createServer(handle)
-server.listen(config.PORT, '127.0.0.1', () => {
+module.exports.server = server
+if (require.main === module) server.listen(config.PORT, '127.0.0.1', () => {
   // The AI record: seal lines written before tamper-evidence existed (once),
   // then apply the retention setting (default: keep everything) — daily.
   try {
