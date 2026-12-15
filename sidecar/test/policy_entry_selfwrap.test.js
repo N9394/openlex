@@ -88,7 +88,7 @@ test.before(async () => {
   matters = require('../src/matters')
   ord = matters.create({ title: 'Ordinary matter (selfwrap)' })
   priv = matters.create({ title: 'Privileged matter (selfwrap)', privileged: true })
-  const dir = path.join(DATA, 'docs')
+  const dir = path.join(DATA, 'workspace', 'docs')
   fs.mkdirSync(dir, { recursive: true })
   docA = path.join(dir, 'a.txt')
   docB = path.join(dir, 'b.txt')

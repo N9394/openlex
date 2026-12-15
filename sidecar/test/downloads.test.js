@@ -93,7 +93,7 @@ async function test(name, fn) {
   const port = server.address().port
   process.env.LEXVAULT_DATA_DIR = tmp
   process.env.LEXVAULT_LICENSE_URL = `https://127.0.0.1:${port}/api/app/license`
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
+  process.env.OPENLEX_ALLOW_INSECURE_TLS = '1' // self-signed mock server; explicit dev opt-in
 
   const downloads = require('../src/downloads')
   const { saveToken, loadToken } = require('../src/license')
