@@ -374,4 +374,4 @@ function handle(method, p, params, body = {}) {
   } catch (err) { return { status: 400, json: { error: err.message } } }
 }
 
-module.exports = { investigateOne, finish, get, docResult, exportInvestigation, reportOf, brief, questionFor, handle, PRESETS, DIR }
+module.exports = { investigateOne, finish, get, docResult, exportInvestigation, reportOf, brief, questionFor, handle, PRESETS, DIR, scanPrompt, readPrompt }

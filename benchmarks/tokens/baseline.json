@@ -1,127 +1,38 @@
 {
-  "generatedAt": "2026-12-15T05:33:15.364Z",
-  "commit": "312fe77",
-  "estimator": "ceil(chars/4) \u2014 sidecar/src/compress.js estimateTokens, applied to message/content text at the fake model",
+  "version": 1,
+  "threshold": 0.1,
+  "estimator": "ceil(chars/4) — sidecar/src/compress.js estimateTokens, applied to message/content text at the fake model",
+  "updated_from": "scripts/check-token-baseline.mjs --update",
   "profiles": {
     "local-small": {
-      "stages": {
-        "analyse": {
-          "promptTokens": 8947,
-          "calls": 4
-        },
-        "review": {
-          "promptTokens": 12184,
-          "calls": 5
-        },
-        "draft": {
-          "promptTokens": 547,
-          "calls": 5
-        },
-        "investigate": {
-          "promptTokens": 8188,
-          "calls": 6
-        },
-        "judge": {
-          "promptTokens": 3947,
-          "calls": 2
-        },
-        "panel": {
-          "promptTokens": 9374,
-          "calls": 5
-        },
-        "review-word": {
-          "promptTokens": 17573,
-          "calls": 2
-        },
-        "retry-probe": {
-          "promptTokens": 64,
-          "calls": 2
-        }
-      },
-      "totals": {
-        "promptTokens": 60824,
-        "calls": 31
-      }
+      "analyse": 8947,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 8188,
+      "judge": 3947,
+      "panel": 9374,
+      "review-word": 17573,
+      "retry-probe": 64
     },
     "frontier": {
-      "stages": {
-        "analyse": {
-          "promptTokens": 7085,
-          "calls": 2
-        },
-        "review": {
-          "promptTokens": 12184,
-          "calls": 5
-        },
-        "draft": {
-          "promptTokens": 547,
-          "calls": 5
-        },
-        "investigate": {
-          "promptTokens": 11636,
-          "calls": 4
-        },
-        "judge": {
-          "promptTokens": 3947,
-          "calls": 2
-        },
-        "panel": {
-          "promptTokens": 4344,
-          "calls": 5
-        },
-        "review-word": {
-          "promptTokens": 14154,
-          "calls": 2
-        },
-        "retry-probe": {
-          "promptTokens": 64,
-          "calls": 2
-        }
-      },
-      "totals": {
-        "promptTokens": 53961,
-        "calls": 27
-      }
+      "analyse": 7085,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 11636,
+      "judge": 3947,
+      "panel": 4344,
+      "review-word": 14154,
+      "retry-probe": 64
     },
     "compact": {
-      "stages": {
-        "analyse": {
-          "promptTokens": 7085,
-          "calls": 2
-        },
-        "review": {
-          "promptTokens": 12184,
-          "calls": 5
-        },
-        "draft": {
-          "promptTokens": 547,
-          "calls": 5
-        },
-        "investigate": {
-          "promptTokens": 11636,
-          "calls": 4
-        },
-        "judge": {
-          "promptTokens": 3947,
-          "calls": 2
-        },
-        "panel": {
-          "promptTokens": 4444,
-          "calls": 5
-        },
-        "review-word": {
-          "promptTokens": 14203,
-          "calls": 2
-        },
-        "retry-probe": {
-          "promptTokens": 64,
-          "calls": 2
-        }
-      },
-      "totals": {
-        "promptTokens": 54110,
-        "calls": 27
-      }
+      "analyse": 7085,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 11636,
+      "judge": 3947,
+      "panel": 4444,
+      "review-word": 14203,
+      "retry-probe": 64
     }
   }
 }

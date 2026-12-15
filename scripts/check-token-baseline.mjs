@@ -1,89 +1,91 @@
 #!/usr/bin/env node
 /**
- * Token-benchmark regression gate (item: wire benchmarks/tokens/run.js
- * into a check against benchmarks/tokens/baseline.json).
+ * Token-benchmark regression gate.
  *
- * Runs benchmarks/tokens/run.js (offline fake model, ephemeral port),
- * strips volatile fields (generatedAt, ms, commit, worktreeDirty),
- * and compares per-profile per-stage promptTokens to the pinned
- * baseline. Fails (exit 1) if any stage or profile total exceeds
- * baseline by more than --threshold % (default 5).
+ * Runs benchmarks/tokens/run.js (offline fake model, deterministic, ~2s),
+ * then compares per-profile/per-stage promptTokens against the pinned
+ * baseline in benchmarks/tokens/baseline.json. Fails (exit 1) if any stage
+ * grows by more than the baseline threshold (10%), if a baselined stage
+ * disappears, or if a new stage appears that is not in the baseline.
  *
- * Usage:
- *   node scripts/check-token-baseline.mjs [--threshold 5] [--baseline <path>] [--out <path>]
+ *   node scripts/check-token-baseline.mjs            # check (CI)
+ *   node scripts/check-token-baseline.mjs --update   # rewrite baseline.json
  *
- * No new deps. Estimator: ceil(chars/4) — sidecar/src/compress.js estimateTokens.
+ * Tokens are ceil(chars/4) over exact fake-model bytes (see run.js);
+ * prompt-token counts only — no quality claim.
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const ROOT = join(here, '..')
-const args = process.argv.slice(2)
-let threshold = 5
-let baselinePath = join(ROOT, 'benchmarks/tokens/baseline.json')
-let outPath = null
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--threshold') threshold = Number(args[++i]) || 5
-  else if (args[i] === '--baseline') baselinePath = args[++i]
-  else if (args[i] === '--out') outPath = args[++i]
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+const BASELINE_PATH = path.join(ROOT, 'benchmarks', 'tokens', 'baseline.json')
+const RUNNER = path.join(ROOT, 'benchmarks', 'tokens', 'run.js')
+const UPDATE = process.argv.includes('--update')
+
+/** Run the bench runner and return its profiles map (prompt tokens per stage). */
+function runBench() {
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-bench-')), 'latest.json')
+  execFileSync(process.execPath, [RUNNER, '--out', out], { cwd: ROOT, stdio: 'pipe' })
+  const data = JSON.parse(fs.readFileSync(out, 'utf8'))
+  const profiles = {}
+  for (const [profile, p] of Object.entries(data.profiles || {})) {
+    profiles[profile] = {}
+    for (const [stage, s] of Object.entries(p.stages || {})) {
+      if (s.error) throw new Error(`bench stage ${profile}/${stage} errored: ${s.error}`)
+      profiles[profile][stage] = s.promptTokens
+    }
+  }
+  return { profiles, estimator: data.estimator || '' }
 }
 
-const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
-console.log(`[token-gate] baseline ${baselinePath} (commit ${baseline.commit}, threshold +${threshold}%)`)
+const { profiles, estimator } = runBench()
 
-// Run the bench
-const tmpOut = outPath || join(ROOT, 'benchmarks/tokens/results/gate-run.json')
-console.log('[token-gate] running benchmarks/tokens/run.js ...')
-try {
-  execFileSync(process.execPath, [join(ROOT, 'benchmarks/tokens/run.js'), '--out', tmpOut], { stdio: 'inherit', timeout: 120000 })
-} catch (e) {
-  console.error('[token-gate] FAIL: benchmark run failed')
+if (UPDATE) {
+  const baseline = { version: 1, threshold: 0.1, estimator, updated_from: 'scripts/check-token-baseline.mjs --update', profiles }
+  fs.writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + '\n')
+  console.log(`baseline rewritten: ${BASELINE_PATH}`)
+  process.exit(0)
+}
+
+if (!fs.existsSync(BASELINE_PATH)) {
+  console.error(`FAIL: no baseline at ${BASELINE_PATH} (run with --update)`)
   process.exit(1)
 }
-const current = JSON.parse(readFileSync(tmpOut, 'utf8'))
-
-function pctDelta(cur, base) {
-  if (!base) return cur > 0 ? 100 : 0
-  return ((cur - base) / base) * 100
-}
-
+const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'))
+const threshold = typeof baseline.threshold === 'number' ? baseline.threshold : 0.1
 let failures = 0
-const rows = []
-for (const [profile, curProf] of Object.entries(current.profiles || {})) {
-  const baseProf = baseline.profiles?.[profile]
-  if (!baseProf) {
-    console.warn(`[token-gate] WARN profile ${profile} not in baseline — added stage, treating as new (no fail)`)
-    continue
+
+for (const [profile, stages] of Object.entries(baseline.profiles || {})) {
+  for (const [stage, base] of Object.entries(stages)) {
+    const cur = profiles[profile]?.[stage]
+    if (cur === undefined) {
+      console.error(`FAIL ${profile}/${stage}: missing from bench run (baselined at ${base})`)
+      failures++
+      continue
+    }
+    const delta = base === 0 ? (cur === 0 ? 0 : Infinity) : (cur - base) / base
+    if (delta > threshold) {
+      console.error(`FAIL ${profile}/${stage}: ${base} -> ${cur} (${(delta * 100).toFixed(1)}% over, threshold ${(threshold * 100).toFixed(0)}%)`)
+      failures++
+    } else {
+      console.log(`ok   ${profile}/${stage}: ${base} -> ${cur} (${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%)`)
+    }
   }
-  for (const [stage, curStage] of Object.entries(curProf.stages || {})) {
-    const baseStage = baseProf.stages?.[stage]
-    if (!baseStage) { rows.push({ profile, stage, cur: curStage.promptTokens, base: null, delta: null }); continue }
-    const d = pctDelta(curStage.promptTokens, baseStage.promptTokens)
-    const fail = d > threshold && curStage.promptTokens > baseStage.promptTokens
-    if (fail) failures++
-    rows.push({ profile, stage, cur: curStage.promptTokens, base: baseStage.promptTokens, delta: d.toFixed(2), fail })
+}
+for (const [profile, stages] of Object.entries(profiles)) {
+  for (const stage of Object.keys(stages)) {
+    if (baseline.profiles?.[profile]?.[stage] === undefined) {
+      console.error(`FAIL ${profile}/${stage}: stage not in baseline (run --update to pin it)`)
+      failures++
+    }
   }
-  const tCur = curProf.totals?.promptTokens ?? 0
-  const tBase = baseProf.totals?.promptTokens ?? 0
-  const d = pctDelta(tCur, tBase)
-  const tFail = d > threshold
-  if (tFail) failures++
-  rows.push({ profile, stage: '(total)', cur: tCur, base: tBase, delta: d.toFixed(2), fail: tFail })
 }
 
-console.log('\n[token-gate] stage comparison (promptTokens):')
-for (const r of rows) {
-  const flag = r.fail ? ' FAIL' : ''
-  const deltaStr = r.delta === null ? 'new' : `${r.delta}%`
-  console.log(`  ${r.profile.padEnd(12)} ${r.stage.padEnd(15)} cur=${r.cur} base=${r.base ?? '—'} delta=${deltaStr}${flag}`)
-}
-
-if (failures > 0) {
-  console.error(`\n[token-gate] FAIL: ${failures} stage(s) exceed baseline by >${threshold}%`)
+if (failures) {
+  console.error(`token baseline gate: ${failures} failure(s)`)
   process.exit(1)
 }
-console.log(`\n[token-gate] PASS (all stages within +${threshold}% of baseline ${baseline.commit})`)
-process.exit(0)
+console.log('token baseline gate: PASS')

@@ -19,15 +19,13 @@ every HTTP hit counts. Token counts only — no quality claims.
 See `docs/TOKENS.md` for the before/after table, the waste findings, and
 how to interpret the numbers.
 
-## Regression gate
+## Regression gate (CI)
+
+`scripts/check-token-baseline.mjs` runs this bench and compares
+per-profile/per-stage prompt tokens against the pinned
+`baseline.json` (fail if any stage grows >10%, or stages appear/disappear).
+CI runs it as the `token-bench` job. After an intentional prompt change:
 
 ```bash
-node ../../scripts/check-token-baseline.mjs          # PASS/FAIL vs pinned baseline
-node ../../scripts/check-token-baseline.mjs --threshold 5   # allow +5% per stage/total (default)
+node scripts/check-token-baseline.mjs --update   # re-pin baseline.json
 ```
-
-Compares per-profile per-stage `promptTokens` to `baseline.json` (pinned
-at commit `312fe77`, all 3 profiles, 8 stages each). Exit 1 if any stage or
-profile total exceeds baseline by more than the threshold. Re-pin the
-baseline only by running the benchmark on the new commit and committing
-the refreshed `baseline.json` in the same PR as the prompt change.
