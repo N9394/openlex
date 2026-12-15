@@ -444,3 +444,46 @@ test('plan approve/decide/update/run need the token', async () => {
   const bogusRun = await post('/api/plans/run', { id: 'no-plan-pin' }, auth)
   assert.strictEqual(bogusRun.status, 400, JSON.stringify(bogusRun.json))
 })
+
+test('panel run/export need the token (item137a pin)', async () => {
+  // POST /api/panel/run streams over SSE and executes the model (panels
+  // spawn the local server, then write activity + session records);
+  // POST /api/panel/export writes a report file (panel.js exportPanel).
+  // Both sit behind only the global POST gate (server.js:405). Neg-only
+  // pin: valid-token happy controls are deliberately absent — a valid
+  // run execs the model and a valid export writes a file.
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const walk = (dir, pre = '') => {
+    const abs = path.join(DATA, dir)
+    if (!fs.existsSync(abs)) return []
+    return fs.readdirSync(abs, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(path.join(dir, e.name), `${pre}${e.name}/`) : [`${pre}${e.name}`]).sort()
+  }
+  const oracle = async () => ({
+    panels: (await getJson('/api/panels')).json.panels.map((p) => p.id),
+    activity: (await getJson('/api/activity?limit=100')).json.activity.map((a) => a.rid),
+    sessions: (await getJson('/api/sessions')).json.sessions.map((s) => s.id),
+    files: { panels: walk('panels'), activity: walk('activity'), sessions: walk('sessions') },
+  })
+  const before = await oracle()
+  for (const headers of [{}, wrong]) {
+    const run = await fetch(`${base}/api/panel/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ question: 'pin137a question' }),
+    })
+    assert.strictEqual(run.status, 401, 'panel/run refused')
+    assert.ok(!(run.headers.get('content-type') || '').includes('text/event-stream'), 'panel/run refusal is JSON, not SSE')
+    assert.strictEqual((await run.json().catch(() => null))?.error, 'hub token required', 'refusal is the global POST gate')
+    const exp = await post('/api/panel/export', { id: 'bogus137a', format: 'md' }, headers)
+    assert.strictEqual(exp.status, 401, JSON.stringify(exp.json))
+    assert.strictEqual(exp.json.error, 'hub token required')
+  }
+  assert.deepStrictEqual(await oracle(), before, 'refused panel writes changed no store')
+  // Past-gate discriminator without writes: valid-token export of a bogus
+  // panel id throws in panel.get before any file is saved -> 400 JSON.
+  const auth = { Authorization: `Bearer ${token}` }
+  const bogus = await post('/api/panel/export', { id: 'bogus137a', format: 'md' }, auth)
+  assert.strictEqual(bogus.status, 400, JSON.stringify(bogus.json))
+  assert.deepStrictEqual(await oracle(), before, 'bogus-id export wrote nothing')
+})
