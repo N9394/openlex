@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Plus, ShieldCheck, X } from 'lucide-react'
 import { engine } from '../lib/commands'
 import { friendly } from '../lib/turn'
+import { scrollToElement } from '../lib/motion'
 
 export interface CheckFinding { key: string; kind: string; group: string; start: number; end: number; on: boolean; confidence: number; source: string }
 export interface CheckItem { id: string; name: string; chars: number; truncated: boolean; detection?: 'model' | 'basic'; text: string; findings: CheckFinding[] }
@@ -90,7 +91,7 @@ export default function RedactionCheck({ review, onDone }: { review: CheckReview
   useEffect(() => {
     if (!focus) return
     const el = textRef.current?.querySelector('[data-focus="1"]') as HTMLElement | null
-    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    scrollToElement(el, { block: 'center' })
   }, [focus, item])
 
   const jump = (x: CheckEntry) => {
