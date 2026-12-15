@@ -80,7 +80,8 @@ const BUILTIN = {
   get_document_map: 'allow',
   get_range_text: 'allow',
   get_clause_analysis: 'allow',
-  remember: 'allow',
+  // Remembers a fact in the agent's own memory folder (the lawyer's notes) — asked first.
+  remember: 'ask',
   recall: 'allow',
   risk_scorecard: 'allow', // only shows a card in the front end
   run_playbook: 'allow', // reads a playbook file and matches it against the document
