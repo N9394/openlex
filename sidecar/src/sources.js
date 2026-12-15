@@ -194,7 +194,11 @@ const adapters = {
     }
     const hits = await lib.search(vars.query, { limit: vars.limit * 3 })
     return (hits || []).filter((h) => h.path && path.resolve(h.path).startsWith(dir + path.sep)).slice(0, vars.limit).map((h, i) => ({
-      source: name, kind: s.kind || 'firm', id: `${h.path}#${h.chunk ?? i}`, title: h.title || path.basename(h.path),
+      // id is source-scoped basename + chunk, never the raw hit path: an
+      // absolute path in id would carry matter-identifying folder names into
+      // any consumer surfacing results[] verbatim (item126b). Same basename
+      // discipline as title/citation below.
+      source: name, kind: s.kind || 'firm', id: `${name}-${path.basename(h.path)}#${h.chunk ?? i}`, title: h.title || path.basename(h.path),
       text: String(h.text || '').slice(0, MAX_TEXT), citation: path.basename(h.path), url: null, date: null, jurisdiction: null,
     }))
   },
