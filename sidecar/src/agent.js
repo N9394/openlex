@@ -701,7 +701,11 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
           const { text: delegated } = compressToolOutput('delegate_task', call.args, delegateResult.content || '')
           output = `[Delegated task result]: ${delegated}`
         } catch (err) {
-          output = `[Delegation failed: ${err.message}]`
+          const status = err && Number.isFinite(err.status) ? err.status : null
+          const code = err && typeof err.code === 'string' ? err.code.trim() : ''
+          const msg = String(err && err.message || '')
+          const label = status ? `HTTP ${status}` : ((code && /^[A-Z0-9_]{2,32}$/.test(code)) ? code : (/ECONNREFUSED|ENOTFOUND|fetch failed|EAI_AGAIN|ETIMEDOUT|ECONNRESET|socket hang up/i.test(msg) ? 'network unavailable' : ((err && err.name && err.name !== 'Error') ? String(err.name) : 'request failed')))
+          output = `[Delegation failed: ${label}]`
         }
       }
       // Handle compress_context: compress the current tool history
