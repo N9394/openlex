@@ -42,6 +42,18 @@ const PLUGIN_VERSION = (() => {
 const UPDATES_DIR = path.join(DATA_DIR, 'updates')
 fs.mkdirSync(UPDATES_DIR, { recursive: true })
 
+function safeJoin(base, name) {
+  const raw = String(name ?? '')
+  const baseName = path.basename(raw)
+  if (!raw || !baseName || baseName === '.' || baseName === '..' || baseName !== raw || raw.includes('\0') || raw.includes('/') || raw.includes('\\')) {
+    throw new Error(`unsafe filename: ${JSON.stringify(raw)}`)
+  }
+  const dest = path.resolve(base, baseName)
+  const root = path.resolve(base) + path.sep
+  if (!dest.startsWith(root)) throw new Error(`unsafe filename escapes directory: ${JSON.stringify(raw)}`)
+  return dest
+}
+
 function licenseBase() {
   if (!LICENSE_URL) throw new Error('community build: no update server configured')
   const u = new URL(LICENSE_URL)
@@ -206,13 +218,13 @@ class Updater {
      if (!token) throw new Error('no token — cannot download update')
     const manifest = await fetchJson(`${licenseBase()}/api/app/update/plugin-${platformKey()}`, token)
     const artifactName = manifest.filename
-    if (!artifactName || !/\.zip$/.test(artifactName)) throw new Error('manifest has no valid payload filename')
-
-    const artifactPath = path.join(UPDATES_DIR, artifactName)
+    if (!artifactName || !/\.zip$/.test(String(artifactName))) throw new Error('manifest has no valid payload filename')
+    const artifactPath = safeJoin(UPDATES_DIR, artifactName)
+    const safeArtifactName = path.basename(String(artifactName))
     // Sweep old payloads so the updates dir doesn't grow unbounded.
     for (const f of fs.readdirSync(UPDATES_DIR)) {
-      if (f === artifactName || f === artifactName + '.partial') continue
-      if (f.endsWith('.zip')) { try { fs.unlinkSync(path.join(UPDATES_DIR, f)) } catch {} }
+      if (f === safeArtifactName || f === safeArtifactName + '.partial') continue
+      if (f.endsWith('.zip')) { try { fs.unlinkSync(safeJoin(UPDATES_DIR, f)) } catch {} }
     }
 
     if (fs.existsSync(artifactPath)) {
@@ -228,7 +240,7 @@ class Updater {
 
     const { downloadFile } = require('./downloads')
     let lastPct = -1
-    await downloadFile(`${licenseBase()}/api/app/update/plugin/${artifactName}`, artifactPath, {
+    await downloadFile(`${licenseBase()}/api/app/update/plugin/${encodeURIComponent(safeArtifactName)}`, artifactPath, {
       token,
       expectedSha256: manifest.sha256,
       onProgress: (e) => {
@@ -304,4 +316,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip }
+module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin }

@@ -157,6 +157,47 @@ const test = async (name, fn) => {
     console.log('      (extract verified; full swap tested against running sidecar)')
   })
 
+  await test('download rejects path-traversal filename from manifest (containment)', async () => {
+    const { safeJoin } = require('../src/update')
+    const base = path.join(tmp, 'updates')
+    // direct containment check
+    assert.throws(() => safeJoin(base, '../evil.zip'), /unsafe filename/)
+    assert.throws(() => safeJoin(base, '..\\\\evil.zip'), /unsafe filename/)
+    assert.throws(() => safeJoin(base, '/tmp/evil.zip'), /unsafe filename/)
+    assert.throws(() => safeJoin(base, 'foo/bar.zip'), /unsafe filename/)
+    assert.throws(() => safeJoin(base, ''), /unsafe filename/)
+    // legitimate name works
+    const ok = safeJoin(base, `lexvault-word-plugin-${KEY}-0.9.9.zip`)
+    assert.strictEqual(path.basename(ok), `lexvault-word-plugin-${KEY}-0.9.9.zip`)
+    assert.ok(ok.startsWith(path.resolve(base) + path.sep))
+  })
+
+  await test('download refuses manifest filename that escapes updates dir', async () => {
+    const badServer = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://localhost')
+      if (u.pathname === `/api/app/update/plugin-${KEY}`) {
+        if (req.headers.authorization !== `Bearer ${GOOD_TOKEN}`) { res.writeHead(401); return res.end('{}') }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        return res.end(JSON.stringify({ ...MANIFEST, filename: '../escaped-update.zip' }))
+      }
+      res.writeHead(404); res.end('nope')
+    })
+    await new Promise((r) => badServer.listen(0, '127.0.0.1', r))
+    const badPort = badServer.address().port
+    const prev = process.env.LEXVAULT_LICENSE_URL
+    process.env.LEXVAULT_LICENSE_URL = `http://127.0.0.1:${badPort}/api/app/license`
+    try {
+      const u = new Updater({})
+      const outside = path.join(tmp, 'escaped-update.zip')
+      try { fs.unlinkSync(outside) } catch {}
+      await assert.rejects(() => u.download(), /unsafe filename/)
+      assert.ok(!fs.existsSync(outside), 'must not write outside updates dir')
+    } finally {
+      process.env.LEXVAULT_LICENSE_URL = prev
+      badServer.close()
+    }
+  })
+
   server.close()
   fs.rmSync(tmp, { recursive: true, force: true })
   console.log(`\n${passed} passed, ${failed} failed`)
