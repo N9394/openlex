@@ -351,6 +351,10 @@ const safeBase = (f) => path.basename(f).replace(/\.[^.]+$/, '').replace(/[^\p{L
  * @returns {{ analyses: object[], files: string[], stats: object, summary: string }}
  */
 async function runAnalyse(o = {}) {
+  // The analysis knows its matter: establish the policy context here when
+  // the caller forgot to wrap, so the call is judged by this matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(o.matterId || null, () => runAnalyse(o))
   const inputs = []
   // Documents attached in a chat (attachments.js): read once, referred to by id.
   for (const a of Array.isArray(o.attachments) ? require('./attachments').load(o.attachments) : []) inputs.push({ name: a.name, text: a.text, meta: a.meta })

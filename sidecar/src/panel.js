@@ -244,6 +244,10 @@ function promptFor(mode, step) {
  * → agent ctx, signal, onEvent, concurrency }.
  */
 async function run(opts = {}) {
+  // The panel knows its matter: establish the policy context here when the
+  // caller forgot to wrap, so members are judged by this matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(opts.matterId || null, () => run(opts))
   const { mode = 'debate', question = '', matterId = null, signal = null } = opts
   const onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : () => {}
   const st = settings()

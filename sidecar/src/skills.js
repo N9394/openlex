@@ -197,6 +197,12 @@ function keywordScore(skill, message) {
  * policy allows it; falls back to keywords on any failure.
  */
 async function suggest(message, { useDecider = true, threshold = 0.6 } = {}) {
+  // suggest() knows no matter itself: the chat route wraps with the real
+  // matter before calling. An unwrapped caller (GET /api/skills/suggest)
+  // gets an explicit no-matter context here, so the decider/keyword choice
+  // is judged by the configured default rule instead of failing closed.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(null, () => suggest(message, { useDecider, threshold }))
   const skills = list().filter((s) => !s.error)
   if (!skills.length || !String(message || '').trim()) return null
   const decide = require('./decide')

@@ -122,6 +122,11 @@ function runCommand(h, ev) {
 }
 
 async function runDecide(h, ev) {
+  // The hook event may carry the matter that produced it; establish that
+  // context here when the caller (the agent loop usually wraps) did not,
+  // so a cloud decider is judged by the matter's rule, not the default.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(ev.matterId || null, () => runDecide(h, ev))
   const decide = require('./decide')
   if (!decide.loadConfig()) return { skipped: 'no decision model configured' }
   const r = await decide.systemOne({ state: String(ev.text || ev.tool || ev.host || ev.workflow || ''), questions: { q: { type: 'noul', instructions: String(h.question) } } })
