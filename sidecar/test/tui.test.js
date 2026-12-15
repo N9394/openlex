@@ -88,6 +88,7 @@ const engine = http.createServer((req, res) => {
       case 'POST /api/matters/update': { const m = state.matters.find((x) => x.id === body.id); Object.assign(m, body.patch); return json({ ok: true, matter: m }) }
       case 'POST /api/matters/policy': { const m = state.matters.find((x) => x.id === body.id); m.policy = body.rule; return json({ ok: true, matter: m }) }
       case 'GET /api/activity': return json({ activity: state.activity || [] })
+      case 'GET /api/saved': return json({ items: state.savedItems || [] })
       case 'GET /api/record': {
         const qs = new URL(req.url, 'http://x').searchParams
         state.recordQueries = [...(state.recordQueries || []), qs.toString()]
@@ -1407,6 +1408,87 @@ test('every command is in a menu (Ctrl+K) and the examples suit the folder', asy
   const lines = mt.emptyLines({ folder: true, folderShort: '~/Clients/Alpine' }).map((l) => l.segs.map((s) => s.t).join(''))
   assert.match(lines[0], /Ask about the documents in ~\/Clients\/Alpine/)
   assert.ok(lines.some((l) => /Try:/.test(l)))
+})
+
+test('empty states: status + hint + next action, and honest key hints (P2-2)', async () => {
+  const mt = await import('../tui/matter.mjs')
+  // Unit: the empty conversation offers examples and says what to do next,
+  // and every line fits the 80-column screen.
+  for (const args of [{}, { folder: true, folderShort: '~/Clients/Alpine' }, { matter: true }]) {
+    const lines = mt.emptyLines(args).map((l) => l.segs.map((s) => s.t).join(''))
+    const joined = flat(lines.join('\n'))
+    assert.match(joined, /Try:/)
+    assert.match(joined, /Type below and press Enter/)
+    assert.match(joined, /drag a file here/)
+    assert.match(joined, /\? shows help/)
+    for (const l of lines) assert.ok(l.length <= 78, `empty-conversation line fits 80 cols: "${l}"`)
+  }
+  // The based-on and documents empty sentences live mid-component (reached
+  // only with an answer/matter in hand), so pin the source copy here; the
+  // /saved empty state below is driven live.
+  const matterSrc = fs.readFileSync(path.join(__dirname, '..', 'tui/matter.mjs'), 'utf8')
+  assert.match(matterSrc, /Nothing to base it on yet: no law or document passages were used\. Ask about a document or the law/)
+  assert.match(matterSrc, /No documents yet\. Press Esc, then choose "Add documents" to attach files OpenLex can read\./)
+  const savedMatters = state.matters
+  prefs({ setupDone: true })
+  state.matters = []; state.activity = []; state.record = []
+  try {
+    const r = show(h(App))
+    let f = await waitFor(r, 'No matters yet')
+    assert.match(flat(f), /No matters yet\. Press N to create your first matter, or press Q to ask a quick question without one\./)
+    capture('home empty (P2-2)', f)
+    await press(r, '/', 'zzz')
+    f = await waitFor(r, 'No matter matches')
+    assert.match(flat(f), /No matter matches "zzz"\. Press Esc to clear the filter\./)
+    await press(r, 'esc')
+    await press(r, 'q')
+    // The quick conversation may already hold answers from earlier tests in
+    // this process (module-level state), so the empty chat itself is pinned
+    // by the emptyLines unit assertions above; here the field just needs to
+    // be ready for the command legs below.
+    f = await waitFor(r, 'Type your question')
+    r.unmount()
+  } finally {
+    state.matters = savedMatters
+  }
+  // Activity and record, opened from the quick chat with empty histories.
+  const savedActivity = state.activity; const savedRecord = state.record; const savedItems = state.savedItems
+  prefs({ setupDone: true })
+  state.matters = savedMatters; state.activity = []; state.record = []; state.savedItems = []
+  const r = show(h(App))
+  try {
+    await waitFor(r, 'Your matters')
+    await press(r, 'q')
+    await waitFor(r, 'Type your question')
+    await press(r, '/activity', 'enter')
+    let f = await waitFor(r, 'Nothing yet')
+    // neutral wording: this leg runs in a quick question, not a matter
+    assert.match(flat(f), /Nothing yet\. Each question and larger task is listed here:/)
+    assert.match(flat(f), /Ask a question or start a task and it appears here\./)
+    assert.ok(!/choose a request/.test(f), 'no list-navigation hint on an empty activity list')
+    capture('activity empty (P2-2)', f)
+    await press(r, 'esc')
+    await waitFor(r, 'Type your question')
+    await press(r, '/record', 'enter')
+    f = await waitFor(r, 'Nothing recorded yet')
+    assert.match(flat(f), /Ask a question or start a task and it is recorded here\./)
+    assert.ok(!/↑↓ choose/.test(f), 'no list-navigation hint on an empty record')
+    assert.match(flat(f), /l only sent outside/)
+    capture('record empty (P2-2)', f)
+    await press(r, 'l')
+    f = await waitFor(r, 'Nothing left this computer')
+    assert.match(flat(f), /Press l to show everything, or ask a question and the record fills in here\./)
+    capture('record left-only empty (P2-2)', f)
+    await press(r, 'esc')
+    await waitFor(r, 'Type your question')
+    await press(r, '/saved', 'enter')
+    f = await waitFor(r, 'Nothing saved with this quick question yet')
+    assert.match(flat(f), /Once you have an answer, \/save keeps it here\./)
+    capture('saved empty (P2-2)', f)
+  } finally {
+    state.activity = savedActivity; state.record = savedRecord; state.savedItems = savedItems
+    try { r.unmount() } catch { /* already gone */ }
+  }
 })
 
 test('keys: Esc never quits; Ctrl+C stops a running answer, then twice quits (with a hint)', async () => {
