@@ -116,13 +116,16 @@ test("FolderCheck choose-path shows new folder decision after inspect (regressio
   await press(r, "3");
   await waitFor(r, "Which folder should OpenLex work in?");
 
-  // Type the chosen path and submit.
+  // Type the chosen path and submit. Synchronise on the field actually
+  // showing the typed path, not a fixed sleep: under CI load the 60ms below
+  // could elapse before Ink processes the input, and Enter then submits the
+  // still-empty field (cleanPath('') returns early, replace() never fires).
   r.stdin.write(chosen);
-  await sleep(60);
+  await waitFor(r, "ClientDocs");
   await press(r, "\r");
 
   // The inspect should have triggered replace() with the new folder info.
-  const until = Date.now() + 3000;
+  const until = Date.now() + 10000;
   while (!replaced && Date.now() < until) await sleep(30);
   assert.ok(replaced, "replace() should be called after inspect");
   assert.equal(replaced.screen, "folderCheck");
