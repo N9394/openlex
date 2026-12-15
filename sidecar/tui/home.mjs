@@ -59,14 +59,14 @@ export function Home({ note = null }) {
   const keys = filter !== null ? `type to filter ${sym.sep} ↑↓ move ${sym.sep} Enter open ${sym.sep} Esc clear the filter` : `Enter open ${sym.sep} N new matter ${sym.sep} Q quick question ${sym.sep} / filter ${sym.sep} ? help`
   const empty = matters && !matters.length
   return html`<${Frame} title="Your matters" status=${ctx.status()} keys=${keys} noBack=${filter === null}>
-    ${!ready ? html`<${Note} kind="warn">The AI is not set up yet. Choose Settings → Which AI.<//>` : null}
+    ${!ready ? html`<${Note} kind="warn">The AI is not set up yet. Choose Settings ${sym.crumb} Which AI.<//>` : null}
     ${note ? html`<${Note} kind=${note.kind}>${note.text}<//>` : null}
     ${error ? html`<${Note} kind="bad">${error}<//>` : null}
     ${ctx.folder ? html`<${Text} wrap="truncate-end"><${Text} dimColor>Working in <//>${fitPath(ctx.folder.short, Math.max(cols - 46, 16))}${ctx.folder.documents ? html`<${Text} dimColor>  ${sym.sep}  ${ctx.folder.documents} document${ctx.folder.documents === 1 ? '' : 's'} OpenLex can read<//>` : null}<//>` : null}
     ${matters === null
       ? html`<${Spinner} label="Loading your matters…" />`
       : html`<${Box} flexDirection="column" marginTop=${ready && !note && !ctx.folder ? 0 : 1}>
-          ${empty ? html`<${Box} marginBottom=${1}><${Text}>No matters yet. Press <${Text} bold color=${color.accent}>N<//> to create your first matter${ctx.folder ? ' — or press ' : ', or press '}<${Text} bold color=${color.accent}>Q<//>${ctx.folder ? ' to ask about this folder now' : ' to ask a quick question without one'}.<//><//>` : null}
+          ${empty ? html`<${Box} marginBottom=${1}><${Text}>No matters yet. Press <${Text} bold color=${color.accent}>N<//> to create your first matter${ctx.folder ? ` ${sym.sep} or press ` : ', or press '}<${Text} bold color=${color.accent}>Q<//>${ctx.folder ? ' to ask about this folder now' : ' to ask a quick question without one'}.<//><//>` : null}
           ${filter !== null ? html`<${TextField} value=${filter} onChange=${setFilter} onSubmit=${() => list[0] && choose({ value: list[0].id })} prefix="/ " noHelp placeholder="part of a matter or client name" />` : null}
           ${filter !== null && !list.length ? html`<${Text} dimColor>No matter matches "${filter}". Press Esc to clear the filter.<//>` : null}
           <${Menu} items=${items} onSelect=${choose} maxVisible=${10} isActive=${filter === null || list.length > 0} />
