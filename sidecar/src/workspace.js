@@ -245,10 +245,15 @@ function shellFeatures() {
 }
 
 /**
- * Validate a command against layers 1–3. Returns { bin, args } or throws
- * with a message the model can act on.
+ * Layers 1–2 of the command check (see runBash), without the filesystem:
+ * no shell syntax, an allowlisted program, no dangerous options. Returns
+ * { name, argv, args, pathArgs } — argv as written, args as to run (git/cp
+ * rewrites applied), pathArgs still to be containment-checked. The
+ * permissions layer matches run_bash patterns against this argv, so a
+ * pattern never covers a command refused here (chained shell, `git -c …`,
+ * `git push`, …): the runner refuses those whatever was allowed.
  */
-function checkCommand(command) {
+function parseCommand(command) {
   const cmd = String(command || '').trim()
   if (!cmd) throw new Error('empty command')
   if (/[;|&`$(){}<>\n\r\\]/.test(cmd)) throw new Error('shell syntax (; | & ` $ ( ) { } < > \\ newlines) is not allowed — one plain command, or use the file tools')
@@ -296,6 +301,15 @@ function checkCommand(command) {
     if (args.some((a) => /^-[a-zA-Z]*[fR]/.test(a) && a !== '-R' && a !== '-r')) throw new Error(`${name} -f is not allowed`)
     args = ['-n', ...args] // never overwrite an existing file
   }
+  return { name, argv, args, pathArgs }
+}
+
+/**
+ * Validate a command against layers 1–3. Returns { bin, args } or throws
+ * with a message the model can act on.
+ */
+function checkCommand(command) {
+  const { name, args, pathArgs } = parseCommand(command)
   for (const a of pathArgs) resolve(a) // throws if outside (after symlinks)
   let bin = null
   for (const d of BIN_DIRS) { const p = path.join(d, name); if (fs.existsSync(p)) { bin = p; break } }
@@ -347,4 +361,4 @@ function runBash(command, maxChars = 8000, timeoutMs = 10000) {
   })
 }
 
-module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, sandboxFor, versions, restoreVersion, DEFAULT_BASE }
+module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, DEFAULT_BASE }

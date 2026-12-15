@@ -10,7 +10,9 @@
  *   2. ask rules of the firm                   → asked, "always" not offered
  *   3. allow rules: firm, user, this matter    → allowed
  *   4. ask rules of the user                   → asked
- *   5. built-in defaults (BUILTIN below)       → allow (read-only) or ask
+ *   5. built-in defaults (BUILTIN below)       → allow (read-only, plus the
+ *      two defaults noted there: analyse_document writes its own reports
+ *      into the matter folder, remember writes the agent's own memory) or ask
  *
  * An "ask" is answered by the person at the front end that started the run
  * (Word pane, terminal app, `openlex ask` in a terminal): the engine sends
@@ -35,7 +37,15 @@
  * across folders), a host for web tools ("*.europa.eu" includes
  * europa.eu), the command for run_bash ("git *"), source names for
  * search_sources, and "server:tool" for connectors ("mcp:dms:*"; "mcp:*"
- * is every connector). "Always allow" answers are written to the user
+ * is every connector). For run_bash the argument is the command as argv:
+ * tokens match one to one ("*" inside a token globs that token), a trailing
+ * "*" covers the remaining tokens (zero or more, so "ls -la *" also covers
+ * a bare "ls -la"), and a command pattern never matches a command the parse
+ * layer refuses (shell syntax, `git -c`, non-read-only git subcommands,
+ * programs outside the allowlist; a whole-tool "run_bash"/"run_bash:*" rule
+ * is as written) — the runner refuses those whatever was allowed, and a deny
+ * pattern for one falls through to ask instead of firing. "Always allow"
+ * answers are written to the user
  * layer: everywhere → permissions.allow, this matter only →
  * permissions.matters[<id>].allow, this working folder only → a
  * path-scoped allow rule ("write_file:~/Clients/Alpine/**").
@@ -229,6 +239,30 @@ function matchPath(arg, subject) {
   return full.endsWith('/**') && globRe(full.slice(0, -3), '/').test(subject.abs)
 }
 
+/** Tokenise a command (or a run_bash pattern) into argv, the workspace way (quotes group, nothing expands). Null when it is not one argv. */
+function commandArgv(text) {
+  try { return require('./workspace').splitArgs(String(text || '')) } catch { return null }
+}
+
+/**
+ * Does a run_bash pattern cover this command? Both sides are argv: pattern
+ * tokens glob-match argv tokens one to one, except a trailing "*" (or "**")
+ * token, which covers the remaining tokens (zero or more). The command must
+ * first pass the workspace runner's parse layer (parseCommand), so neither
+ * "git status; rm …" nor "git -c …" is covered by "git *".
+ */
+function matchCommand(arg, value) {
+  const argv = commandArgv(value)
+  if (!argv || !argv.length) return false
+  const tokens = commandArgv(arg)
+  if (!tokens || !tokens.length) return false
+  try { require('./workspace').parseCommand(value) } catch { return false }
+  const trailing = tokens[tokens.length - 1] === '*' || tokens[tokens.length - 1] === '**'
+  const fixed = trailing ? tokens.slice(0, -1) : tokens
+  if (trailing ? argv.length < fixed.length : argv.length !== fixed.length) return false
+  return fixed.every((t, i) => globRe(t).test(argv[i]))
+}
+
 /** Does one pattern cover this tool call? */
 function matchPattern(pattern, tool, subject) {
   const s = String(pattern || '').trim()
@@ -245,14 +279,14 @@ function matchPattern(pattern, tool, subject) {
     return globRe(server).test(sv) && globRe(t).test(tv)
   }
   if (!globRe(name).test(tool)) return false
+  if (subject.type === 'command') {
+    // A bare "run_bash" (or "run_bash:*") is the whole-tool rule, as written.
+    if (arg === null || arg === '*' || arg === '**') return true
+    return matchCommand(arg, subject.value)
+  }
   if (arg === null || arg === '*' || arg === '**') return true
   if (subject.type === 'path') return matchPath(arg, subject)
   if (subject.type === 'host') return hostMatch(arg, subject.value)
-  if (subject.type === 'command') {
-    // "git *" also covers a bare "git".
-    if (arg.endsWith(' *') && subject.value === arg.slice(0, -2)) return true
-    return globRe(arg).test(subject.value)
-  }
   if (subject.type === 'list') return subject.value.length > 0 && subject.value.every((v) => arg.split(',').some((a) => globRe(a.trim()).test(v)))
   return false
 }
