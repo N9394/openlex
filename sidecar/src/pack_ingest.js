@@ -99,17 +99,35 @@ function verifySignature(manifest, unpackedDir) {
 
 function untar(packPath, destDir) {
   fs.mkdirSync(destDir, { recursive: true })
+  const describe = (label, r) => {
+    const why = r.error ? r.error.message : `exit ${r.status}`
+    const err = r.stderr ? r.stderr.toString().trim().slice(0, 300) : ''
+    return `${label}: ${why}${err ? ` (${err})` : ''}`
+  }
+  // Archive operands are passed relative to their directory on purpose:
+  // GNU tar reads an absolute Windows path (`C:\...`) as a remote host
+  // ('Cannot connect to C: resolve failed') because of the drive-letter
+  // colon, which failed every extraction on Windows/GNU-tar hosts even
+  // though zstd itself worked. `-C`/`-o` path arguments are unaffected.
+  const packDir = path.dirname(path.resolve(packPath))
+  const packFile = `./${path.basename(packPath)}`
   // Native zstd may or may not be available; tar with --zstd if it is
-  const r = spawnSync('tar', ['--zstd', '-xf', packPath, '-C', destDir], { stdio: 'pipe' })
+  const r = spawnSync('tar', ['--zstd', '-xf', packFile, '-C', destDir], { cwd: packDir, stdio: 'pipe' })
   if (r.status === 0) return
+  const attempts = [describe('tar --zstd', r)]
   // Fallback: `zstd -d` to a temporary .tar, then tar. Arguments only —
   // never a shell, so a file name cannot run commands.
   const tmpTar = path.join(destDir, '.openlex-pack.tar')
   try {
-    const z = spawnSync('zstd', ['-d', '-q', '-f', '-o', tmpTar, '--', packPath], { stdio: 'pipe' })
-    if (z.status === 0 && spawnSync('tar', ['-xf', tmpTar, '-C', destDir], { stdio: 'pipe' }).status === 0) return
+    const z = spawnSync('zstd', ['-d', '-q', '-f', '-o', tmpTar, '--', packFile], { cwd: packDir, stdio: 'pipe' })
+    attempts.push(describe('zstd -d', z))
+    if (z.status === 0) {
+      const t = spawnSync('tar', ['-xf', './.openlex-pack.tar'], { cwd: destDir, stdio: 'pipe' })
+      attempts.push(describe('tar -xf', t))
+      if (t.status === 0) return
+    }
   } finally { try { fs.rmSync(tmpTar, { force: true }) } catch { /* gone */ } }
-  throw new Error(`failed to extract ${packPath} (no zstd or tar in PATH?)`)
+  throw new Error(`failed to extract ${packPath} (no zstd or tar in PATH?): ${attempts.join('; ')}`)
 }
 
 // ── Local Qdrant calls ─────────────────────────────────────────────────────
