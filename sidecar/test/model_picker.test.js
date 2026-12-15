@@ -330,6 +330,34 @@ function call(port, method, p, body) {
   })
 }
 
+// Raw variant of call(): the caller controls the Authorization header
+// ('valid' | 'wrong' | 'none') and the response is never SSE-parsed, so
+// authz negatives can assert status + content-type (a gated pull must come
+// back as a 401 JSON refusal, not an event stream).
+function callRaw(port, method, p, body, auth) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {}
+  if (auth === 'valid') {
+    const tp = ENG_TOKENS.get(port)
+    if (tp) { try { headers.Authorization = `Bearer ${fs.readFileSync(tp, 'utf8').trim()}` } catch { /* no token */ } }
+  } else if (auth === 'wrong') {
+    headers.Authorization = `Bearer ${'0'.repeat(64)}`
+  }
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers }, (res) => {
+      let raw = ''
+      res.on('data', (c) => { raw += c })
+      res.on('end', () => {
+        let json = null
+        try { json = JSON.parse(raw) } catch { /* event-stream or empty */ }
+        resolve({ status: res.statusCode, contentType: res.headers['content-type'] || '', raw, json })
+      })
+    })
+    req.on('error', reject)
+    if (body) req.write(JSON.stringify(body))
+    req.end()
+  })
+}
+
 async function waitUp(port) {
   for (let i = 0; i < 100; i++) {
     try { const r = await call(port, 'GET', '/health'); if (r.status === 200) return } catch { /* not yet */ }
@@ -472,5 +500,87 @@ test('engine: the models on this computer — list, switch (Ollama at once, a GG
     assert.strictEqual((await call(eng.port, 'POST', '/api/local/remove', { id: 'ollama:llama3.2:3b' })).ok, true)
     assert.ok(seen.some((x) => x.method === 'DELETE' && x.url === '/api/delete' && x.body.model === 'llama3.2:3b'))
     assert.match((await call(eng.port, 'POST', '/api/local/use', { name: 'nothing-like-this' })).error, /no model called/)
+  } finally { eng.child.kill() }
+})
+
+// ── authz negatives: the mutating routes refuse unauthenticated POSTs ──
+// P7 (POST /api/spend/cap) and E10c (POST /api/local/use|remove|pull) are
+// covered only by the engine-wide POST hub-token gate (server.js). These
+// cases pin that gate per route: no credentials and a wrong Bearer both
+// get 401, and nothing mutates — the persisted cap, the GGUF canary, the
+// active-model state and the fake Ollama's call log are all unchanged.
+// Valid-token controls prove the same gate admits authorised calls:
+// spend/cap, local/use and local/remove here (fake stand-ins); a valid
+// pull stays pinned by the first engine test above (fake-Ollama SSE pull),
+// so it is not duplicated — the gate is route-uniform and cap/use/remove
+// valid controls already prove admission over it.
+test('engine: spend-cap and local/* refuse unauthenticated POSTs (401, no mutation)', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-authz-'))
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-authz-bin-'))
+  t.after(() => { for (const d of [dataDir, bin]) fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }) })
+  fs.mkdirSync(path.join(dataDir, 'models'), { recursive: true })
+  const canary = path.join(dataDir, 'models', 'Qwen3-8B-Q4_K_M.gguf')
+  const spare = path.join(dataDir, 'models', 'gemma-3-4b-it-Q4_K_M.gguf')
+  fs.writeFileSync(canary, Buffer.alloc(1024))
+  fs.writeFileSync(spare, Buffer.alloc(2048))
+  const marker = path.join(bin, 'started-with')
+  const env = { LEXVAULT_DATA_DIR: dataDir, OPENLEX_BIN_DIRS: bin, OLLAMA_HOST: base }
+  if (process.platform !== 'win32') {
+    const llama = path.join(bin, 'llama-server')
+    fs.writeFileSync(llama, FAKE_LLAMA)
+    fs.chmodSync(llama, 0o755)
+    env.OPENLEX_LLAMA_SERVER = llama
+    env.FAKE_LLAMA_MARKER = marker
+    env.LEXVAULT_LLM_URL = `http://127.0.0.1:${await freePort()}`
+  }
+  const settingsFile = path.join(dataDir, 'openlex.json')
+  const eng = startEngine(env)
+  try {
+    await waitUp(eng.port)
+    // Seed the cap through the authorised path, then snapshot persisted state.
+    assert.strictEqual((await call(eng.port, 'POST', '/api/spend/cap', { cap: 50 })).cap, 50)
+    const settingsBefore = fs.readFileSync(settingsFile)
+    assert.strictEqual(JSON.parse(settingsBefore).spending.cap, 50)
+
+    for (const auth of ['none', 'wrong']) {
+      const cap = await callRaw(eng.port, 'POST', '/api/spend/cap', { cap: 999 }, auth)
+      assert.deepStrictEqual([cap.status, cap.json && cap.json.error], [401, 'hub token required'], `spend/cap auth=${auth}`)
+      const use = await callRaw(eng.port, 'POST', '/api/local/use', { id: 'gguf:Qwen3-8B-Q4_K_M.gguf' }, auth)
+      assert.deepStrictEqual([use.status, use.json && use.json.error], [401, 'hub token required'], `local/use auth=${auth}`)
+      const rem = await callRaw(eng.port, 'POST', '/api/local/remove', { id: 'gguf:Qwen3-8B-Q4_K_M.gguf' }, auth)
+      assert.deepStrictEqual([rem.status, rem.json && rem.json.error], [401, 'hub token required'], `local/remove auth=${auth}`)
+      // Delta window tightly around the pull itself: the models-list read
+      // below legitimately queries Ollama, so a global delta would lie.
+      const seenPrePull = seen.length
+      const pull = await callRaw(eng.port, 'POST', '/api/local/pull', { model: 'qwen3:14b' }, auth)
+      assert.deepStrictEqual([pull.status, pull.json && pull.json.error], [401, 'hub token required'], `local/pull auth=${auth}`)
+      assert.match(pull.contentType, /application\/json/, `local/pull auth=${auth} refuses as JSON, not event-stream`)
+      assert.strictEqual(seen.length, seenPrePull, `refused pull auth=${auth} never reached Ollama`)
+    }
+
+    // Nothing mutated: cap (read-back + persisted file bytes), canary file,
+    // active-model state, fake-Ollama call log, llama-server spawn marker.
+    assert.strictEqual((await call(eng.port, 'GET', '/api/spend')).cap, 50)
+    assert.ok(fs.readFileSync(settingsFile).equals(settingsBefore), 'openlex.json spending section unchanged by refused POSTs')
+    assert.ok(fs.existsSync(canary) && fs.existsSync(spare), 'both GGUF canaries survive refused remove/use')
+    assert.ok(!fs.existsSync(path.join(dataDir, 'local-model.json')), 'no local-model.json written by refused use')
+    const modelsNow = await call(eng.port, 'GET', '/api/local/models')
+    assert.ok(!modelsNow.models.some((m) => m.active), 'no model became active')
+    assert.deepStrictEqual(fs.readdirSync(path.join(dataDir, 'models')).sort(), ['Qwen3-8B-Q4_K_M.gguf', 'gemma-3-4b-it-Q4_K_M.gguf'])
+    if (process.platform !== 'win32') assert.ok(!fs.existsSync(marker), 'refused use never spawned llama-server')
+
+    // Valid-token controls over the same gate.
+    const capOk = await callRaw(eng.port, 'POST', '/api/spend/cap', { cap: 75 }, 'valid')
+    assert.deepStrictEqual([capOk.status, capOk.json && capOk.json.cap], [200, 75])
+    if (process.platform !== 'win32') {
+      const useOk = await callRaw(eng.port, 'POST', '/api/local/use', { id: 'gguf:Qwen3-8B-Q4_K_M.gguf' }, 'valid')
+      assert.strictEqual(useOk.status, 200, useOk.raw)
+      assert.strictEqual(useOk.json.ok, true)
+      assert.strictEqual(fs.readFileSync(marker, 'utf8'), canary, 'authorised use started the stand-in with the canary')
+      const remOk = await callRaw(eng.port, 'POST', '/api/local/remove', { id: 'gguf:gemma-3-4b-it-Q4_K_M.gguf' }, 'valid')
+      assert.strictEqual(remOk.status, 200, remOk.raw)
+      assert.strictEqual(remOk.json.ok, true)
+      assert.ok(!fs.existsSync(spare) && fs.existsSync(canary), 'authorised remove deletes only its target')
+    }
   } finally { eng.child.kill() }
 })
