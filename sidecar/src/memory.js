@@ -43,10 +43,15 @@ function dbFor(docId) {
   return { file, state }
 }
 
+// Module-level registry so test teardown can drain open handles in one line
+// (Windows refuses rmSync on an open sqlite file — EBUSY). See closeAll().
+const _registry = new Set()
+
 class DocMemory {
   constructor(docId) {
     this.docId = docId
     this.sql = sqlite ? dbFor(docId) : dbFor(docId)
+    _registry.add(this)
   }
 
   addFact(entity, claim, section) {
@@ -102,7 +107,24 @@ class DocMemory {
   }
 
   close() {
-    if (sqlite && this.sql.close) this.sql.close()
+    _registry.delete(this)
+    if (sqlite && this.sql && this.sql.close) {
+      try { this.sql.close() } catch { /* already closed */ }
+      this.sql = null
+    } else {
+      // JSON fallback: drop the reference so closeAll() is idempotent.
+      this.sql = null
+    }
+  }
+}
+
+/**
+ * Close every open DocMemory instance. Defensive test-teardown drain: a
+ * leaked better-sqlite3 handle blocks rmSync on Windows (EBUSY). Idempotent.
+ */
+function closeAll() {
+  for (const mem of Array.from(_registry)) {
+    try { mem.close() } catch { /* best-effort drain */ }
   }
 }
 
@@ -131,4 +153,4 @@ function factsFor(docId) {
   return []
 }
 
-module.exports = { DocMemory, factsFor, DATA_DIR }
+module.exports = { DocMemory, factsFor, DATA_DIR, closeAll }
