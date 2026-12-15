@@ -43,9 +43,42 @@ const fake = http.createServer((req, res) => {
   })
 })
 
+let decideHits = 0
+const decideFake = http.createServer((req, res) => {
+  let raw = ''
+  req.on('data', (c) => { raw += c })
+  req.on('end', () => {
+    decideHits++
+    const body = JSON.parse(raw)
+    const answers = {}
+    for (const [id, q] of Object.entries(body.questions || {})) {
+      if (q.type === 'noul') answers[id] = { type: 'noul', noul: /tax/i.test(body.state || '') ? 0.88 : 0.05 }
+      else if (q.type === 'choice') {
+        const keys = Object.keys(q.criteria || {})
+        const choice = keys.includes('none') ? 'none' : keys[0]
+        answers[id] = { type: 'choice', choice, confidence: 0.9, probabilities: Object.fromEntries(keys.map((k) => [k, k === choice ? 0.9 : 0.05])) }
+      } else answers[id] = { type: q.type, score: 1 }
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ model: body.model, answers }))
+  })
+})
+
+/** Point a non-local decide config (https://decide.example.test) at the fake, counting fetches. */
+let fetchCalls = 0
+const realFetch = global.fetch
+function stubDecideFetch() {
+  fetchCalls = 0
+  global.fetch = (url, opts) => (String(url).startsWith('https://decide.example.test')
+    ? (fetchCalls++, realFetch(String(url).replace('https://decide.example.test', `http://127.0.0.1:${decideFake.address().port}`), opts))
+    : realFetch(url, opts))
+}
+function unstubFetch() { global.fetch = realFetch }
+
 let policy, matters, ord, priv, docA, docB
 test.before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
+  await new Promise((r) => decideFake.listen(0, '127.0.0.1', r))
   const settings = require('../src/providers/settings')
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-x', nativeTools: false } })
   settings.update({ active: 'openai' })
@@ -64,7 +97,7 @@ test.before(async () => {
   require('../src/library').addFolder(dir, ord.id)
   require('../src/library').addFolder(dir, priv.id)
 })
-test.after(() => { fake.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(() => { fake.close(); decideFake.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 
 /** Run fn, returning any error instead of throwing (entries handle model errors differently). */
 async function attempt(fn) {
@@ -157,6 +190,86 @@ test('workflows_docs.runTranslate unwrapped: ordinary reaches the model, privile
   before = hits
   await attempt(() => wfd.runTranslate({ matterId: priv.id, file: docA, target: 'en' }))
   assert.strictEqual(hits, before)
+})
+
+test('investigate.finish unwrapped: ordinary job matter reaches the model, privileged sends nothing', async () => {
+  const inv = require('../src/investigate')
+  const resultId = 'ivd_0123456789abcdef'
+  fs.mkdirSync(path.join(inv.DIR, 'docs'), { recursive: true })
+  fs.writeFileSync(path.join(inv.DIR, 'docs', `${resultId}.json`), JSON.stringify({
+    id: resultId, name: 'a.txt', file: docA, language: 'en', relevant: true, summary: 'A lease.',
+    findings: [{ id: 'F1', level: 'high', kind: 'risk', title: 'Term', detail: 'No end date.', quote: 'Clause two. Austrian law applies.', location: { text: 'Clause two' } }],
+    stats: { verified: 1, dropped: 0, lawSearches: 0 }, pages: 1, scan: null, readMode: 'full', attachmentId: null,
+  }))
+  const job = (matterId) => ({ id: 'batch_inv1', matterId, options: { question: 'What applies?' }, files: [{ name: 'a.txt', status: 'done', resultId }] })
+  let before = hits
+  await attempt(() => inv.finish(job(ord.id), undefined))
+  assert.ok(hits > before, 'investigation comparison reached the fake cloud')
+  before = hits
+  await attempt(() => inv.finish(job(priv.id), undefined))
+  assert.strictEqual(hits, before, 'privileged investigation sent nothing')
+})
+
+test('diligence.finish unwrapped: ordinary job matter reaches the model, privileged sends nothing', async () => {
+  const dil = require('../src/diligence')
+  const resultId = 'ddd_0123456789abcdef'
+  fs.mkdirSync(path.join(dil.DIR, 'docs'), { recursive: true })
+  fs.writeFileSync(path.join(dil.DIR, 'docs', `${resultId}.json`), JSON.stringify({
+    id: resultId, name: 'a.txt', docType: 'contract', summary: 'A contract.',
+    flags: [{ tier: 'standard', category: 'legal', title: 'X', why: 'Y', action: 'Z', quote: 'q', location: '' }],
+    row: {}, stats: {}, pages: 1,
+  }))
+  const job = (matterId) => ({ id: 'batch_dd1', matterId, options: { perspective: 'buyer', dealType: 'share_purchase' }, files: [{ name: 'a.txt', status: 'done', resultId }] })
+  let before = hits
+  await attempt(() => dil.finish(job(ord.id), undefined))
+  assert.ok(hits > before, 'diligence summary reached the fake cloud')
+  before = hits
+  await attempt(() => dil.finish(job(priv.id), undefined))
+  assert.strictEqual(hits, before, 'privileged diligence sent nothing')
+})
+
+test('hooks decide path: event matterId wraps — ordinary reaches the decider, privileged is blocked by its own rule', async () => {
+  const decide = require('../src/decide')
+  const hooks = require('../src/hooks')
+  fs.writeFileSync(path.join(DATA, 'openlex.json'), JSON.stringify({
+    hooks: { before_answer: [{ type: 'decide', question: 'Does this give tax advice?', threshold: 0.5, action: 'warn', message: 'Tax advice: route to the tax team.', onError: 'deny' }] },
+  }))
+  decide.saveConfig({ url: 'https://decide.example.test', model: 'jev-latest' })
+  policy.setRule(null, { mode: 'allow-list', providers: ['decide'] })
+  stubDecideFetch()
+  try {
+    const ok = await hooks.run('before_answer', { text: 'You can deduct the tax on…', matterId: ord.id })
+    assert.deepStrictEqual(ok.warnings, ['Tax advice: route to the tax team.'])
+    assert.strictEqual(fetchCalls, 1, 'ordinary event reached the decider')
+    const blocked = await hooks.run('before_answer', { text: 'You can deduct the tax on…', matterId: priv.id })
+    assert.strictEqual(fetchCalls, 1, 'privileged event sent nothing')
+    assert.strictEqual(blocked.decision, 'deny')
+    assert.match(blocked.reason, /privileged/, 'blocked by the matter rule the wrap established, not the no-context gate')
+  } finally {
+    unstubFetch()
+    decide.saveConfig(null)
+    policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
+    try { fs.rmSync(path.join(DATA, 'openlex.json')) } catch { /* already gone */ }
+  }
+})
+
+test('skills.suggest unwrapped: explicit no-matter wrap reaches a non-local decider exactly once', async () => {
+  const decide = require('../src/decide')
+  const skills = require('../src/skills')
+  decide.saveConfig({ url: 'https://decide.example.test', model: 'jev-latest' })
+  policy.setRule(null, { mode: 'allow-list', providers: ['openai', 'decide'] })
+  stubDecideFetch()
+  try {
+    const before = decideHits
+    const r = await skills.suggest('zzqq unrelated words')
+    assert.strictEqual(fetchCalls, 1, 'the decider was consulted (wrap established the default-rule context)')
+    assert.ok(decideHits > before)
+    assert.strictEqual(r, null, 'decider answered "none" — trusted')
+  } finally {
+    unstubFetch()
+    decide.saveConfig(null)
+    policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
+  }
 })
 
 test('panel.run unwrapped: ordinary matter reaches the model, privileged sends nothing', async () => {
