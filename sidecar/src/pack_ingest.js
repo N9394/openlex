@@ -509,5 +509,7 @@ async function dropStaleVersions(code, keepVersion) {
 
 module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions }
 
-// NOTE: This file is shared with the Electron App (product/electron/sidecars/
-// pack_ingest.js). Keep both in sync when changing ingest behavior.
+// NOTE: This file is shared with the Electron App (desktop/electron/sidecars/
+// pack_ingest.js and sidecar/src/pack_ingest.js). Keep both in sync when
+// changing ingest behavior — sidecar/test/pack_ingest_parity.test.js
+// asserts the two copies are byte-identical.
