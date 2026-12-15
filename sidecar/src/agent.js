@@ -319,6 +319,8 @@ async function thinkChat(messages, opts = {}) {
     reasoningChars: reasoning.join('').length,
     contentChars: res ? (res.content || '').length : 0,
     stop, err: err ? String(err.message || err) : '',
+    // Item64: the durable line stores the code/status, not the message text.
+    errCode: err ? (err.code || (Number.isFinite(err.status) ? `HTTP_${err.status}` : Number.isFinite(err.statusCode) ? `HTTP_${err.statusCode}` : err.name === 'AbortError' ? err.name : '')) : '',
   })
   try {
     const res = await chatWithReasoning(messages, {

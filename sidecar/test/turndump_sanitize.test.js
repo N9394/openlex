@@ -97,6 +97,19 @@ test('unit: logTurn toolArgs stores only the safe toolDetail form (item60)', () 
   assert.strictEqual(count(JSON.stringify(lines), 'CANARY60'), 0, 'canary must not persist via logTurn')
 })
 
+test('unit: logTurn err is bounded and the canary tail does not persist (item64)', () => {
+  const { logTurn, ERR_MAX_CHARS } = require('../src/turndump')
+  const before = turnText()
+  const canary = 'CANARY64-TAIL'
+  logTurn({ stop: 'error', err: 'provider failed ' + 'p'.repeat(4900) + canary })
+  logTurn({ stop: 'error', err: `provider failed ${canary}`, errCode: 'SPEND_CAP' })
+  const lines = turnText().slice(before.length).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  assert.strictEqual(lines.length, 2, 'both err lines landed')
+  assert.ok(lines.every((l) => l.err.length <= ERR_MAX_CHARS), 'err is clipped to the stated bound')
+  assert.strictEqual(lines[1].err, 'SPEND_CAP', 'code-only storage when a code is supplied')
+  assert.strictEqual(count(JSON.stringify(lines), canary), 0, 'err canary must not persist via logTurn')
+})
+
 async function runArm(queue, message, docText) {
   replies.length = 0; replies.push(...queue)
   requests.length = 0
