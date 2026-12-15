@@ -128,3 +128,35 @@ test('bundled playbooks load; a firm playbook with the same name wins', () => {
   assert.strictEqual(wf.loadPlaybook('nda').title, 'Our NDA standard')
   assert.throws(() => wf.loadPlaybook('does-not-exist'), /no playbook/)
 })
+
+// ── context budgeting: exact-paragraph dedupe (item 275 simulation) ────────
+test('dedupeParagraphs: removes verbatim-duplicate paragraphs, keeps first occurrence', () => {
+  const wf = require('../src/workflows')
+  const text = 'Alpha paragraph.\n\nBeta paragraph.\n\nAlpha paragraph.\n\nGamma paragraph.\n\nBeta paragraph.'
+  assert.strictEqual(wf.dedupeParagraphs(text), 'Alpha paragraph.\n\nBeta paragraph.\n\nGamma paragraph.')
+})
+
+test('dedupeParagraphs: no duplicates returns text unchanged (modulo trim/blank lines)', () => {
+  const wf = require('../src/workflows')
+  const text = 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.'
+  assert.strictEqual(wf.dedupeParagraphs(text), text)
+})
+
+test('dedupeParagraphs: trims paragraphs and drops empty ones', () => {
+  const wf = require('../src/workflows')
+  const text = '  A  \n\n\n\n  A  \n\n  B  '
+  assert.strictEqual(wf.dedupeParagraphs(text), 'A\n\nB')
+})
+
+test('dedupeParagraphs: whitespace-normalised comparison (trailing spaces do not defeat dedupe)', () => {
+  const wf = require('../src/workflows')
+  const text = 'Hello world.\n\nHello  world.'
+  assert.strictEqual(wf.dedupeParagraphs(text), 'Hello world.')
+})
+
+test('dedupeParagraphs: empty/null input returns empty string', () => {
+  const wf = require('../src/workflows')
+  assert.strictEqual(wf.dedupeParagraphs(''), '')
+  assert.strictEqual(wf.dedupeParagraphs(null), '')
+  assert.strictEqual(wf.dedupeParagraphs(undefined), '')
+})
