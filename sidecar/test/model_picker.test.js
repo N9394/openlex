@@ -426,6 +426,20 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'nope' })).status, 400)
     assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=local')).notice, null)
 
+    // Item62: a corrupt providers.json surfaces unreadable:true on the
+    // route (defaults fallback, no crash); restoring the file clears it.
+    // (The spawned engine has its own data dir — corrupt ITS file.)
+    const provFile = path.join(dataDir, 'providers.json')
+    const savedProviders = fs.readFileSync(provFile, 'utf8')
+    fs.writeFileSync(provFile, '{corrupt json')
+    const pvCorrupt = await call(eng.port, 'GET', '/api/providers')
+    assert.strictEqual(pvCorrupt.unreadable, true)
+    assert.strictEqual(pvCorrupt.active, 'local', 'defaults fallback while unreadable')
+    fs.writeFileSync(provFile, savedProviders)
+    const pvRestored = await call(eng.port, 'GET', '/api/providers')
+    assert.strictEqual(pvRestored.active, 'local-server')
+    assert.ok(!('unreadable' in pvRestored), 'valid file carries no unreadable flag')
+
     // Spending meter: nothing spent yet, no limit.
     const sp = await call(eng.port, 'GET', '/api/spend')
     assert.deepStrictEqual([sp.total, sp.cap, sp.level, sp.currency], [0, null, 'ok', 'EUR'])
