@@ -30,6 +30,13 @@ const http = require('http')
 const crypto = require('crypto')
 const { URL } = require('url')
 
+// Bearer tokens must not cross the network in cleartext. Loopback http
+// never leaves this machine (local dev/tests), so it is exempt — the
+// same loopback-only exception sidecar/src/downloads.js makes.
+function isLoopbackHost(hostname) {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
+}
+
 async function fetchModel({
   server, token, variant, destDir, filename,
   expectedBytes, expectedSha256, onProgress = () => {},
@@ -55,7 +62,7 @@ async function fetchModel({
   }
 
   const url = new URL(`/api/app/model/${variant}`, server)
-  if (token && url.protocol !== 'https:') {
+  if (token && url.protocol !== 'https:' && !isLoopbackHost(url.hostname)) {
     throw new Error(`refusing to send Bearer token over non-HTTPS URL (${url.protocol}//${url.host})`)
   }
   let downloaded = 0
