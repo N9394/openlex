@@ -154,7 +154,8 @@ test('unwrapped run on a privileged matter grid: grid establishes its matter con
   const before = prompts.length
   const { stats } = await grid.run(g.id) // no withMatter: run() must establish the grid's own context
   assert.strictEqual(prompts.length, before, 'nothing reached the cloud provider')
-  assert.ok(stats.errors.length > 0 && /this matter is privileged/.test(stats.errors.join(' ')), JSON.stringify(stats.errors))
+  // Item135: the persisted cell/stats error is a label, not the policy message — the refusal surfaces as its POLICY_BLOCKED code.
+  assert.ok(stats.errors.length > 0 && /POLICY_BLOCKED/.test(stats.errors.join(' ')), JSON.stringify(stats.errors))
 })
 
 test('export: xlsx (grid + sources sheet) and csv in the matter folder', async () => {
