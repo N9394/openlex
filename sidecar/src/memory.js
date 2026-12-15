@@ -43,10 +43,13 @@ function dbFor(docId) {
   return { file, state }
 }
 
+const _open = new Set()
+
 class DocMemory {
   constructor(docId) {
     this.docId = docId
     this.sql = sqlite ? dbFor(docId) : dbFor(docId)
+    _open.add(this)
   }
 
   addFact(entity, claim, section) {
@@ -102,8 +105,14 @@ class DocMemory {
   }
 
   close() {
+    _open.delete(this)
     if (sqlite && this.sql.close) this.sql.close()
   }
+}
+
+/** Close every open store (best-effort). Used by tests/teardown to release sqlite handles. */
+function closeAll() {
+  for (const m of [..._open]) { try { m.close() } catch { /* best-effort */ } }
 }
 
 /**
@@ -131,4 +140,4 @@ function factsFor(docId) {
   return []
 }
 
-module.exports = { DocMemory, factsFor, DATA_DIR }
+module.exports = { DocMemory, factsFor, closeAll, DATA_DIR }
