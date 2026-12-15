@@ -499,10 +499,17 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
   const toolNames = () => staging().offered
 
   // 1. PLAN — a single LLM call that decides the tool path (or answers directly)
-  const planRes = await thinkChat([
-    { role: 'system', content: sysCtx('planning') },
-    { role: 'user', content: userMessage },
-  ], { maxTokens: 1200, phase: 'planning', signal: opts.signal, emit, toolNames: toolNames() })  // 600 was starved once thinking grew (shared max_tokens)
+  let planRes
+  try {
+    planRes = await thinkChat([
+      { role: 'system', content: sysCtx('planning') },
+      { role: 'user', content: userMessage },
+    ], { maxTokens: 1200, phase: 'planning', signal: opts.signal, emit, toolNames: toolNames() })  // 600 was starved once thinking grew (shared max_tokens)
+  } catch (err) {
+    console.warn('[agent] planning LLM failed:', err?.status ?? err?.code ?? err?.name ?? 'Error')
+    emit('step', { text: 'LLM temporarily unavailable — could not plan a response', kind: 'model_unavailable' })
+    return { text: 'The language model is temporarily unavailable. Please try again.', suggestions: [], log: [], streamed: false, evidence: [], sources: [] }
+  }
   if (aborted()) return stopEarly()
   if (planRes.reasoning.trim()) emit('reasoning', { text: showReasoning(planRes.reasoning), plan: true })
   // Visible plan card removed (0.1.65) — the plan line duplicated the
@@ -573,7 +580,15 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         // thinking:false — resume is bookkeeping, and a shorter generation
         // is more likely to complete on the unstable RDNA1 Vulkan backend
         // (box quirk: complex generations get cut mid-string ~400 tokens).
-        const retry = await thinkChat(retryMsgs, { maxTokens: retryTokensFor(retryMsgs), phase: 'planning', thinking: false, emit })
+        let retry
+        try {
+          retry = await thinkChat(retryMsgs, { maxTokens: retryTokensFor(retryMsgs), phase: 'planning', thinking: false, emit })
+        } catch (err) {
+          console.warn('[agent] truncated-plan retry failed:', err?.status ?? err?.code ?? err?.name ?? 'Error')
+          emit('step', { text: 'retry unavailable — writing with what we have', kind: 'model_unavailable' })
+          finalText = null
+          break
+        }
         if (retry.reasoning.trim()) emit('reasoning', { text: showReasoning(retry.reasoning), retry: true })
         cursor = retry.content
         continue
@@ -603,12 +618,20 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
       if (!steerRetried) {
         steerRetried = true
         emit('step', { text: `retrying… ("${call.tool}" not available)`, kind: 'retry' })
-        const steer = await thinkChat([
-          { role: 'system', content: sysCtx('analyzing') },
-          { role: 'user', content: userMessage },
-          ...toolHistory,
-          { role: 'user', content: `"${call.tool}" is not an available tool${skillTools ? ' for this agent profile or skill' : ''}. Available: ${[...(skillTools || KNOWN_TOOLS)].join(', ')}. To write or apply changes, use propose_suggestions with the full replacement text in proposed_text — there is no separate write tool. Emit a valid tool call or answer in plain text.` },
-        ], { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'analyzing', thinking: false, emit })
+        let steer
+        try {
+          steer = await thinkChat([
+            { role: 'system', content: sysCtx('analyzing') },
+            { role: 'user', content: userMessage },
+            ...toolHistory,
+            { role: 'user', content: `"${call.tool}" is not an available tool${skillTools ? ' for this agent profile or skill' : ''}. Available: ${[...(skillTools || KNOWN_TOOLS)].join(', ')}. To write or apply changes, use propose_suggestions with the full replacement text in proposed_text — there is no separate write tool. Emit a valid tool call or answer in plain text.` },
+          ], { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'analyzing', thinking: false, emit })
+        } catch (err) {
+          console.warn('[agent] steer LLM failed:', err?.status ?? err?.code ?? err?.name ?? 'Error')
+          emit('step', { text: 'retry unavailable — writing with what we have', kind: 'model_unavailable' })
+          finalText = null
+          break
+        }
         if (steer.reasoning.trim()) emit('reasoning', { text: showReasoning(steer.reasoning), steer: true })
         cursor = steer.content
         continue
@@ -848,7 +871,14 @@ ANCHOR RULE: never quote more than ONE sentence (≤220 chars) in an anchor — 
     // Normal Q&A keeps live typing.
     // Write phase: thinking OFF — reasoning happened during hops; disabling
     // thinking here gives the model maximum output tokens for the JSON.
-    const w = await thinkChat(writeCtx, { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'writing', thinking: false, onContent: wantsRewrite ? undefined : onContent, emit })
+    let w
+    try {
+      w = await thinkChat(writeCtx, { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'writing', thinking: false, onContent: wantsRewrite ? undefined : onContent, emit })
+    } catch (err) {
+      console.warn('[agent] write LLM failed:', err?.status ?? err?.code ?? err?.name ?? 'Error')
+      emit('step', { text: 'LLM temporarily unavailable — could not complete the answer', kind: 'model_unavailable' })
+      w = { content: 'The language model is temporarily unavailable. Please try again.', reasoning: '' }
+    }
     if (w.reasoning.trim()) emit('reasoning', { text: showReasoning(w.reasoning), write: true })
     const call = parseToolCall(w.content)
     if (call && call.tool === 'propose_suggestions') {
@@ -867,7 +897,14 @@ ANCHOR RULE: never quote more than ONE sentence (≤220 chars) in an anchor — 
           : toolHistory),
         { role: 'user', content: 'This is all the analysis you will get. Decide now and output ONLY one of: (1) the JSON {"tool": "propose_suggestions", "args": {"suggestions": [...]}} with your findings, or (2) the plain-text answer. Do not mention this instruction.' },
       ]
-      const w2 = await thinkChat(forceCtx, { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'writing', emit })
+      let w2
+      try {
+        w2 = await thinkChat(forceCtx, { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'writing', emit })
+      } catch (err) {
+        console.warn('[agent] write force-decision LLM failed:', err?.status ?? err?.code ?? err?.name ?? 'Error')
+        emit('step', { text: 'LLM temporarily unavailable — could not complete the answer', kind: 'model_unavailable' })
+        w2 = { content: '', reasoning: '' }
+      }
       if (w2.reasoning.trim()) emit('reasoning', { text: showReasoning(w2.reasoning), write: true })
       const call2 = parseToolCall(w2.content)
       if (call2 && call2.tool === 'propose_suggestions') {
@@ -897,26 +934,38 @@ ANCHOR RULE: never quote more than ONE sentence (≤220 chars) in an anchor — 
         writeRetried = true
         const retryMsgs = [...writeCtx, { role: 'user', content: 'Your previous reply was cut off mid-JSON (it ended prematurely). Emit the complete tool call now. ANCHOR RULE: each anchor ≤220 chars (one sentence only) — long verbatim anchors make the reply end early. Keep proposed_text complete.' }]
         // thinking:false — shorter generation, more likely to complete on RDNA1
-        const wRetry = await thinkChat(retryMsgs, { maxTokens: retryTokensFor(retryMsgs), phase: 'writing', thinking: false, emit })
-        console.warn('[agent] write retry:', String(wRetry.content || '').length, 'chars')
-        if (wRetry.reasoning.trim()) emit('reasoning', { text: showReasoning(wRetry.reasoning), write: true })
-        content = wRetry.content
+        try {
+          const wRetry = await thinkChat(retryMsgs, { maxTokens: retryTokensFor(retryMsgs), phase: 'writing', thinking: false, emit })
+          console.warn('[agent] write retry:', String(wRetry.content || '').length, 'chars')
+          if (wRetry.reasoning.trim()) emit('reasoning', { text: showReasoning(wRetry.reasoning), write: true })
+          content = wRetry.content
+        } catch (err) {
+          console.warn('[agent] write retry LLM failed:', err?.status ?? err?.code ?? err?.name ?? 'Error')
+          emit('step', { text: 'retry unavailable — keeping partial result', kind: 'model_unavailable' })
+          // keep existing (truncated) content; existing broken-JSON fallback applies
+        }
       }
       // Rewrite ask answered in prose despite the instruction → one hard
       // retry: the suggestion JSON is the deliverable, prose is not.
       if (wantsRewrite && !extractToolCall(content) && !writeRetried) {
         emit('step', { text: 'writing… (rewrite must land as a suggestion)', kind: 'retry' })
         writeRetried = true
-        const wForce = await thinkChat([
-          { role: 'system', content: sysCtx('writing') },
-          { role: 'user', content: userMessage },
-          ...(wantsRewrite && analysisSummary.length > 0
-            ? [{ role: 'user', content: `ANALYSIS SUMMARY (${analysisSummary.length} findings):\n${analysisSummary.join('\n')}` }]
-            : toolHistory),
-          { role: 'user', content: 'The pane can only apply clause rewrites as tracked changes when you emit {"tool": "propose_suggestions", "args": {"suggestions": [...]}} with the complete rewritten clause in proposed_text. Emit ONLY that JSON now.' },
-        ], { maxTokens: retryTokensFor([...writeCtx]), phase: 'writing', thinking: false, emit })
-        if (wForce.reasoning.trim()) emit('reasoning', { text: showReasoning(wForce.reasoning), write: true })
-        content = wForce.content
+        try {
+          const wForce = await thinkChat([
+            { role: 'system', content: sysCtx('writing') },
+            { role: 'user', content: userMessage },
+            ...(wantsRewrite && analysisSummary.length > 0
+              ? [{ role: 'user', content: `ANALYSIS SUMMARY (${analysisSummary.length} findings):\n${analysisSummary.join('\n')}` }]
+              : toolHistory),
+            { role: 'user', content: 'The pane can only apply clause rewrites as tracked changes when you emit {"tool": "propose_suggestions", "args": {"suggestions": [...]}} with the complete rewritten clause in proposed_text. Emit ONLY that JSON now.' },
+          ], { maxTokens: retryTokensFor([...writeCtx]), phase: 'writing', thinking: false, emit })
+          if (wForce.reasoning.trim()) emit('reasoning', { text: showReasoning(wForce.reasoning), write: true })
+          content = wForce.content
+        } catch (err) {
+          console.warn('[agent] write hard-retry LLM failed:', err?.status ?? err?.code ?? err?.name ?? 'Error')
+          emit('step', { text: 'retry unavailable — keeping partial result', kind: 'model_unavailable' })
+          // keep existing content; existing fallback applies
+        }
       }
       const embedded = extractToolCall(content)
       if (embedded?.call?.tool === 'propose_suggestions') {
