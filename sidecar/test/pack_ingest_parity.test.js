@@ -13,11 +13,10 @@
 //   2. shared behaviour: the security-path scenarios below run against BOTH
 //      copies through the real ingestPack entry point (stubbed fetch for
 //      Qdrant, stubbed child_process spawnSync for untar, staged pack dirs).
-// Harness adapted from pack_ingest.test.js. Note the no-key case pins the
-// CURRENT dev-skip behaviour in both copies (warn + skip when
-// LEXVAULT_PUBLIC_KEY_PEM is unset) — making that fail-closed is PR #184's
-// scope, explicitly out of scope here; the pin exists so any future change
-// lands in both copies at once or this test goes red.
+// Harness adapted from pack_ingest.test.js. Pinned after the B-on-A pack
+// signing merge (#214): default is fail-closed with the pinned trust root;
+// env keys/unsigned ingest require the explicit LEXVAULT_ALLOW_UNSIGNED_PACKS=1
+// dev opt-in; archive operands are relative to their directory (#210).
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
@@ -55,8 +54,9 @@ function fakeSpawnSync(cmd, args, opts) {
     if (tarCalls === 1) return { status: 1 }
   } else if (cmd !== 'tar') return { status: 1 }
   const ci = args.indexOf('-C')
-  if (ci === -1) return { status: 1 }
-  const dest = args[ci + 1]
+  // Fallback tar extracts from its cwd (destDir) with a relative archive operand.
+  const dest = ci !== -1 ? args[ci + 1] : (args[0] === '-xf' && opts && opts.cwd) ? opts.cwd : null
+  if (!dest) return { status: 1 }
   fs.mkdirSync(dest, { recursive: true })
   if (stagedDir) fs.cpSync(stagedDir, dest, { recursive: true })
   return { status: 0 }
@@ -69,6 +69,7 @@ function loadPackIngest(copyFile, envPatch = {}) {
     LEXVAULT_LOCAL_QDRANT_URL: QDRANT_URL,
     LEXVAULT_LOCAL_COLLECTION: COLLECTION,
     LEXVAULT_PUBLIC_KEY_PEM: undefined,
+    LEXVAULT_ALLOW_UNSIGNED_PACKS: '1', // explicit dev opt-in for tests that don't exercise signatures
     ...envPatch,
   }
   const savedEnv = {}
@@ -236,12 +237,13 @@ for (const copy of COPIES) {
     assert.deepEqual(calls.map(c => `${c.method} ${c.url}`), [`GET ${QDRANT_URL}/collections/${COLLECTION}`])
   })
 
-  test(`${L}: no key configured skips signature verify (current DEV ONLY posture, pinned)`, async (t) => {
+  test(`${L}: dev opt-in with no key skips signature verify (explicit unsigned dev path)`, async (t) => {
     const s = stagePack(t, { files: { 'dummy.txt': 'hello' } })
     const mod = loadPackIngest(copy.file)
     const calls = stubFetch(t, () => ({ status: 200, body: {} }))
-    // No signature.ed25519 staged and no key configured: proceeds past the
-    // signature gate to the collection probe, then ENOENT on dense.bin.
+    // No signature.ed25519 staged, no key and explicit LEXVAULT_ALLOW_UNSIGNED_PACKS=1:
+    // the dev-only unsigned path proceeds past the signature gate to the
+    // collection probe, then the later dense.bin gate fails.
     await assert.rejects(
       quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
       (err) => err.code === 'ENOENT' && /dense\.bin/.test(err.message)
@@ -274,7 +276,9 @@ for (const copy of COPIES) {
     const first = spawnCalls[0]
     assert.equal(first.cmd, 'tar')
     assert.ok(Array.isArray(first.args), 'tar args must be an argv array')
-    assert.deepEqual(first.args, ['--zstd', '-xf', s.packPath, '-C', s.workDir])
+    const relPack = './' + path.basename(s.packPath)
+    assert.deepEqual(first.args, ['--zstd', '-xf', relPack, '-C', s.workDir])
+    assert.equal(first.opts.cwd, path.dirname(s.packPath), 'archive operand is relative to its directory')
     assert.ok(!first.opts || !first.opts.shell, 'no shell option may be passed')
   })
 
@@ -295,14 +299,18 @@ for (const copy of COPIES) {
       assert.ok(Array.isArray(c.args), `${c.cmd} args must be an argv array`)
       assert.ok(!c.opts || !c.opts.shell, `${c.cmd} must not be spawned through a shell`)
     }
+    const relPack = './' + path.basename(s.packPath)
     assert.equal(spawnCalls[0].cmd, 'tar')
-    assert.deepEqual(spawnCalls[0].args, ['--zstd', '-xf', s.packPath, '-C', s.workDir])
+    assert.deepEqual(spawnCalls[0].args, ['--zstd', '-xf', relPack, '-C', s.workDir])
+    assert.equal(spawnCalls[0].opts.cwd, path.dirname(s.packPath))
     assert.equal(spawnCalls[1].cmd, 'zstd')
     assert.equal(spawnCalls[1].args[0], '-d')
+    assert.equal(spawnCalls[1].opts.cwd, path.dirname(s.packPath))
     const dd = spawnCalls[1].args.indexOf('--')
-    assert.ok(dd !== -1 && dd < spawnCalls[1].args.indexOf(s.packPath), 'zstd must get -- before the pack path (end-of-options)')
+    const pi = spawnCalls[1].args.indexOf(relPack)
+    assert.ok(dd !== -1 && pi !== -1 && dd < pi, 'zstd must get -- before the relative pack operand (end-of-options)')
     assert.equal(spawnCalls[2].cmd, 'tar')
-    assert.deepEqual(spawnCalls[2].args.slice(0, 2), ['-xf', spawnCalls[1].args[spawnCalls[1].args.indexOf('-o') + 1]])
-    assert.deepEqual(spawnCalls[2].args.slice(2), ['-C', s.workDir])
+    assert.deepEqual(spawnCalls[2].args, ['-xf', './.openlex-pack.tar'])
+    assert.equal(spawnCalls[2].opts.cwd, s.workDir, 'fallback tar extracts relative to destDir')
   })
 }
