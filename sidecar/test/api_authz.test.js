@@ -154,7 +154,7 @@ test('S1 POST /api/sources/key (generic branch) refuses no-credential local requ
   assert.ok(!fs.existsSync(secretStore), 'no secret must be stored')
 })
 
-test('P5 POST /api/ner remove refuses no-credential local request and does not delete model dir', async (t) => {
+test('P5 POST /api/redaction/model remove refuses no-credential local request and does not delete model dir', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-authz-p5-'))
   const binDir = path.join(tmp, 'bin')
   const secretLog = path.join(tmp, 'secret.log')
@@ -169,7 +169,7 @@ test('P5 POST /api/ner remove refuses no-credential local request and does not d
   const canary = path.join(nerDir, 'canary.bin')
   fs.writeFileSync(canary, 'do-not-delete')
 
-  const res = await post(port, '/api/ner', { action: 'remove' })
+  const res = await post(port, '/api/redaction/model', { action: 'remove' })
   assert.strictEqual(res.status, 401, `expected 401, got ${res.status}: ${res.raw}`)
   assert.strictEqual(res.json && res.json.error, 'hub token required')
   assert.ok(fs.existsSync(canary), 'ner model dir must not be deleted before auth')
@@ -195,7 +195,7 @@ test('E1 POST /api/web/login refuses no-credential local request and does not cr
   assert.deepStrictEqual(secretWrites(secretLog), [], 'no secret side effects before auth')
 })
 
-test('E10b POST /api/document/analyze refuses no-credential local request before analysis work', async (t) => {
+test('E5a POST /api/document/analyze refuses no-credential local request before analysis work', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-authz-e10b-'))
   const binDir = path.join(tmp, 'bin')
   const secretLog = path.join(tmp, 'secret.log')
