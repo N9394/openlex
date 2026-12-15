@@ -53,7 +53,7 @@ export interface PickerProvider {
 interface NoticeText { title: string; summary: string; usGateway: string | null; details: string[]; checksIntro: string; checks: string[]; closing: string; accept: string }
 interface Notice { provider: string; version: number; en: NoticeText; de: NoticeText }
 interface Spend {
-  month: string; total: number; cap: number | null; warnAt: number; locked: boolean; ratio: number; level: 'ok' | 'warn' | 'stop'
+  month: string; total: number; cap: number | null; warnAt: number; locked: boolean; ratio: number; level: 'ok' | 'warn' | 'stop' | 'error'; firmUnreadable?: boolean
   byModel: { provider: string; model: string | null; calls: number; inTokens: number; outTokens: number; cost: number; estimatedTokens: boolean; priceKnown: boolean; reported: boolean }[]
   byMatter: { matterId: string | null; cost: number }[]
   estimates: { note: string; usdToEur: number; asOf: string }
@@ -147,8 +147,10 @@ export function ModelLabel({ onOpen }: { onOpen: () => void }) {
       </button>
       {!local && <button type="button" onClick={() => setAbout(true)} className="py-1 text-antique underline hover:text-cream">{t('modelPicker.aboutData', 'About data')}</button>}
       {showWarn && (
-        <span role="status" className={level === 'stop' ? 'text-red-400' : 'text-amber-400'}>
-          {level === 'stop'
+        <span role="status" className={level === 'stop' || level === 'error' ? 'text-red-400' : 'text-amber-400'}>
+          {level === 'error'
+            ? t('modelPicker.firmUnreadable', 'The firm\'s configuration cannot be read, so the monthly limit for online AI cannot be checked: online AI is paused. Fix the firm configuration file, or use the AI on this computer.')
+            : level === 'stop'
             ? t('modelPicker.capReached', 'This month\'s limit for online AI is reached: online AI is paused. Use the AI on this computer, or raise the limit.')
             : t('modelPicker.capNear', 'Most of this month\'s limit for online AI is used.')}{' '}
           <button type="button" className="underline" onClick={() => { warned.current = warnKey; setSpendOpen(true) }}>{t('modelPicker.details', 'Details')}</button>
@@ -273,6 +275,12 @@ function SpendDetails({ onLocal }: { onLocal: () => void }) {
         {s.level === 'stop' && (
           <p className="mt-2 text-red-400">
             {t('modelPicker.capStopped', 'Online AI is paused until next month or until the limit is raised.')}{' '}
+            <button type="button" className="underline" onClick={onLocal}>{t('modelPicker.useLocal', 'Use the AI on this computer')}</button>
+          </p>
+        )}
+        {s.firmUnreadable && (
+          <p className="mt-2 text-red-400">
+            {t('modelPicker.firmUnreadable', 'The firm\'s configuration cannot be read, so the monthly limit for online AI cannot be checked: online AI is paused. Fix the firm configuration file, or use the AI on this computer.')}{' '}
             <button type="button" className="underline" onClick={onLocal}>{t('modelPicker.useLocal', 'Use the AI on this computer')}</button>
           </p>
         )}

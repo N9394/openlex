@@ -21,7 +21,8 @@
  *
  *   record({ provider, model, matterId, usage, inChars, outChars })  → cost (EUR)
  *   check(provider)   throws SPEND_CAP when the cap is reached
- *   status()          → { month, total, cap, ratio, level, byModel, byMatter, ... }
+ *   status()          → { month, total, cap, ratio, level, firmUnreadable, byModel, byMatter, ... }
+ *                       (level 'error' + firmUnreadable when the firm layer cannot be read)
  *   setCap(eur|null)
  */
 
@@ -170,7 +171,7 @@ function settings() {
 /** This month in numbers, for the meter and its details. */
 function status() {
   const data = load()
-  const { cap, warnAt, locked } = settings()
+  const { cap, warnAt, locked, firmUnreadable } = settings()
   const total = totalOf(data)
   const ratio = cap ? total / cap : 0
   const table = prices()
@@ -181,8 +182,11 @@ function status() {
     cap,
     warnAt,
     locked,
+    // Item59: an unreadable firm layer means the cap is UNKNOWN, so the
+    // meter must not say ok/unlimited while check() fails closed.
+    firmUnreadable,
     ratio: round2(ratio),
-    level: cap && ratio >= 1 ? 'stop' : cap && ratio >= warnAt ? 'warn' : 'ok',
+    level: firmUnreadable ? 'error' : cap && ratio >= 1 ? 'stop' : cap && ratio >= warnAt ? 'warn' : 'ok',
     byModel: Object.values(data.byModel).map((x) => ({ ...x, cost: round2(x.cost) })).sort((a, b) => b.cost - a.cost),
     byMatter: Object.entries(data.byMatter).map(([matterId, cost]) => ({ matterId: matterId || null, cost: round2(cost) })).sort((a, b) => b.cost - a.cost),
     estimates: { note: table.note, usdToEur: table.usdToEur, asOf: table.usdToEurAsOf, custom: table.custom },

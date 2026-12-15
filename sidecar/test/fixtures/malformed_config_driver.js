@@ -45,7 +45,7 @@ function main() {
     return {
       locked: harness.load().locked,
       errors: harness.errors().map(norm),
-      spend: { cap: st.cap, warnAt: st.warnAt, locked: st.locked, total: st.total },
+      spend: { cap: st.cap, warnAt: st.warnAt, locked: st.locked, total: st.total, level: st.level, firmUnreadable: st.firmUnreadable },
       checkCloud: check('cloud', 'openai'),
       checkLocal: check('local', { id: 'local', local: true }),
       redaction: { check: rs.check, locked: rs.locked, terms: rs.terms },
