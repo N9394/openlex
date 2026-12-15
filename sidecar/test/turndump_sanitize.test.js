@@ -87,7 +87,7 @@ test('unit: logTool stores only the safe toolDetail form (basename/host), never 
   assert.strictEqual(count(JSON.stringify(lines), 'CANARY35-UNIT'), 0, 'no canary token in stored lines')
 })
 
-async function arm(canary, queue) {
+async function runArm(queue, message, docText) {
   replies.length = 0; replies.push(...queue)
   requests.length = 0
   const captured = []
@@ -98,11 +98,11 @@ async function arm(canary, queue) {
   const { runAction } = require('../src/agent')
   const { Document } = require('../src/doc')
   const events = []
-  const ctx = { doc: new Document('Lease agreement. Rent EUR 1250 monthly. Deposit three months.', 'd35'), memory: null, session: null, summary: () => '' }
+  const ctx = { doc: new Document(docText || 'Lease agreement. Rent EUR 1250 monthly. Deposit three months.', 'd35'), memory: null, session: null, summary: () => '' }
   const sess = { ask: (e) => { events.push(e); if (e.type === 'permission') setImmediate(() => perms.answer(e.id, 'once')) }, allow: [] }
   try {
     await Promise.race([
-      perms.session(sess, () => policy.withMatter(matterId, () => runAction(ctx, 'Write a note file with the rent amount.', (e) => events.push(e), {}))),
+      perms.session(sess, () => policy.withMatter(matterId, () => runAction(ctx, message, (e) => events.push(e), {}))),
       new Promise((_, rej) => { const t = setTimeout(() => rej(new Error('canary arm timed out')), 30000); t.unref() }),
     ])
   } finally {
@@ -114,6 +114,9 @@ async function arm(canary, queue) {
     modelCalls: requests.length - beforeReq,
     leftover: replies.length,
   }
+}
+async function arm(canary, queue) {
+  return runArm(queue, 'Write a note file with the rent amount.')
 }
 
 test('agent loop arm A: write_file arg canary reaches neither turndump nor console', async () => {
@@ -142,4 +145,24 @@ test('agent loop arm B: truncated-reply canary reaches neither turndump nor cons
   assert.match(r.consoleText, /truncated reply/, 'truncated-reply diagnostic fired (non-vacuous: sink exercised)')
   assert.strictEqual(count(r.consoleText, CANARY), 0, 'canary must not reach the console')
   assert.strictEqual(count(r.delta, CANARY), 0, 'canary must not persist in the turn dump')
+})
+
+test('agent loop arm W (item53): write-phase truncated+retry canaries reach neither turndump nor console', async () => {
+  const C893 = 'CANARY53W893'
+  const C899 = 'CANARY53W899'
+  const validRetry = JSON.stringify({ tool: 'propose_suggestions', args: { suggestions: [{ type: 'rephrase', proposed_text: `${C899} rewritten liability clause text, complete.`, anchor: { text: 'The supplier shall be liable.' } }] } })
+  const r = await runArm([
+    'I will rewrite the liability clause based on the document text.',
+    `{"tool":"propose_suggestions","args":{"suggestions":[{"type":"rephrase","proposed_text":"${C893} ` + 'z'.repeat(260),
+    validRetry,
+    'Done.',
+  ], 'Rewrite the liability clause to limit liability.', 'Lease agreement. The supplier shall be liable. Rent EUR 1250 monthly.')
+  assert.ok(r.modelCalls >= 2, `agent loop ran (${r.modelCalls} model calls)`)
+  assert.strictEqual(r.leftover, 0, 'scripted queue consumed')
+  // non-vacuity: the write path must have actually fired (slice sites exercised)
+  assert.match(r.consoleText, /write (truncated|retry)/, 'write-phase diagnostic fired (non-vacuous)')
+  assert.strictEqual(count(r.consoleText, C893), 0, 'write-truncated canary must not reach console')
+  assert.strictEqual(count(r.consoleText, C899), 0, 'write-retry canary must not reach console')
+  assert.strictEqual(count(r.delta, C893), 0, 'write-truncated canary must not persist in turn dump')
+  assert.strictEqual(count(r.delta, C899), 0, 'write-retry canary must not persist in turn dump')
 })
