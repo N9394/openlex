@@ -212,13 +212,44 @@ async function callTool(qualified, args) {
   }
 }
 
+function errLabel(err) {
+  const msg = err && typeof err === 'object' && err.message ? String(err.message) : String(err || '')
+  const m = msg.match(/\bHTTP\s+(\d{3})\b/i)
+  if (m) return `HTTP ${m[1]}`
+  if (/timeout|timed out/i.test(msg)) return 'timeout'
+  if (/ECONNREFUSED/i.test(msg)) return 'connection refused'
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(msg)) return 'dns error'
+  if (/ECONNRESET|EPIPE|socket hang up/i.test(msg)) return 'connection reset'
+  if (/\bENOENT\b/i.test(msg)) return 'not found'
+  if (/\bEACCES\b|permission denied/i.test(msg)) return 'permission denied'
+  if (/^exited \(\d+\)$/.test(msg.trim())) return msg.trim()
+  if (/^MCP server .* is not running$/.test(msg)) return 'not running'
+  if (/^MCP server .* exited \(\d+\)$/.test(msg)) {
+    const code = msg.match(/exited \((\d+)\)/)
+    return code ? `exited (${code[1]})` : 'exited'
+  }
+  return 'error'
+}
+
+function redactCommand(cmd) {
+  const s = String(cmd || '').trim()
+  if (!s) return ''
+  return path.basename(s)
+}
+
+function redactArgs(args) {
+  if (!Array.isArray(args) || args.length === 0) return []
+  return args.map(() => '(redacted)')
+}
+
 function status() {
   const servers = loadConfig()
   return Object.entries(servers).map(([name, cfg]) => {
     const c = connections.get(name)
+    const rawErr = c?.error || null
     return {
-      name, command: cfg.command, args: cfg.args || [], enabled: cfg.enabled !== false, remote: !!cfg.remote,
-      connected: !!(c && !c.error), error: c?.error || null, tools: c && !c.error ? c.tools.map((t) => t.qualified) : [],
+      name, command: redactCommand(cfg.command), args: redactArgs(cfg.args || []), enabled: cfg.enabled !== false, remote: !!cfg.remote,
+      connected: !!(c && !c.error), error: rawErr ? errLabel({ message: rawErr }) : null, tools: c && !c.error ? c.tools.map((t) => t.qualified) : [],
     }
   })
 }

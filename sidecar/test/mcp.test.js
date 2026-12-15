@@ -111,3 +111,24 @@ test('dispatch routes mcp__ tools; get_tool_schemas works for built-ins', async 
   const parsed = JSON.parse(s.output)
   assert.ok(parsed.search_law && parsed.mcp__echo__echo)
 })
+
+test('status() redacts command path, args, and error details', async () => {
+  const CANARY = 'CANARY170'
+  mcp.upsertServer('leaky', { command: `/nope/${CANARY}/bin/fake-mcp`, args: ['--secret', CANARY, '/abs/path'], remote: true })
+  const st = await mcp.connectAll()
+  const leaky = st.find((s) => s.name === 'leaky')
+  assert.ok(leaky, 'leaky server present')
+  assert.strictEqual(leaky.connected, false)
+  const blob = JSON.stringify(leaky)
+  assert.ok(!blob.includes(CANARY), `status leaked canary: ${blob}`)
+  assert.ok(!blob.includes('/nope/'), `status leaked absolute path: ${blob}`)
+  assert.strictEqual(leaky.command, 'fake-mcp')
+  assert.deepStrictEqual(leaky.args, ['(redacted)', '(redacted)', '(redacted)'])
+  assert.strictEqual(leaky.error, 'not found')
+  assert.strictEqual(leaky.name, 'leaky')
+  assert.strictEqual(leaky.enabled, true)
+  assert.strictEqual(leaky.remote, true)
+  assert.deepStrictEqual(leaky.tools, [])
+  mcp.removeServer('leaky')
+})
+

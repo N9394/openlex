@@ -50,13 +50,24 @@ function httpJson(method, base, pathname, body, timeoutMs) {
 
 // ── Backend 1: App embeddings service (:11435) ─────────────────────────────
 // One text per call (the App service accepts { text }), batched in parallel.
+function errLabel(err) {
+  const msg = err && err.message ? String(err.message) : ''
+  const m = msg.match(/\bHTTP\s+(\d{3})\b/i)
+  if (m) return `HTTP ${m[1]}`
+  if (/timeout|timed out/i.test(msg)) return 'timeout'
+  if (/ECONNREFUSED/i.test(msg)) return 'connection refused'
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(msg)) return 'dns error'
+  if (/ECONNRESET|EPIPE|socket hang up/i.test(msg)) return 'connection reset'
+  return 'error'
+}
+
 // Health probe is GET / (answers instantly, never loads the model).
 async function appHealth() {
   try {
     const h = await httpJson('GET', APP_EMBEDDINGS_URL, '/', null, 3000)
     return { ok: true, status: h.status, service: h.service }
   } catch (err) {
-    return { ok: false, error: err.message }
+    return { ok: false, error: errLabel(err) }
   }
 }
 
