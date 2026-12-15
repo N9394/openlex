@@ -146,9 +146,9 @@ function Assert-CleanPrefix([string]$Label, [string]$Prefix, [string]$BinDir) {
   $current = Join-Path $Prefix 'current'
   $verDir  = Join-Path $Prefix "versions\$Name"
   $shim    = Join-Path $BinDir 'openlex.cmd'
-  if (Test-Path -LiteralPath $current) { Fail "$Label: current created despite failure" }
-  if (Test-Path -LiteralPath $verDir)  { Fail "$Label: version dir created despite failure" }
-  if (Test-Path -LiteralPath $shim)    { Fail "$Label: launcher created despite failure" }
+  if (Test-Path -LiteralPath $current) { Fail "${Label}: current created despite failure" }
+  if (Test-Path -LiteralPath $verDir)  { Fail "${Label}: version dir created despite failure" }
+  if (Test-Path -LiteralPath $shim)    { Fail "${Label}: launcher created despite failure" }
 }
 
 function Assert-Installed([string]$Prefix, [string]$BinDir) {
