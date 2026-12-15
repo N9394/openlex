@@ -16,14 +16,16 @@
  *
  * Both logs are chained (chain.js); verify() checks every chain. Export
  * writes a PDF, CSV or Markdown file with an explanation page, the summary,
- * the entries and the check result. Retention (keep N months; default:
- * keep everything) removes old lines with a marker, never silently.
+ * the entries and the check result. Retention removes old lines with a
+ * marker, never silently: by age when keepMonths is set, and always by
+ * size (CHAIN_MAX_BYTES per log, daily tick — item55).
  *
  *   list({ matterId, from, to, left, service, kind, limit, cursor })
  *       → { entries, summary, total, nextCursor }
  *   verify()                       → { ok, text, files[], fingerprint }
  *   exportRecord({ matterId, from, to, format, titles })  → { file, format }
  *   settings() / setSettings({ keepMonths })  ·  applyRetention()
+ *   applySizeRetention()  ·  CHAIN_MAX_BYTES (size bound, item55)
  *   handle(method, path, params, body)   the local API routes (server.js)
  */
 
@@ -533,6 +535,31 @@ function setSettings({ keepMonths } = {}) {
   return { keepMonths: n, applied: applyRetention() }
 }
 
+/**
+ * Size bound for each chain log (item55), in bytes — the owner-tunable
+ * retention value for the daily tick: one constant here, change it and
+ * restart. At Polar's measured rates (d3b52db61b81: ~341 B/activity
+ * record, ~266 B/audit row) 1 MiB keeps roughly the newest 3,000 activity
+ * records / 3,900 audit rows per file. The time-based keepMonths prune
+ * above is unchanged; this bounds bytes at any write rate.
+ */
+const CHAIN_MAX_BYTES = 1024 * 1024
+
+/** Cut each chain file over `maxBytes` back under it, oldest first, each with a marker. → [{ name, removed }] */
+function applySizeRetention(now = new Date(), maxBytes = CHAIN_MAX_BYTES) {
+  const out = []
+  for (const { file, name } of chainFiles()) {
+    try {
+      let size = 0
+      try { size = fs.statSync(file).size } catch { continue }
+      if (!size || size <= maxBytes) continue
+      const removed = chain.pruneToSize(file, maxBytes, now)
+      if (removed) out.push({ name, removed })
+    } catch (err) { out.push({ name, error: err.message }) }
+  }
+  return out
+}
+
 /** Remove entries older than the setting, each log with a marker. → [{ name, removed }] */
 function applyRetention(now = new Date()) {
   const { keepMonths } = settings()
@@ -712,4 +739,4 @@ function sourceUses(matterId) {
   return out
 }
 
-module.exports = { sourceUses, list, build, summarize, verify, sealAll, exportRecord, settings, setSettings, applyRetention, handle, toMarkdown, toCsv, SETTINGS_PATH, EXPLAIN, EXPLAIN_TITLE }
+module.exports = { sourceUses, list, build, summarize, verify, sealAll, exportRecord, settings, setSettings, applyRetention, applySizeRetention, CHAIN_MAX_BYTES, handle, toMarkdown, toCsv, SETTINGS_PATH, EXPLAIN, EXPLAIN_TITLE }

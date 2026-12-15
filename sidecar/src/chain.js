@@ -96,10 +96,16 @@ function recover(file) {
     i = lines.length - 1
     while (i >= 0 && !parseLine(lines[i]).h) i--
   }
-  const lastH = i >= 0 ? parseLine(lines[i]).h : null
+  const lastLine = i >= 0 ? parseLine(lines[i]) : null
+  // The effective head: the prev verify() expects next. After a retention
+  // marker that is its `continues`, not the marker's own fingerprint —
+  // every return below (cached head, seal prev) must use it, or the next
+  // append after a restart links wrong and breaks the chain for good.
+  let lastH = lastLine ? lastLine.h : null
+  if (lastLine && lastLine.e && lastLine.e.chain === 'start' && lastLine.e.why === 'retention') lastH = lastLine.e.continues || lastH
   const trailing = lines.slice(i + 1)
   if (!trailing.length) return { h: lastH, size }
-  // Seal the unchained lines at the end once.
+  // Seal the unchained lines at the end once, against that head.
   const marker = chained({ ts: new Date().toISOString(), chain: 'start', why: 'sealed', earlier: { lines: trailing.length, sha256: sha(trailing.join('\n')) } }, lastH)
   const out = `${endsWithNewline ? '' : '\n'}${marker.line}\n`
   fs.appendFileSync(file, out)
@@ -196,6 +202,63 @@ function verify(file) {
   return { ok: true, lines: lines.length, entries, sealedBefore, unsealed: pending.length, segments, head, notes, broken: null }
 }
 
+/** The retention rewrite for a cut at line k: marker + kept raw lines. */
+function prunedText(lines, k, now) {
+  const gone = lines.slice(0, k)
+  const removedEntries = gone.filter((L) => L.e && L.e.chain !== 'start')
+  // The head the kept region links to. After a retention marker that is
+  // its `continues` (verify()'s expected), not the marker's own `h` —
+  // cutting a retention-headed file right after its marker must keep it.
+  const lastGone = gone[gone.length - 1]
+  let lastH = lastGone ? lastGone.h : null
+  if (lastGone && lastGone.e && lastGone.e.chain === 'start' && lastGone.e.why === 'retention') lastH = lastGone.e.continues || lastGone.h
+  const stamps = removedEntries.map((L) => tsOf(L.e)).filter(Boolean).sort()
+  const removed = { count: removedEntries.length, from: stamps[0] || null, to: stamps[stamps.length - 1] || null }
+  const marker = chained({ ts: now.toISOString(), chain: 'start', why: 'retention', removed, continues: lastH }, null)
+  const kept = lines.slice(k).map((L) => L.raw)
+  // A kept region ending in unsealed lines must be sealed here, with
+  // prev = the head verify() expects at that point (the last kept chained
+  // fingerprint, else `continues`). recover() sealing later would use the
+  // retention marker's own fingerprint instead and break the link.
+  let sealH = null
+  if (k < lines.length && !lines[lines.length - 1].h) {
+    let s = lines.length
+    while (s > k && !lines[s - 1].h) s--
+    const trailing = lines.slice(s).map((L) => L.raw)
+    const prev = s > k ? lines[s - 1].h : (lastH ?? marker.h)
+    const seal = chained({ ts: now.toISOString(), chain: 'start', why: 'sealed', earlier: { lines: trailing.length, sha256: sha(trailing.join('\n')) } }, prev)
+    kept.push(seal.line)
+    sealH = seal.h
+  }
+  return { text: `${[marker.line, ...kept].join('\n')}\n`, removed, lastH, markerH: marker.h, sealH }
+}
+
+/**
+ * Atomically write a prunedText result and refresh the in-memory head.
+ * The cached head must be the `prev` the next append has to chain onto:
+ * the last kept chained line, or — when nothing is kept — the marker's
+ * `continues` (falling back to the marker's own fingerprint when the cut
+ * removed trailing unchained lines, so `continues` is null and verify()
+ * expects the marker's fingerprint). When the kept tail ended unsealed,
+ * prunedText sealed it in-file; cache that seal's fingerprint.
+ */
+function writePruned(file, lines, k, cut) {
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, cut.text)
+  fs.renameSync(tmp, file)
+  const kept = lines.slice(k)
+  const lastKept = kept[kept.length - 1]
+  if (!kept.length) heads.set(file, { h: cut.lastH ?? cut.markerH, size: Buffer.byteLength(cut.text) })
+  else if (lastKept.h) heads.set(file, { h: lastKept.h, size: Buffer.byteLength(cut.text) })
+  else if (cut.sealH) heads.set(file, { h: cut.sealH, size: Buffer.byteLength(cut.text) })
+  else heads.delete(file)
+  return cut.removed
+}
+
+function brokenChain(file, v) {
+  return Object.assign(new Error(`The record in ${path.basename(file)} has a change in it (${v.broken.why}) — old entries were not removed. Export and keep it first.`), { code: 'CHAIN_BROKEN' })
+}
+
 /**
  * Retention: remove the lines older than `cutoffIso` from the start of a
  * file and start a new chain segment with a marker that says how many
@@ -204,7 +267,7 @@ function verify(file) {
  */
 function prune(file, cutoffIso, now = new Date()) {
   const v = verify(file)
-  if (!v.ok) throw Object.assign(new Error(`The record in ${path.basename(file)} has a change in it (${v.broken.why}) — old entries were not removed. Export and keep it first.`), { code: 'CHAIN_BROKEN' })
+  if (!v.ok) throw brokenChain(file, v)
   const lines = readLines(file).map(parseLine)
   // The cut: before the first line at or after the cutoff; never inside an
   // unsealed run (its seal marker below covers it).
@@ -212,24 +275,65 @@ function prune(file, cutoffIso, now = new Date()) {
   if (k < 0) k = lines.length
   while (k > 0 && !lines[k - 1].h) k--
   if (k === 0) return null
-  const gone = lines.slice(0, k)
-  const removedEntries = gone.filter((L) => L.e && L.e.chain !== 'start')
-  const lastH = gone[gone.length - 1].h
-  const stamps = removedEntries.map((L) => tsOf(L.e)).filter(Boolean).sort()
-  const removed = { count: removedEntries.length, from: stamps[0] || null, to: stamps[stamps.length - 1] || null }
-  const marker = chained({ ts: now.toISOString(), chain: 'start', why: 'retention', removed, continues: lastH }, null)
-  const kept = lines.slice(k).map((L) => L.raw)
-  const text = `${[marker.line, ...kept].join('\n')}\n`
-  const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, text)
-  fs.renameSync(tmp, file)
-  let h = lastH
-  for (const L of lines.slice(k)) if (L.h) h = L.h
-  heads.set(file, { h, size: Buffer.byteLength(text) })
-  return removed
+  return writePruned(file, lines, k, prunedText(lines, k, now))
+}
+
+/**
+ * Size retention (item55): remove the oldest lines until the rewritten
+ * file fits `maxBytes`, with the same seal-boundary cut and retention
+ * marker as prune() — verifiability is preserved by construction.
+ * → { count, from, to } | null (null when already within the limit).
+ * Refuses on a broken chain; throws when maxBytes cannot even hold the
+ * marker line (nothing is written in that case).
+ */
+function pruneToSize(file, maxBytes, now = new Date()) {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) throw new Error('size retention needs a positive byte limit')
+  let size = 0
+  try { size = fs.statSync(file).size } catch { return null }
+  if (!size || size <= maxBytes) return null
+  const v = verify(file)
+  if (!v.ok) throw brokenChain(file, v)
+  const lines = readLines(file).map(parseLine)
+  // The largest tail that fits the budget; the marker's own bytes are
+  // accounted for by advancing the cut below.
+  let k = lines.length
+  let keptBytes = 0
+  while (k > 0) {
+    const b = Buffer.byteLength(lines[k - 1].raw) + 1
+    if (keptBytes + b > maxBytes) break
+    keptBytes += b
+    k--
+  }
+  // Never inside an unsealed run (same rule as prune()).
+  while (k > 0 && !lines[k - 1].h) k--
+  // Backed all the way to line 1: the kept tail starts inside the head
+  // unsealed run, and no cut inside that run stays verifiable (its seal
+  // covers the whole run). Cut just past the run's seal marker instead —
+  // the marker's fingerprint becomes `continues`, and the first kept
+  // chained line already links to it. When no chained line follows (a
+  // pure legacy file, sealed or not, at EOF), that is the whole file.
+  if (k === 0) {
+    const c = lines.findIndex((L) => L.h)
+    k = c < 0 ? lines.length : c + 1
+  }
+  let cut = prunedText(lines, k, now)
+  while (Buffer.byteLength(cut.text) > maxBytes) {
+    // Advance past whole chained lines until the rewrite fits.
+    let j = k + 1
+    while (j <= lines.length && !lines[j - 1].h) j++
+    if (j > lines.length) j = lines.length
+    if (j === k) break
+    k = j
+    cut = prunedText(lines, k, now)
+    if (k >= lines.length) break
+  }
+  if (Buffer.byteLength(cut.text) > maxBytes) {
+    throw new Error(`size limit ${maxBytes} bytes is smaller than the retention marker for ${path.basename(file)}; nothing was removed`)
+  }
+  return writePruned(file, lines, k, cut)
 }
 
 /** Forget what is in memory (tests; a file replaced from outside). */
 function reset(file) { if (file) heads.delete(file); else heads.clear() }
 
-module.exports = { append, seal, verify, prune, reset, parseLine, sha, tsOf }
+module.exports = { append, seal, verify, prune, pruneToSize, reset, parseLine, sha, tsOf }

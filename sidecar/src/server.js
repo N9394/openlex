@@ -1957,11 +1957,15 @@ if (fs.existsSync(config.HTTPS_CERT) && fs.existsSync(config.HTTPS_KEY)) {
 const server = httpsServer || http.createServer(handle)
 server.listen(config.PORT, '127.0.0.1', () => {
   // The AI record: seal lines written before tamper-evidence existed (once),
-  // then apply the retention setting (default: keep everything) — daily.
+  // then apply retention — the age setting (default: keep everything) and
+  // the per-log size bound — daily.
   try {
     const record = require('./record')
     record.sealAll()
-    const keep = () => { for (const r of record.applyRetention()) console.log('[record] retention:', r.name, r.error || `${r.removed.count} old entries removed`) }
+    const keep = () => {
+      for (const r of record.applyRetention()) console.log('[record] retention:', r.name, r.error || `${r.removed.count} old entries removed`)
+      for (const r of record.applySizeRetention()) console.log('[record] size retention:', r.name, r.error || `${r.removed.count} old entries removed`)
+    }
     keep()
     setInterval(keep, 24 * 3600 * 1000).unref()
   } catch (err) { console.warn('[record] startup failed:', err.message) }
