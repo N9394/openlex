@@ -48,3 +48,40 @@ test('extraction entry guard rejects traversal/absolute entries', () => {
     assert.doesNotThrow(() => upd.requireSafeExtractionEntry('sidecar/src/update.js', dest))
   } finally { fs.rmSync(dest, { recursive: true, force: true }) }
 })
+
+test('link/special entries in a verbose tar listing are refused before extraction', () => {
+  // GNU tar and bsdtar `tar -tvf` both print a mode string first.
+  const good = ['drwxr-xr-x prismnoir/prismnoir 0 2026-12-15 13:33 ./sidecar/', '-rw-r--r-- prismnoir/prismnoir 3 2026-12-15 13:33 ./sidecar/src/update.js'].join('\n')
+  assert.doesNotThrow(() => upd.requireNoLinkTarEntries(good))
+  for (const bad of [
+    'lrwxrwxrwx prismnoir/prismnoir 0 2026-12-15 13:33 ./sidecar/src -> /etc',
+    'hrw-r--r-- prismnoir/prismnoir 0 2026-12-15 13:33 ./sidecar/src/update.js link to ./secret',
+    'crw-r--r-- prismnoir/prismnoir 0 2026-12-15 13:33 ./sidecar/src/dev',
+  ]) {
+    assert.throws(() => upd.requireNoLinkTarEntries(bad), /unsafe extraction entry/)
+  }
+})
+
+test('apply() re-checks the pending version and refuses downgrade/equal/missing', async () => {
+  const dummy = path.join(os.tmpdir(), 'openlex-upd-apply-dummy.zip')
+  fs.writeFileSync(dummy, 'not a real payload')
+  try {
+    for (const pending of [upd.PLUGIN_VERSION, '0.0.0', null]) {
+      const u = new upd.Updater({})
+      u.pendingArtifactPath = dummy
+      u.pendingVersion = pending
+      await assert.rejects(() => u.apply(), /version/)
+    }
+  } finally { fs.rmSync(dummy, { force: true }) }
+})
+
+test('downloadFile with requireSha256 refuses before any network when no hash is supplied', async () => {
+  const { downloadFile } = require('../src/downloads')
+  const dest = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-upd-dl-')), 'x.zip')
+  await assert.rejects(
+    () => downloadFile('http://127.0.0.1:1/never', dest, { token: 't', requireSha256: true }),
+    /sha256/,
+  )
+  assert.ok(!fs.existsSync(dest), 'no file may be written on a refused unverified download')
+  assert.ok(!fs.existsSync(dest + '.partial'), 'no partial may be left on a refused unverified download')
+})

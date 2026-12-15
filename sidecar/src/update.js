@@ -208,6 +208,25 @@ function requireSafeExtractionEntry(entry, destDir) {
   return target
 }
 
+/**
+ * Fail-closed: refuse link/special entries in a verbose tar listing.
+ * Both GNU tar and bsdtar print a mode string first (`-rw-…`, `drwx…`,
+ * `lrwx…` for symlinks, `hrw-…` for hardlinks); a lexical name check
+ * cannot see that `sidecar/src` is a symlink to outside the staging dir,
+ * so any entry whose type char is a link or special file is refused
+ * before extraction. Unexpected formats simply do not match and fall
+ * through to the lexical guard — they never pass a link silently here
+ * because the known link chars are what payloads would carry.
+ */
+function requireNoLinkTarEntries(verboseListing) {
+  for (const line of String(verboseListing || '').split(/\r?\n/).filter(Boolean)) {
+    const type = line[0]
+    if (type === 'l' || type === 'h' || type === 'c' || type === 'b' || type === 'p') {
+      throw new Error(`unsafe extraction entry (link or special file): ${line.trim()}`)
+    }
+  }
+}
+
 /** Extract a zip with bsdtar (ships with macOS and Windows 10+). */
 async function extractZip(zipPath, destDir) {
   // Windows: the system's bsdtar by full path. A GNU tar from Git for Windows
@@ -218,6 +237,11 @@ async function extractZip(zipPath, destDir) {
   let listing = ''
   try { listing = execFileSync(tar, ['-tf', zipPath], { encoding: 'utf8', stdio: 'pipe' }) } catch (e) { throw new Error(`cannot list update payload: ${e.message}`) }
   for (const entry of listing.split(/\r?\n/).filter(Boolean)) requireSafeExtractionEntry(entry, destDir)
+  // A lexically-safe name can still be a symlink pointing outside destDir;
+  // refuse link/special entries from the verbose listing before extracting.
+  let verbose = ''
+  try { verbose = execFileSync(tar, ['-tvf', zipPath], { encoding: 'utf8', stdio: 'pipe' }) } catch (e) { throw new Error(`cannot list update payload (verbose): ${e.message}`) }
+  requireNoLinkTarEntries(verbose)
   execFileSync(tar, ['-xf', zipPath, '-C', destDir], { stdio: 'pipe' })
 }
 
@@ -373,6 +397,7 @@ class Updater {
     await downloadFile(`${licenseBase()}/api/app/update/plugin/${encodeURIComponent(safeArtifactName)}`, artifactPath, {
       token,
       expectedSha256: expectedSha256,
+      requireSha256: true,
       onProgress: (e) => {
         const pct = e.pct
         if (pct !== lastPct) { lastPct = pct; this.emit({ kind: 'downloading', pct, received: e.received, total: e.total }) }
@@ -391,6 +416,10 @@ class Updater {
   async apply() {
     if (this.applying) throw new Error('update already in progress')
     if (!this.pendingArtifactPath) throw new Error('no downloaded update to apply')
+    // TOCTOU re-check at apply time: download() validated the pending
+    // version, but apply is a separate request — a stale or tampered
+    // pendingVersion must not swap in a downgrade/equal payload.
+    requireNewerVersion(this.pendingVersion, PLUGIN_VERSION)
     this.applying = true
     try {
       // applyUpdate is a module-level function reading this.pendingVersion —
@@ -446,4 +475,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry }
+module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries }
