@@ -56,7 +56,8 @@ async function appHealth() {
     const h = await httpJson('GET', APP_EMBEDDINGS_URL, '/', null, 3000)
     return { ok: true, status: h.status, service: h.service }
   } catch (err) {
-    return { ok: false, error: err.message }
+    // Do not expose raw err.message (may contain upstream body slices or tokens).
+    return { ok: false, error: err.message?.split('/').pop() || 'health error' }
   }
 }
 
