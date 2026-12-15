@@ -332,14 +332,14 @@ async function main() {
       return runWorkflow(cmd, { matterId: a.matter, playbook: a.playbook, ...(await workingFolder(a, { implicit: false })) }, a)
     case 'translate':
       if (!a._[0] || !a.to) throw new Error('usage: openlex translate FILE --to en [--glossary NAME]')
-      return runWorkflow('translate', { matterId: a.matter, file: path.resolve(a._[0]), target: a.to, glossary: a.glossary }, a)
+      return runWorkflow('translate', { matterId: a.matter, file: path.resolve(a._[0]), target: a.to, glossary: a.glossary, ...(await workingFolder(a)) }, a)
     case 'compare':
       if (a._.length < 2) throw new Error('usage: openlex compare OLD NEW')
-      return runWorkflow('compare', { matterId: a.matter, fileA: path.resolve(a._[0]), fileB: path.resolve(a._[1]), rate: a.rate !== false }, a)
+      return runWorkflow('compare', { matterId: a.matter, fileA: path.resolve(a._[0]), fileB: path.resolve(a._[1]), rate: a.rate !== false, ...(await workingFolder(a)) }, a)
     case 'analyse':
     case 'analyze':
       if (!a._.length) throw new Error('usage: openlex analyse FILE… [--matter ID]')
-      return runWorkflow('analyse', { matterId: a.matter, files: a._.map((f) => path.resolve(f)) }, a)
+      return runWorkflow('analyse', { matterId: a.matter, files: a._.map((f) => path.resolve(f)), ...(await workingFolder(a)) }, a)
     case 'recall': {
       if (!a._[0] || !a.matter) throw new Error('usage: openlex recall "words" --matter ID [--summary]')
       const q = new URLSearchParams({ id: a.matter, q: a._.join(' '), format: 'text', ...(a.summary ? { summary: '1' } : {}), ...(a.limit ? { limit: a.limit } : {}) })
@@ -481,7 +481,7 @@ async function main() {
     case 'playbook': {
       const [sub, ...files] = a._
       if (sub !== 'draft' || !files.length) throw new Error('usage: openlex playbook draft FILE… --title T [--focus words] [--save NAME]')
-      const r = await request('POST', '/api/workflows/playbooks/draft', { files: files.map((f) => path.resolve(f)), title: a.title, focus: a.focus, matterId: a.matter })
+      const r = await request('POST', '/api/workflows/playbooks/draft', { files: files.map((f) => path.resolve(f)), title: a.title, focus: a.focus, matterId: a.matter, ...(await workingFolder(a)) })
       if (a.json) return console.log(JSON.stringify(r, null, 2))
       for (const c of r.playbook.checks) console.log(`[${c.severity}] ${c.question}${c.standard ? `\n    firm standard: ${c.standard}` : '\n    (no firm standard found verbatim in the precedents)'}`)
       if (a.save) { const sv = await request('POST', '/api/workflows/playbooks', { name: a.save, playbook: r.playbook }); console.error(`saved playbook "${sv.name}" (${sv.checks} checks) → ${sv.file}`) }

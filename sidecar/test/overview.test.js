@@ -249,6 +249,11 @@ function startEngine() {
       const body = raw ? JSON.parse(raw) : {}
       const r = await ov.handle(req.method, url.pathname, url.searchParams, body)
       if (r) { res.writeHead(r.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(r.json)) }
+      if (url.pathname === '/api/folder') {
+        const p = url.searchParams.get('path') || ''
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        return res.end(JSON.stringify({ ok: true, path: p, short: p, documents: 0 }))
+      }
       if (url.pathname === '/api/workflows/run' && body.type === 'analyse') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' })
         const send = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`)

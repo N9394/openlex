@@ -66,7 +66,10 @@ function cleanSteps(raw, { documents = [] } = {}) {
   const docByName = (f) => {
     if (!f) return null
     const s = String(f)
-    if (path.isAbsolute(s)) return s
+    if (path.isAbsolute(s)) {
+      const hit = documents.find((d) => path.resolve(d) === path.resolve(s))
+      return hit || null
+    }
     return documents.find((d) => path.basename(d) === s) || documents.find((d) => path.basename(d).toLowerCase().includes(s.toLowerCase())) || null
   }
   for (const [i, r] of (Array.isArray(raw) ? raw : []).entries()) {
@@ -188,7 +191,7 @@ async function runStep(plan, step, { signal, onProgress }) {
       const { runAction } = require('./agent')
       const { Document } = require('./doc')
       const skills = require('./skills')
-      const text = step.kind === 'skill' ? String(await wf.readDoc(a.file)) : ''
+      const text = step.kind === 'skill' ? String(await wf.readDoc(require('./workflows_docs').resolveDoc(plan.matterId, a.file, { strict: true }))) : ''
       // Same context the chat route gives the agent (law search needs search + embeddings).
       const doc = new Document(text, `plan:${plan.id}:${step.id}`)
       const ctx = { doc, memory: null, session: null, search: require('./search'), embeddings: require('./embeddings'), summary: () => doc.summary() }

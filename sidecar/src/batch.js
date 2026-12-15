@@ -64,16 +64,21 @@ function resolveFiles({ files, folder, attachments, matterId }) {
   const out = []
   // Documents attached in the app (attachments.js), already read: "att:<id>".
   if (Array.isArray(attachments)) for (const id of attachments) { require('./attachments').meta(id); out.push(`att:${id}`) }
-  if (Array.isArray(files)) for (const f of files) out.push(require('./workflows_docs').resolveDoc(matterId, String(f)))
+  if (Array.isArray(files)) for (const f of files) out.push(require('./workflows_docs').resolveDoc(matterId, String(f), { strict: true }))
   if (folder) {
     const fo = require('./folder')
     const root = fo.check(folder)
     if (!root.ok) throw new Error(root.error)
+    const baseReal = (() => { try { return fs.realpathSync(root.path) } catch { return path.resolve(root.path) } })()
+    const inside = (p, base) => { const r = path.relative(base, p); return r === '' || (!!r && !r.startsWith('..') && !path.isAbsolute(r)) }
     const walk = (dir, depth = 0) => {
       if (depth > 8) return
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         if (e.name.startsWith('.')) continue
         const p = path.join(dir, e.name)
+        let real = p
+        try { real = fs.realpathSync(p) } catch { real = path.resolve(p) }
+        if (!inside(path.resolve(p), path.resolve(root.path)) || !inside(real, baseReal)) continue
         if (e.isDirectory()) walk(p, depth + 1)
         else if (SUPPORTED().includes(path.extname(e.name).toLowerCase()) && !/^analysis-/.test(e.name)) out.push(p)
       }

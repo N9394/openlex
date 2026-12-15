@@ -548,7 +548,7 @@ export function Matter({ matterId = null }) {
     setFiles([])
     let job
     try {
-      job = (await ctx.api.batchStart({ ...docs, kind, options, matterId: matterId || undefined, sessionId, message: `/${kind} ${arg}`.trim(), confirmed: true })).batch
+      job = (await ctx.api.batchStart({ ...docs, kind, options, matterId: matterId || undefined, sessionId, message: `/${kind} ${arg}`.trim(), confirmed: true, ...ctx.folderBody() })).batch
     } catch (err) { return sys(err.message, 'bad') }
     sys(`${kind === 'investigate' ? 'Investigating' : 'Due diligence of'} ${job.counts.total} document${job.counts.total === 1 ? '' : 's'}: ${job.estimate.sentence}`, 'info')
     let last = -1
@@ -584,7 +584,7 @@ export function Matter({ matterId = null }) {
     setFiles([])
     setBusy('Writing the draft…')
     try {
-      const d = (await ctx.api.draftCreate({ instruction: arg, files: att, matterId: matterId || undefined, sessionId, message: `/draft ${arg}`.trim() })).draft
+      const d = (await ctx.api.draftCreate({ instruction: arg, files: att, matterId: matterId || undefined, sessionId, message: `/draft ${arg}`.trim(), ...ctx.folderBody() })).draft
       const text = d.versions[d.versions.length - 1].text
       setMsgs((m) => [...m, { role: 'you', text: `/draft ${arg}`.trim() }, { id: ++seq, role: 'ai', text, sources: [], suggestions: [] }])
       const w = await ctx.api.exportResult('draft', d.id, 'docx')
