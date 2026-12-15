@@ -2103,8 +2103,11 @@ async function handle(req, res) {
 
     return sendJson(res, 404, { error: 'not found' })
   } catch (err) {
-    if (!res.headersSent) sendJson(res, err.status || 500, { error: safeErrMessage(err) })
-    else res.end()
+    const status = err.status || 500
+    if (status >= 500) console.error('[server] unhandled:', err && (err.stack || err.message || String(err)))
+    if (!res.headersSent) {
+      sendJson(res, status, { error: status >= 500 ? 'internal error' : safeErrMessage(err) })
+    } else res.end()
   }
 }
 

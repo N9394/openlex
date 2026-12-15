@@ -51,6 +51,8 @@ test('no raw err.message in server.js JSON/SSE response emissions (source guard)
     // condition-only check; emitted value is safeErrMessage(err)
     "return sendJson(res, 413, { error: /too large/.test(err.message) ? limits.tooLargeMessage('This file', +(req.headers['content-length'] || 0) / 1.37) : safeErrMessage(err), code: 'FILE_TOO_LARGE' })",
     "try { retryable = require('./llm').retryable(err.message) } catch { /* keep true */ }",
+    // server-side 500 log only (response is constant 'internal error', not err.message)
+    "if (status >= 500) console.error('[server] unhandled:', err && (err.stack || err.message || String(err)))",
   ])
   const raw = []
   for (let i = 0; i < lines.length; i++) {
