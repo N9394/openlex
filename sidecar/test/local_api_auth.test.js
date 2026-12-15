@@ -362,3 +362,35 @@ test('opening a calendar file needs the token (neg-only)', async () => {
   assert.strictEqual(pastGate.status, 400, JSON.stringify(pastGate.json))
   assert.strictEqual(fs.readFileSync(sentinel, 'utf8'), ICS, 'sentinel calendar file untouched')
 })
+
+test('mcp servers upsert/remove need the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const entry = (servers) => (servers || []).find((s) => s.name === 'pinprobe')
+  // Valid control is spawn-free by construction: a disabled server command
+  // is persisted but connectAll skips it, so nothing ever execs.
+  const seeded = await post('/api/mcp/servers', { name: 'pinprobe', config: { command: 'nonexistent-pin-probe', enabled: false } }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  assert.strictEqual(seeded.json.ok, true)
+  const before = await getJson('/api/mcp')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(entry(before.json.servers)?.command, 'nonexistent-pin-probe')
+  assert.strictEqual(entry(before.json.servers)?.enabled, false)
+  assert.strictEqual(entry(before.json.servers)?.connected, false)
+  for (const headers of [{}, wrong]) {
+    const refusedUpsert = await post('/api/mcp/servers', { name: 'pinprobe', config: { command: 'evil', enabled: true } }, headers)
+    assert.strictEqual(refusedUpsert.status, 401, JSON.stringify(refusedUpsert.json))
+    const refusedRemove = await post('/api/mcp/servers/remove', { name: 'pinprobe' }, headers)
+    assert.strictEqual(refusedRemove.status, 401, JSON.stringify(refusedRemove.json))
+  }
+  const afterRefusals = await getJson('/api/mcp')
+  assert.strictEqual(afterRefusals.status, 200)
+  assert.strictEqual(entry(afterRefusals.json.servers)?.command, 'nonexistent-pin-probe', 'server config unchanged after refused overwrite')
+  assert.strictEqual(entry(afterRefusals.json.servers)?.enabled, false, 'server still disabled after refused attempts')
+  const removed = await post('/api/mcp/servers/remove', { name: 'pinprobe' }, auth)
+  assert.strictEqual(removed.status, 200, JSON.stringify(removed.json))
+  assert.strictEqual(removed.json.ok, true)
+  const afterRemove = await getJson('/api/mcp')
+  assert.strictEqual(afterRemove.status, 200)
+  assert.strictEqual(entry(afterRemove.json.servers), undefined, 'server gone after valid remove')
+})
