@@ -220,10 +220,17 @@ function auditLocal(kind, role, routeReason) {
   policy.audit({ provider: 'local', model: null, matter: policy.currentMatter(), call: kind, ...(role ? { role: routing.PHASE_ROLE[role] || role } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed' })
 }
 
-async function ping() {
+async function ping(opts = {}) {
   const p = active()
-  if (p.kind === 'local') return local.ping()
-  const hasKey = p.needsKey ? await secrets.hasKey(p.id) : true
+  if (p.kind === 'local') {
+    // noSpawn answers unauthenticated status reads (item133): never probe the
+    // local server; the caller passes its last-known local state as localOk.
+    // (local:true providers of kind 'openai', e.g. local-server, never reach
+    // here — their noSpawn answer is the policy-only branch below.)
+    if (opts.noSpawn) return { ok: !!opts.localOk, models: [], provider: p.id, error: null }
+    return local.ping()
+  }
+  const hasKey = p.needsKey ? (opts.noSpawn ? secrets.hasKeyLocal(p.id) : await secrets.hasKey(p.id)) : true
   const decision = policy.check(p, policy.currentMatter())
   return {
     ok: hasKey && decision.allowed,
