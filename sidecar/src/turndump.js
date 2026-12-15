@@ -24,6 +24,7 @@ const { estimateTokens } = require('./compress')
 
 const FILE = process.env.LEXVAULT_TURNLOG_PATH || path.join(DATA_DIR, 'sidecar-turndump.jsonl')
 const MAX_BYTES = 1024 * 1024 // 1 MB
+const ERR_MAX_CHARS = 200 // item64: durable err field bound (see boundedErr)
 
 let sessionId = null
 function sid() {
@@ -32,6 +33,43 @@ function sid() {
 }
 
 function safeStr(x) { return String(x == null ? '' : x) }
+
+/** A short internal error code/status token, or '' when the value is not one. */
+function safeErrCode(value) {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return ''
+    const n = Math.trunc(value)
+    if (n === 0) return ''
+    return n >= 100 && n <= 599 ? `HTTP_${n}` : String(n)
+  }
+  if (typeof value !== 'string') return ''
+  const code = value.trim()
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(code) ? code : ''
+}
+
+/**
+ * The stored err form (item64): an explicit code is stored instead of the
+ * message; an HTTP status in a provider message is stored as HTTP_<status>
+ * instead of the body echo after it; anything else is the first line clipped
+ * to ERR_MAX_CHARS. Error text can echo provider bodies, so the durable line
+ * never carries an unbounded message (nor text past the first line).
+ */
+function boundedErr(o = {}) {
+  const src = o || {}
+  const explicit = safeErrCode(src.errCode) || safeErrCode(src.errorCode)
+  if (explicit) return explicit
+  let value = src.err || ''
+  if (value && typeof value === 'object') {
+    const coded = safeErrCode(value.code) || safeErrCode(value.status) || safeErrCode(value.statusCode)
+    if (coded) return coded
+    if (value.name === 'AbortError') return 'AbortError'
+    value = value.message || ''
+  }
+  const firstLine = safeStr(value).match(/^[^\r\n]*/)[0]
+  const http = /\b(?:HTTP|status)[ _-]?(\d{3})\b/i.exec(firstLine.slice(0, ERR_MAX_CHARS))
+  if (http) return `HTTP_${http[1]}`
+  return firstLine.slice(0, ERR_MAX_CHARS)
+}
 
 function rotateIfNeeded() {
   try {
@@ -55,7 +93,11 @@ function rotateIfNeeded() {
  *   o.reasoningChars number length of reasoning returned
  *   o.contentChars   number length of content returned
  *   o.stop       'done'|'overflow'|'error'|'aborted'
- *   o.err        string  error message when stop==='error'
+ *   o.err        string|Error  error when stop==='error' — stored bounded
+ *                (item64): code/status only when available, else the first
+ *                line clipped to ERR_MAX_CHARS
+ *   o.errCode    string|number  internal error code/status; when valid it
+ *                replaces o.err entirely in the stored line
  */
 function logTurn(o = {}) {
   try {
@@ -78,7 +120,7 @@ function logTurn(o = {}) {
       reasoningChars: o.reasoningChars | 0,
       contentChars: o.contentChars | 0,
       stop: safeStr(o.stop || 'done'),
-      err: safeStr(o.err || ''),
+      err: boundedErr(o),
     }) + '\n'
     fs.appendFileSync(FILE, line, { mode: 0o600 })
   } catch { /* logging must never break the agent */ }
@@ -111,4 +153,4 @@ function logTool(toolName, toolArgs) {
   } catch { /* never break the agent */ }
 }
 
-module.exports = { logTurn, logTool, estMessages, FILE, safeStr, sid, rotateIfNeeded, MAX_BYTES }
+module.exports = { logTurn, logTool, estMessages, FILE, safeStr, sid, rotateIfNeeded, MAX_BYTES, ERR_MAX_CHARS, boundedErr }
