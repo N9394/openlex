@@ -3,6 +3,7 @@
 // Runs in the shared OpenLex engine (sidecar/src/grid.js) under the
 // matter's data policy; the same grids are reachable from the CLI and API.
 import { useLocation } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { useCallback, useEffect, useState } from 'react'
 import { Table2, Play, RotateCcw, Download, Plus, Trash2, Lock, Unlock, X } from 'lucide-react'
 
@@ -72,6 +73,7 @@ const PRESETS: Record<string, { title: string; columns: Column[] }> = {
 const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\w]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40)
 
 export default function Grid() {
+  const { t } = useTranslation()
   const e = engine()
   const [matter, setMatter] = useState('')
   const [grids, setGrids] = useState<any[]>([])
