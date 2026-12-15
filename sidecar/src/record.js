@@ -517,6 +517,12 @@ function verify() {
 }
 
 // ── retention ────────────────────────────────────────────────────────────
+// Size bound for chain logs (activity/audit). Time-based retention is the
+// default policy (keepMonths, off by default); this bound prevents unbounded
+// growth regardless. Owner-tunable via OPENLEX_RECORD_MAX_BYTES (bytes).
+const DEFAULT_MAX_CHAIN_BYTES = 512 * 1024
+function maxChainBytes() { return Math.max(64 * 1024, parseInt(process.env.OPENLEX_RECORD_MAX_BYTES, 10) || DEFAULT_MAX_CHAIN_BYTES) }
+
 function settings() {
   try {
     const s = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'))
@@ -536,15 +542,35 @@ function setSettings({ keepMonths } = {}) {
 /** Remove entries older than the setting, each log with a marker. → [{ name, removed }] */
 function applyRetention(now = new Date()) {
   const { keepMonths } = settings()
-  if (!keepMonths) return []
-  const cut = new Date(now)
-  cut.setMonth(cut.getMonth() - keepMonths)
   const out = []
+  if (keepMonths) {
+    const cut = new Date(now)
+    cut.setMonth(cut.getMonth() - keepMonths)
+    for (const { file, name } of chainFiles()) {
+      try {
+        const removed = chain.prune(file, cut.toISOString(), now)
+        if (removed) out.push({ name, removed })
+      } catch (err) { out.push({ name, error: err.message }) }
+    }
+  }
+  // Size bound (independent of keepMonths): keep newest records, never grow
+  // unbounded. Reuses chain.prune (verified, marker-preserving rewrite).
   for (const { file, name } of chainFiles()) {
     try {
-      const removed = chain.prune(file, cut.toISOString(), now)
-      if (removed) out.push({ name, removed })
-    } catch (err) { out.push({ name, error: err.message }) }
+      let size = 0; try { size = fs.statSync(file).size } catch { continue }
+      const limit = maxChainBytes(); if (size <= limit) continue
+      for (let i = 0; i < 40 && size > limit; i++) {
+        const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
+        const entries = []
+        for (const raw of lines) { try { const e = JSON.parse(raw); const ts = e.ts || e.at; if (ts && e.chain !== 'start') entries.push(ts) } catch {} }
+        if (entries.length < 2) break
+        const cut = entries[Math.max(0, Math.floor(entries.length * 0.25))]
+        const removed = chain.prune(file, cut, now)
+        if (!removed || !removed.count) break
+        out.push({ name, removed, by: 'size' })
+        try { size = fs.statSync(file).size } catch { break }
+      }
+    } catch (err) { out.push({ name, error: err.message, by: 'size' }) }
   }
   return out
 }
@@ -712,4 +738,4 @@ function sourceUses(matterId) {
   return out
 }
 
-module.exports = { sourceUses, list, build, summarize, verify, sealAll, exportRecord, settings, setSettings, applyRetention, handle, toMarkdown, toCsv, SETTINGS_PATH, EXPLAIN, EXPLAIN_TITLE }
+module.exports = { sourceUses, list, build, summarize, verify, sealAll, exportRecord, settings, setSettings, applyRetention, handle, toMarkdown, toCsv, SETTINGS_PATH, EXPLAIN, EXPLAIN_TITLE, maxChainBytes, DEFAULT_MAX_CHAIN_BYTES }

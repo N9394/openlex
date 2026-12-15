@@ -207,8 +207,9 @@ function prune(file, cutoffIso, now = new Date()) {
   if (!v.ok) throw Object.assign(new Error(`The record in ${path.basename(file)} has a change in it (${v.broken.why}) — old entries were not removed. Export and keep it first.`), { code: 'CHAIN_BROKEN' })
   const lines = readLines(file).map(parseLine)
   // The cut: before the first line at or after the cutoff; never inside an
-  // unsealed run (its seal marker below covers it).
-  let k = lines.findIndex((L) => L.e && tsOf(L.e) >= cutoffIso)
+  // unsealed run (its seal marker below covers it). A retention marker at the
+  // start is metadata (its ts is when it was written), not a data entry.
+  let k = lines.findIndex((L, i) => L.e && !(i === 0 && L.e.chain === 'start' && L.e.why === 'retention') && tsOf(L.e) >= cutoffIso)
   if (k < 0) k = lines.length
   while (k > 0 && !lines[k - 1].h) k--
   if (k === 0) return null
