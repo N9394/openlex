@@ -264,7 +264,10 @@ async function activateToken(token) {
     if (!verifyLicense(signed)) {
       return { ok: false, error: 'License signature invalid. The App binary may be tampered with.' }
     }
-    return { ok: true, license: signed.payload }
+    return { ok: true, license: rendererIdentity(signed.payload, {
+      backendUrl, isDev, canActivate: !!LICENSE_SERVER,
+      hasActivationToken: fs.existsSync(PATHS.token),
+    }) }
   } catch (err) {
     // Device cap: pass the structured error through so the renderer can
     // show a "manage your devices" UI with the bound list. Also remove
