@@ -42,6 +42,7 @@ const model = http.createServer((req, res) => {
 
 // ── the engine's wiring, as in server.js (/api/chat + /api/permissions/answer) ──
 let perms, policy, harness
+const memories = new Set()
 const sseWrite = (res, e) => { if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(e)}\n\n`) }
 const engine = http.createServer((req, res) => {
   let raw = ''
@@ -60,12 +61,15 @@ const engine = http.createServer((req, res) => {
     const { Document } = require('../src/doc')
     const { DocMemory } = require('../src/memory')
     const doc = new Document(body.doc ?? '§ 1 The Seller shall deliver.', body.docId || `d-${Math.random()}`)
-    const ctx = { doc, memory: new DocMemory(doc.docId), session: null, summary: () => '' }
+    const memory = new DocMemory(doc.docId)
+    memories.add(memory)
+    const ctx = { doc, memory, session: null, summary: () => '' }
     const sess = { ask: body.interactive ? (e) => sseWrite(res, e) : null, signal: ac.signal, allow: body.allow || [], yes: !!body.yes, timeoutMs: body.timeoutMs }
     try {
       const r = await perms.session(sess, () => policy.withMatter(body.matterId || null, () => runAction(ctx, body.message, (e) => sseWrite(res, e), { signal: ac.signal })))
       sseWrite(res, { type: 'final', text: r.text })
     } catch (err) { sseWrite(res, { type: 'error', message: err.message }) }
+    finally { try { memory.close() } catch { /* best-effort */ } memories.delete(memory) }
     res.end()
   })
 })
@@ -116,7 +120,13 @@ test.before(async () => {
   harness = require('../src/harness')
   policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
 })
-test.after(() => { model.close(); engine.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(() => {
+  model.close()
+  engine.close()
+  for (const m of memories) { try { m.close() } catch { /* best-effort */ } }
+  memories.clear()
+  fs.rmSync(DATA, { recursive: true, force: true })
+})
 test.beforeEach(() => { setUser({}); try { fs.unlinkSync(path.join(WS, 'openlex.json')) } catch { /* none */ } replies.length = 0; requests.length = 0 })
 
 test('built-in defaults: read-only tools allowed, side effects and unknown tools asked; every tool is classified', () => {
