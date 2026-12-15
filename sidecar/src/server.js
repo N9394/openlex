@@ -1528,7 +1528,7 @@ async function handle(req, res) {
       const limits = require('./limits')
       let body
       try { body = await readBody(req, limits.maxFileMB() * 1.37 + 1) } catch (err) {
-        return sendJson(res, 413, { error: /too large/.test(err.message) ? limits.tooLargeMessage('This file', +(req.headers['content-length'] || 0) / 1.37) : err.message, code: 'FILE_TOO_LARGE' })
+        return sendJson(res, 413, { error: /too large/.test(err.message) ? limits.tooLargeMessage('This file', +(req.headers['content-length'] || 0) / 1.37) : 'request body too large', code: 'FILE_TOO_LARGE' })
       }
       try {
         require('./workspace').setBase(require('./agent-config').load().workspace)
@@ -1539,7 +1539,13 @@ async function handle(req, res) {
         }))
         return sendJson(res, 200, { attachment: att })
       } catch (err) {
-        return sendJson(res, err.code === 'FILE_TOO_LARGE' ? 413 : 400, { error: err.message, ...(err.code ? { code: err.code } : {}) })
+        const code = err && err.code ? err.code : undefined
+        let error
+        if (code === 'FILE_TOO_LARGE') error = err.message
+        else if (code === 'EMPTY' || code === 'NOT_ALLOWED') error = err.message
+        else if (/unknown attachment/i.test(String(err && err.message || ''))) error = 'unknown attachment'
+        else error = 'document read failed'
+        return sendJson(res, code === 'FILE_TOO_LARGE' ? 413 : 400, { error, ...(code ? { code } : {}) })
       }
     }
     // An attached document's text (DocumentView): ?id=&offset=&limit= (characters).
@@ -1551,7 +1557,10 @@ async function handle(req, res) {
         const offset = Math.max(0, +(url.searchParams.get('offset') || 0))
         const limit = Math.min(2000000, Math.max(1000, +(url.searchParams.get('limit') || 400000)))
         return sendJson(res, 200, { attachment: at.meta(id), text: text.slice(offset, offset + limit), offset, total: text.length, more: offset + limit < text.length })
-      } catch (err) { return sendJson(res, 404, { error: err.message }) }
+      } catch (err) {
+        const msg = err && /unknown attachment/i.test(String(err.message || '')) ? 'unknown attachment' : 'attachment not found'
+        return sendJson(res, 404, { error: msg })
+      }
     }
     // The full document analysis as a chat turn (the app's /analyse and
     // drop-a-document): live steps, then an `analysis` event with the
