@@ -172,12 +172,76 @@ function streamSha256(p) {
   })
 }
 
+
+/** Fail-closed: a payload manifest without a valid sha256 must not be trusted. */
+function requireManifestSha256(manifest) {
+  const sha = manifest && manifest.sha256
+  if (typeof sha !== 'string' || !/^[0-9a-fA-F]{64}$/.test(sha)) {
+    throw new Error('manifest has no valid sha256 — refusing to trust payload')
+  }
+  return sha
+}
+
+/** Fail-closed: payload filename must be a safe basename .zip (no traversal). */
+function requireSafePayloadFilename(name) {
+  if (typeof name !== 'string' || !name || name !== path.basename(name) || /[\\/]/.test(name) || !/\.zip$/.test(name)) {
+    throw new Error('manifest has no valid payload filename — refusing to trust payload')
+  }
+  return name
+}
+
+/** Fail-closed: only a strictly newer version may be downloaded/applied. */
+function requireNewerVersion(remote, current) {
+  if (!remote || !current || compareVersion(remote, current) <= 0) {
+    throw new Error(`refusing non-newer update version ${remote} (current ${current})`)
+  }
+  return remote
+}
+
+/** Fail-closed: an archive entry must resolve inside destDir. */
+function requireSafeExtractionEntry(entry, destDir) {
+  const e = String(entry || '')
+  if (!e || path.isAbsolute(e) || /^[a-zA-Z]:[\\/]/.test(e)) throw new Error(`unsafe extraction entry: ${entry}`)
+  const dest = path.resolve(destDir)
+  const target = path.resolve(dest, e)
+  if (target !== dest && !target.startsWith(dest + path.sep)) throw new Error(`extraction entry escapes destination: ${entry}`)
+  return target
+}
+
+/**
+ * Fail-closed: refuse link/special entries in a verbose tar listing.
+ * Both GNU tar and bsdtar print a mode string first (`-rw-…`, `drwx…`,
+ * `lrwx…` for symlinks, `hrw-…` for hardlinks); a lexical name check
+ * cannot see that `sidecar/src` is a symlink to outside the staging dir,
+ * so any entry whose type char is a link or special file is refused
+ * before extraction. Unexpected formats simply do not match and fall
+ * through to the lexical guard — they never pass a link silently here
+ * because the known link chars are what payloads would carry.
+ */
+function requireNoLinkTarEntries(verboseListing) {
+  for (const line of String(verboseListing || '').split(/\r?\n/).filter(Boolean)) {
+    const type = line[0]
+    if (type === 'l' || type === 'h' || type === 'c' || type === 'b' || type === 'p') {
+      throw new Error(`unsafe extraction entry (link or special file): ${line.trim()}`)
+    }
+  }
+}
+
 /** Extract a zip with bsdtar (ships with macOS and Windows 10+). */
 async function extractZip(zipPath, destDir) {
   // Windows: the system's bsdtar by full path. A GNU tar from Git for Windows
   // earlier on PATH cannot read zip files and takes "C:" for a remote host.
   const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar'
   fs.mkdirSync(destDir, { recursive: true })
+  // Fail-closed: list first and refuse any entry that escapes destDir (zip-slip).
+  let listing = ''
+  try { listing = execFileSync(tar, ['-tf', zipPath], { encoding: 'utf8', stdio: 'pipe' }) } catch (e) { throw new Error(`cannot list update payload: ${e.message}`) }
+  for (const entry of listing.split(/\r?\n/).filter(Boolean)) requireSafeExtractionEntry(entry, destDir)
+  // A lexically-safe name can still be a symlink pointing outside destDir;
+  // refuse link/special entries from the verbose listing before extracting.
+  let verbose = ''
+  try { verbose = execFileSync(tar, ['-tvf', zipPath], { encoding: 'utf8', stdio: 'pipe' }) } catch (e) { throw new Error(`cannot list update payload (verbose): ${e.message}`) }
+  requireNoLinkTarEntries(verbose)
   execFileSync(tar, ['-xf', zipPath, '-C', destDir], { stdio: 'pipe' })
 }
 
@@ -305,8 +369,10 @@ class Updater {
      if (!token) throw new Error('no token — cannot download update')
     const manifest = await fetchJson(`${licenseBase()}/api/app/update/plugin-${platformKey()}`, token)
     assertManifestTrusted(manifest)
-    const artifactName = manifest.filename
-    if (!artifactName || !/\.zip$/.test(String(artifactName))) throw new Error('manifest has no valid payload filename')
+    const expectedSha256 = requireManifestSha256(manifest)
+    const artifactName = requireSafePayloadFilename(manifest.filename)
+    requireNewerVersion(manifest.version, PLUGIN_VERSION)
+
     const artifactPath = safeJoin(UPDATES_DIR, artifactName)
     const safeArtifactName = path.basename(String(artifactName))
     // Sweep old payloads so the updates dir doesn't grow unbounded.
@@ -318,7 +384,7 @@ class Updater {
     if (fs.existsSync(artifactPath)) {
       // Already downloaded — verify; redownload on mismatch.
       const actual = await streamSha256(artifactPath)
-      if (!manifest.sha256 || actual === manifest.sha256) {
+      if (actual.toLowerCase() === expectedSha256.toLowerCase()) {
         this.pendingArtifactPath = artifactPath
         this.pendingVersion = manifest.version
         return artifactPath
@@ -330,7 +396,8 @@ class Updater {
     let lastPct = -1
     await downloadFile(`${licenseBase()}/api/app/update/plugin/${encodeURIComponent(safeArtifactName)}`, artifactPath, {
       token,
-      expectedSha256: manifest.sha256,
+      expectedSha256: expectedSha256,
+      requireSha256: true,
       onProgress: (e) => {
         const pct = e.pct
         if (pct !== lastPct) { lastPct = pct; this.emit({ kind: 'downloading', pct, received: e.received, total: e.total }) }
@@ -349,6 +416,10 @@ class Updater {
   async apply() {
     if (this.applying) throw new Error('update already in progress')
     if (!this.pendingArtifactPath) throw new Error('no downloaded update to apply')
+    // TOCTOU re-check at apply time: download() validated the pending
+    // version, but apply is a separate request — a stale or tampered
+    // pendingVersion must not swap in a downgrade/equal payload.
+    requireNewerVersion(this.pendingVersion, PLUGIN_VERSION)
     this.applying = true
     try {
       // applyUpdate is a module-level function reading this.pendingVersion —
@@ -404,4 +475,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted }
+module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries }

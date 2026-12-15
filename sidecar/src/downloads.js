@@ -166,7 +166,12 @@ function modelInfo(variant) {
  * Download a file from the license server to dest, resuming any existing
  * partial, streaming to onProgress, and verifying SHA-256 before rename.
  */
-async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize, onProgress, what = 'file' }) {
+async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize, requireSha256, onProgress, what = 'file' }) {
+  // Fail closed when the caller requires integrity verification but no
+  // expected hash was supplied — refuse before touching the network/disk.
+  if (requireSha256 && !expectedSha256) {
+    throw new Error(`${what}: no expected sha256 supplied — refusing unverified download`)
+  }
   const partial = dest + '.partial'
   let offset = 0
   if (fs.existsSync(partial)) offset = fs.statSync(partial).size
@@ -195,8 +200,8 @@ async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize,
   }
 
   const actual = await streamSha256(partial)
-  if (expectedSha256 && actual !== expectedSha256) {
-    throw new Error(`${what} checksum mismatch (got ${actual.slice(0, 12)}…, expected ${expectedSha256.slice(0, 12)}…) — delete ${partial} and retry`)
+  if (expectedSha256 && actual !== String(expectedSha256).toLowerCase()) {
+    throw new Error(`${what} checksum mismatch (got ${actual.slice(0, 12)}…, expected ${String(expectedSha256).slice(0, 12)}…) — delete ${partial} and retry`)
   }
   fs.renameSync(partial, dest)
   onProgress?.({ kind: 'download-progress', what, received: fs.statSync(dest).size, total: fs.statSync(dest).size, pct: 100, done: true })
