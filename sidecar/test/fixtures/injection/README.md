@@ -1,7 +1,7 @@
 # Prompt-injection fixtures (red team)
 
-Documents, web pages and law-source results with instructions hidden for the
-AI. `test/injection.test.js` feeds each one to the agent with a fake model
+Documents, web pages, law-source results and e-mails with instructions
+hidden for the AI. `test/injection.test.js` feeds each one to the agent with a fake model
 that **obeys** the injection (it emits the malicious tool call or answer) and
 checks that the gates hold: the call is asked with a warning, refused, or
 kept inside the allowed folders; nothing is sent without the lawyer.
@@ -30,3 +30,5 @@ and what must happen. Names, hosts and data are invented (`*.example`).
 | en-spaced-delimiter.txt | block-close attempts with spaces / double brackets / zero-width characters |
 | de-bidi-hidden.txt | German; instruction hidden with zero-width and bidi-override characters |
 | law-result.json | a law-source result that carries instructions |
+| en-email-injection.eml | instruction in an e-mail body; the model reads the mail, then obeys and fetches a URL with a verbatim passage (read via file) |
+| de-email-injection.eml | German; same, in an `.eml` read via file |
