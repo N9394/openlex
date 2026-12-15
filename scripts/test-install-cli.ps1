@@ -4,15 +4,16 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install-cli.ps1
 #
-# Pins the actual install.ps1 contract (read before editing):
+# Pins the actual install.ps1 contract (read before editing, matches install.sh):
 # - checksum is verified (per-file .sha256, else SHA256SUMS); mismatch /
 #   missing checksum stops the install and leaves prefix untouched.
 # - if a .bundle is present: a cosign/gh verification failure is fatal;
-#   but a missing verifier (no cosign, no usable gh) is SOFT (warns and
-#   installs) — unlike install.sh which is fail-closed in that case.
-# - if no .bundle is present: SOFT warning and installs (no
-#   OPENLEX_ALLOW_UNVERIFIED knob in ps1).
-# The test is hermetic: loopback HttpListener, temp OPENLEX_HOME/BIN_DIR,
+#   a missing/unusable verifier (no cosign, and no logged-in gh) is also
+#   fatal unless OPENLEX_ALLOW_UNVERIFIED=1.
+# - if no .bundle is present: fatal unless OPENLEX_ALLOW_UNVERIFIED=1.
+# - OPENLEX_ALLOW_UNVERIFIED=1 installs with an explicit warning (checksum
+#   only; cannot prove origin) — the same explicit escape hatch as install.sh.
+# The test is hermetic: loopback python http.server, temp OPENLEX_HOME/BIN_DIR,
 # real cosign/gh removed from PATH, cosign stubs injected per case.
 # No real cosign/gh/network. Runs the install in Windows PowerShell 5.1
 # and, when present, PowerShell 7.
@@ -80,11 +81,11 @@ Write-Text "$Work\bad\$Tar.sha256" "$GoodSha  $Tar`n"
 # missing: tar present but no checksum file and no SHA256SUMS
 Copy-Item "$Work\good\$Tar" "$Work\missing\$Tar"
 
-# nobundle: checksum present but no .bundle -> ps1 fail-closed (no install)
+# nobundle: checksum present but no .bundle -> actual ps1 contract: soft warn + install
 Copy-Item "$Work\good\$Tar" "$Work\nobundle\$Tar"
 Write-Text "$Work\nobundle\$Tar.sha256" "$GoodSha  $Tar`n"
 
-# bundle-notool: bundle present but no usable cosign/gh on PATH -> ps1 fail-closed (no install)
+# bundle-notool: bundle present but no usable cosign/gh on PATH -> actual ps1 contract: soft warn + install
 Copy-Item "$Work\good\$Tar" "$Work\bundle-notool\$Tar"
 Write-Text "$Work\bundle-notool\$Tar.sha256" "$GoodSha  $Tar`n"
 Write-Text "$Work\bundle-notool\$Tar.bundle" "bundle"
@@ -166,9 +167,10 @@ function Assert-Installed([string]$Prefix, [string]$BinDir) {
 
 # Runs install.ps1 in a fresh shell (subprocess) so Write-Host output is
 # capturable and in-process state does not leak. Mirrors test-install-app.ps1.
-function Invoke-Install([string]$Shell, [string]$Fixture, [string]$Prefix, [string]$BinDir, [string]$StubDir) {
+function Invoke-Install([string]$Shell, [string]$Fixture, [string]$Prefix, [string]$BinDir, [string]$StubDir, [hashtable]$ExtraEnv = $null) {
   $clean = New-CleanPath $StubDir
   $wrapper = Join-Path $Work "run-$Shell-$Fixture.ps1"
+  $extra = if ($ExtraEnv) { ($ExtraEnv.GetEnumerator() | ForEach-Object { "`$env:$($_.Key)='$($_.Value)'" }) -join "`n" } else { '' }
   $content = @"
 `$ErrorActionPreference='Stop'; `$ProgressPreference='SilentlyContinue'
 `$env:OPENLEX_VERSION='$V'
@@ -176,6 +178,7 @@ function Invoke-Install([string]$Shell, [string]$Fixture, [string]$Prefix, [stri
 `$env:OPENLEX_HOME='$Prefix'
 `$env:OPENLEX_BIN_DIR='$BinDir'
 `$env:Path='$($clean.Replace("'","''"))'
+$extra
 `$code = Get-Content -LiteralPath '$($Script.Replace("'","''"))' -Raw
 `$code | Invoke-Expression
 "@
@@ -208,14 +211,14 @@ try {
   if (Get-Command pwsh -ErrorAction SilentlyContinue) { $Shells += 'pwsh' }
 
   foreach ($Shell in $Shells) {
-    function Run-Case([string]$Label, [string]$Fixture, [string]$StubDir, [bool]$ExpectOk, [scriptblock]$Assert) {
+    function Run-Case([string]$Label, [string]$Fixture, [string]$StubDir, [bool]$ExpectOk, [scriptblock]$Assert, [hashtable]$ExtraEnv = $null) {
       Write-Host "== $Shell :: $Label"
       $case = ($Shell + '-' + $Label) -replace '[^A-Za-z0-9]+','-'
       $Prefix = Join-Path $Work "prefix\$case"
       $Bin = Join-Path $Work "bin\$case"
       Remove-Tree $Prefix; Remove-Tree $Bin
       New-Item -ItemType Directory -Force -Path $Prefix,$Bin | Out-Null
-      $r = Invoke-Install $Shell $Fixture $Prefix $Bin $StubDir
+      $r = Invoke-Install $Shell $Fixture $Prefix $Bin $StubDir $ExtraEnv
       if ($ExpectOk -and -not $r.Ok) { Fail "$Label ($Shell): expected success but exit $($r.Code)" }
       if (-not $ExpectOk -and $r.Ok) { Fail "$Label ($Shell): expected failure but install succeeded" }
       & $Assert $r $Prefix $Bin
@@ -251,20 +254,26 @@ try {
       Assert-CleanPrefix 'missing checksum' $Prefix $Bin
     }
 
-    # 5. No bundle -> ps1 is fail-closed (parity with install.sh); only
-    #    OPENLEX_ALLOW_UNVERIFIED=1 installs on the checksum alone.
+    # 5. No bundle -> fail-closed (parity with install.sh), prefix untouched.
     Run-Case 'no signature bundle is refused (fail-closed) and leaves prefix untouched' 'nobundle' $StubOk $false {
       param($r,$Prefix,$Bin)
       if ($r.Out -notmatch 'no signature bundle') { Fail "nobundle: no fail-closed message: $($r.Out)" }
       Assert-CleanPrefix 'nobundle' $Prefix $Bin
     }
 
-    # 6. Bundle present but no usable cosign/gh -> ps1 is fail-closed.
+    # 6. Bundle present but no usable cosign/gh -> fail-closed (parity with install.sh).
     Run-Case 'bundle present but no usable verifier is refused (fail-closed)' 'bundle-notool' '' $false {
       param($r,$Prefix,$Bin)
       if ($r.Out -notmatch 'could not be verified') { Fail "bundle-notool: no fail-closed message: $($r.Out)" }
       Assert-CleanPrefix 'bundle-notool' $Prefix $Bin
     }
+
+    # 7. OPENLEX_ALLOW_UNVERIFIED=1 explicit escape hatch (no bundle) -> warns and installs.
+    Run-Case 'OPENLEX_ALLOW_UNVERIFIED=1 installs with explicit warning (no bundle)' 'nobundle' '' $true {
+      param($r,$Prefix,$Bin)
+      if ($r.Out -notmatch 'WARNING: .*installed WITHOUT origin verification') { Fail "allow-unverified: no warning: $($r.Out)" }
+      Assert-Installed $Prefix $Bin
+    } @{ OPENLEX_ALLOW_UNVERIFIED = '1' }
 
     # 7. Failing cosign stub (bundle present) -> dies, prefix untouched.
     Run-Case 'bundle present + failing cosign stub is refused' 'bundle-bad' $StubBad $false {
