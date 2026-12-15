@@ -209,21 +209,39 @@ function requireSafeExtractionEntry(entry, destDir) {
 }
 
 /**
- * Fail-closed: refuse link/special entries in a verbose tar listing.
- * Both GNU tar and bsdtar print a mode string first (`-rw-…`, `drwx…`,
- * `lrwx…` for symlinks, `hrw-…` for hardlinks); a lexical name check
- * cannot see that `sidecar/src` is a symlink to outside the staging dir,
- * so any entry whose type char is a link or special file is refused
- * before extraction. Unexpected formats simply do not match and fall
- * through to the lexical guard — they never pass a link silently here
- * because the known link chars are what payloads would carry.
+ * Fail-closed: refuse link/special entries in a verbose tar listing, and
+ * refuse any listing line that is not in the expected shape at all.
+ * Both GNU tar and bsdtar print a 10-char mode string first (`-rw-…`,
+ * `drwxr-xr-x`, `lrwx…` for symlinks, `hrw-…` for hardlinks; measured on
+ * GNU tar 1.35 and bsdtar 3.7.2, including bsdtar zip listings whose
+ * entries without unix modes synthesise `-rw-------`); a lexical name
+ * check cannot see that `sidecar/src` is a symlink to outside the
+ * staging dir, so any entry whose type char is not a regular file or
+ * directory is refused before extraction. A line that does not match
+ * the mode-string shape (unknown type char, malformed permissions, no
+ * whitespace-delimited rest) is refused too: an unrecognized listing
+ * format must never silently pass a link entry (PR #218 review note).
+ * An optional single ACL-marker char (+@/.) after the mode string is
+ * tolerated — it sits after the fixed 10 chars and cannot mask the
+ * type char. One more trap: bsdtar lists a hardlink whose header
+ * carries a size as a regular file (`-rw-r--r-- … name link to
+ * target`, measured on libarchive 3.7.2) while GNU tar prints `h…`
+ * for the same entry — so the ` link to ` suffix both tools append
+ * for hardlinks is refused whatever the type char says. (A payload
+ * filename literally containing ` link to ` would false-refuse;
+ * fail-closed, and our payload names never contain it.)
  */
+const TAR_MODE_SHAPE = /^([bcdhlps?-])([r-][w-][xSs-])([r-][w-][xSs-])([r-][w-][xTt-])[+@.]?\s+\S/
+const TAR_HARDLINK_SUFFIX = /\slink to\s/
 function requireNoLinkTarEntries(verboseListing) {
-  for (const line of String(verboseListing || '').split(/\r?\n/).filter(Boolean)) {
-    const type = line[0]
-    if (type === 'l' || type === 'h' || type === 'c' || type === 'b' || type === 'p') {
-      throw new Error(`unsafe extraction entry (link or special file): ${line.trim()}`)
-    }
+  const lines = String(verboseListing || '').split(/\r?\n/)
+  // A trailing newline terminates the last line; it is not a blank line.
+  if (lines[lines.length - 1] === '') lines.pop()
+  if (lines.length === 0) throw new Error('unsafe extraction entry (empty tar listing): refusing to extract')
+  for (const line of lines) {
+    const m = TAR_MODE_SHAPE.exec(line)
+    if (!m) throw new Error(`unsafe extraction entry (unrecognized tar listing line): ${line.trim().slice(0, 120)}`)
+    if (TAR_HARDLINK_SUFFIX.test(line) || (m[1] !== '-' && m[1] !== 'd')) throw new Error(`unsafe extraction entry (link or special file): ${line.trim().slice(0, 120)}`)
   }
 }
 
@@ -312,6 +330,7 @@ class Updater {
     this.applying = false
     this.pendingArtifactPath = null
     this.pendingVersion = null
+    this.pendingSha256 = null
   }
 
   emit(payload) {
@@ -387,6 +406,7 @@ class Updater {
       if (actual.toLowerCase() === expectedSha256.toLowerCase()) {
         this.pendingArtifactPath = artifactPath
         this.pendingVersion = manifest.version
+        this.pendingSha256 = expectedSha256
         return artifactPath
       }
       fs.rmSync(artifactPath, { force: true })
@@ -406,6 +426,7 @@ class Updater {
 
     this.pendingArtifactPath = artifactPath
     this.pendingVersion = manifest.version
+    this.pendingSha256 = expectedSha256
     return artifactPath
   }
 
@@ -420,8 +441,25 @@ class Updater {
     // version, but apply is a separate request — a stale or tampered
     // pendingVersion must not swap in a downgrade/equal payload.
     requireNewerVersion(this.pendingVersion, PLUGIN_VERSION)
+    // TOCTOU re-hash: download() verified the payload sha256, but the file
+    // could have been swapped between download and apply. Only download()
+    // sets pendingArtifactPath in production and it always records the
+    // hash, so a missing recorded hash means apply() was handed an
+    // unverified artifact — refuse rather than skip the re-check.
+    if (!this.pendingSha256) throw new Error('no recorded sha256 for pending update artifact — refusing to apply')
+    // Set the gate before the first await: check-and-set must be atomic
+    // or a concurrent apply()/download() interleaves past it.
     this.applying = true
     try {
+      let actual
+      try {
+        actual = await streamSha256(this.pendingArtifactPath)
+      } catch (e) {
+        throw new Error(`sha256 re-check failed for pending update artifact — refusing to apply (${e.message})`)
+      }
+      if (actual.toLowerCase() !== String(this.pendingSha256).toLowerCase()) {
+        throw new Error(`sha256 mismatch for pending update artifact — refusing to apply (expected ${this.pendingSha256}, got ${actual})`)
+      }
       // applyUpdate is a module-level function reading this.pendingVersion —
       // bind the Updater instance (dropping the bind broke the marker write).
       const backup = await applyUpdate.bind(this)(this.pendingArtifactPath, this.emit)
