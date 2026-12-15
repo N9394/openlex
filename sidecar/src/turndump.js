@@ -6,7 +6,9 @@
  * launched by Word's VBS wrapper), so after a crash the model's behaviour is
  * unrecoverable. This module gives every turn a durable record: phase, token
  * estimate, what compaction did, which tool fired (hop loop), latency, and a
- * size signature of the reply. One JSON object per line in
+ * size signature of the reply. Tool dispatches carry only activity's safe
+ * toolDetail form (file basename, web host, search words — never raw args,
+ * which hold document text; item 35). One JSON object per line in
  * ~/.lexvault/sidecar-turndump.jsonl (rotates at 1 MB, keeps one old file).
  *
  * Cheap: synchronous append, no reads, no in-memory buffer. A typical turn
@@ -80,16 +82,23 @@ function estMessages(messages) {
   return (messages || []).reduce((n, m) => n + estimateTokens(m.content || ''), 0)
 }
 
-/** Record a tool dispatch from the hop loop (correlates to a turn via `sid`). */
+/**
+ * Record a tool dispatch from the hop loop (correlates to a turn via `sid`).
+ * Stores only the safe detail (activity.toolDetail: basename/host/search
+ * words), never the raw args — write_file content and friends are document
+ * text and must not persist here (item 35).
+ */
 function logTool(toolName, toolArgs) {
   try {
     rotateIfNeeded()
+    let detail = null
+    try { detail = require('./activity').toolDetail(toolName || '', toolArgs && typeof toolArgs === 'object' ? toolArgs : {}, null) } catch { detail = null }
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       sid: sid(),
       type: 'tool',
       tool: safeStr(toolName || ''),
-      args: toolArgs && typeof toolArgs === 'object' ? toolArgs : null,
+      args: detail,
     }) + '\n'
     fs.appendFileSync(FILE, line, { mode: 0o600 })
   } catch { /* never break the agent */ }

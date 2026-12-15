@@ -112,20 +112,22 @@ test("logTurn: toolArgs null when not object", () => {
 
 test("logTool: appends valid JSONL with type=tool", () => {
   cleanup();
-  logTool("search", { q: "test" });
+  // Item 35: args carries only activity.toolDetail's safe form — the
+  // query (whitelisted, clipped) stays, everything else (content) drops.
+  logTool("search_law", { query: "test", content: "must not persist" });
   const lines = fs.readFileSync(tmpFile, "utf8").trim().split("\n");
   assert.equal(lines.length, 1);
   const obj = JSON.parse(lines[0]);
   assert.equal(obj.type, "tool");
-  assert.equal(obj.tool, "search");
-  assert.deepEqual(obj.args, { q: "test" });
+  assert.equal(obj.tool, "search_law");
+  assert.deepEqual(obj.args, { query: "test" });
 });
 
 test("logTool: handles null args", () => {
   cleanup();
   logTool("noop", null);
   const obj = JSON.parse(fs.readFileSync(tmpFile, "utf8").trim());
-  assert.equal(obj.args, null);
+  assert.deepEqual(obj.args, {});
 });
 
 test("estMessages: sums token estimates", () => {

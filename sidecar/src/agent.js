@@ -556,7 +556,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
       // (max_tokens cut mid-object). Retry once with a bigger budget —
       // a truncated tool call must never become the user-facing answer.
       if (/^\s*\{/.test(cursor) && !finalRetried) {
-        console.warn('[agent] truncated reply:', cursor.length, 'chars:', JSON.stringify(String(cursor).slice(0, 300)))
+        console.warn('[agent] truncated reply:', cursor.length, 'chars')
         emit('step', { text: 'writing… (truncated — retrying)', kind: 'retry' })
         finalRetried = true
         // Full conversation, not just the last result: the model needs the
@@ -597,7 +597,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
     if ((!KNOWN_TOOLS.has(toolName) && !require('./mcp/client').hasTool(toolName)) || (skillTools && !skillTools.has(toolName))) {
       // Unknown tool: NEVER surface raw JSON as the answer. Steer once
       // with the valid tool list, then hand over to the write phase.
-      console.warn('[agent] unknown tool response:', String(cursor).slice(0, 120))
+      console.warn('[agent] unknown tool response:', String(cursor).length, 'chars')
       if (!steerRetried) {
         steerRetried = true
         emit('step', { text: `retrying… ("${call.tool}" not available)`, kind: 'retry' })
@@ -890,13 +890,13 @@ ANCHOR RULE: never quote more than ONE sentence (≤220 chars) in an anchor — 
       // cut-off JSON so raw JSON never reaches the user.
       let content = w.content
       if (!writeRetried && /^\s*\{/.test(String(content || '').trim())) {
-        console.warn('[agent] write truncated:', String(content || '').length, 'chars:', JSON.stringify(String(content || '').slice(0, 300)))
+        console.warn('[agent] write truncated:', String(content || '').length, 'chars')
         emit('step', { text: 'writing… (truncated — retrying)', kind: 'retry' })
         writeRetried = true
         const retryMsgs = [...writeCtx, { role: 'user', content: 'Your previous reply was cut off mid-JSON (it ended prematurely). Emit the complete tool call now. ANCHOR RULE: each anchor ≤220 chars (one sentence only) — long verbatim anchors make the reply end early. Keep proposed_text complete.' }]
         // thinking:false — shorter generation, more likely to complete on RDNA1
         const wRetry = await thinkChat(retryMsgs, { maxTokens: retryTokensFor(retryMsgs), phase: 'writing', thinking: false, emit })
-        console.warn('[agent] write retry:', String(wRetry.content || '').length, 'chars:', JSON.stringify(String(wRetry.content || '').slice(0, 160)))
+        console.warn('[agent] write retry:', String(wRetry.content || '').length, 'chars')
         if (wRetry.reasoning.trim()) emit('reasoning', { text: showReasoning(wRetry.reasoning), write: true })
         content = wRetry.content
       }
