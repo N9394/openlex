@@ -111,4 +111,12 @@ async function hasKey(id) {
   return !!(await getKey(id))
 }
 
-module.exports = { setKey, getKey, deleteKey, hasKey, envKey, _wrap: wrap, _unwrap: unwrap }
+/** Presence check that never spawns the OS keychain helper: env override or memory cache only.
+ *  For unauthenticated read paths — a plain local GET must not spawn subprocesses (the key may
+ *  simply read as absent until an authorised request has read it into the cache). */
+function hasKeyLocal(id) {
+  validId(id)
+  return !!(envKey(id) || cache.get(id))
+}
+
+module.exports = { setKey, getKey, deleteKey, hasKey, hasKeyLocal, envKey, _wrap: wrap, _unwrap: unwrap }
