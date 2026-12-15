@@ -147,7 +147,8 @@ async function investigateOne({ matterId = null, file, attachments, name, option
   }
 
   // 2. deep reading of what was selected (in parts that fit the model).
-  const parts = an.splitParts(body, st.mode === 'full' && st.kind === 'cloud' ? Math.max(body.length, 1) : st.partChars)
+  const dedupedBody = wf.dedupeParagraphs(body)
+  const parts = an.splitParts(dedupedBody, st.mode === 'full' && st.kind === 'cloud' ? Math.max(dedupedBody.length, 1) : st.partChars)
   const raw = { summary: [], findings: [], relevant: false }
   for (const [pi, part] of parts.entries()) {
     if (signal?.aborted) break
