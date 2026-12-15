@@ -16,6 +16,7 @@ const path = require('path')
 const http = require('http')
 const https = require('https')
 const crypto = require('crypto')
+const { tlsRejectUnauthorized } = require('./tls-policy')
 
 const DATA_DIR = process.env.LEXVAULT_DATA_DIR || path.join(os.homedir(), '.lexvault')
 const RUN_DIR = path.join(DATA_DIR, 'run')
@@ -99,6 +100,7 @@ class HubClient {
     const lib = u.protocol === 'https:' ? https : http
     const payload = body ? JSON.stringify(body) : null
     const opts = {
+      rejectUnauthorized: tlsRejectUnauthorized(),
       method,
       headers: {
         Authorization: `Bearer ${ensureToken()}`,
@@ -110,7 +112,7 @@ class HubClient {
       timeout: /^\/api\/(document\/read|batch\/(estimate|start)|analysis\/export|draft\b|saved\/export|investigation\/export|diligence\/export)/.test(pathname) ? 600000 : 10000,
     }
     // Trust the sidecar's own localhost cert (self-signed) — and only it.
-    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca) } catch { /* fall through to system CAs */ } }
+    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca); opts.rejectUnauthorized = true } catch { /* fall through to system CAs */ } }
     return new Promise((resolve, reject) => {
       const req = lib.request(u, opts, (res) => {
         const chunks = []
@@ -145,8 +147,8 @@ class HubClient {
     const u = new URL(pathname, sc.url)
     const lib = u.protocol === 'https:' ? https : http
     const payload = JSON.stringify(body || {})
-    const opts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app' } }
-    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca) } catch { /* system CAs */ } }
+    const opts = { rejectUnauthorized: tlsRejectUnauthorized(), method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app' } }
+    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca); opts.rejectUnauthorized = true } catch { /* system CAs */ } }
     return new Promise((resolve, reject) => {
       const req = lib.request(u, opts, (res) => {
         res.setEncoding('utf8')
@@ -187,8 +189,8 @@ class HubClient {
     this.sidecar = sc
     const u = new URL('/api/hub/events', sc.url)
     const lib = u.protocol === 'https:' ? https : http
-    const opts = { headers: { Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app', Accept: 'text/event-stream' } }
-    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca) } catch { /* system CAs */ } }
+    const opts = { rejectUnauthorized: tlsRejectUnauthorized(), headers: { Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app', Accept: 'text/event-stream' } }
+    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca); opts.rejectUnauthorized = true } catch { /* system CAs */ } }
     const req = lib.get(u, opts, (res) => {
       if (res.statusCode !== 200) { res.resume(); this.req = null; this._setConnected(false); return }
       this._setConnected(true)

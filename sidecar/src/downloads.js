@@ -22,6 +22,7 @@ const http = require('http')
 const https = require('https')
 const { LICENSE_URL, DATA_DIR } = require('./config')
 const { loadToken } = require('./license')
+const { tlsRejectUnauthorized } = require('./tls_policy')
 
 const MODELS_DIR = path.join(DATA_DIR, 'models')
 const PACKS_DIR = path.join(DATA_DIR, 'packs')
@@ -66,7 +67,7 @@ function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
     if (range) headers.Range = `bytes=${range}-`
     const reqLib = u.protocol === 'http:' ? http : https
     const req = reqLib.request(
-      { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET', headers, timeout: timeoutMs, rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0' },
+      { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET', headers, timeout: timeoutMs, rejectUnauthorized: tlsRejectUnauthorized() },
       (res) => {
         if (res.statusCode === 401 || res.statusCode === 403) {
           res.resume()
@@ -104,7 +105,7 @@ async function fetchJson(urlStr, token) {
     const reqLib = u.protocol === 'http:' ? http : https
     const req = reqLib.request(
       { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET',
-        headers: token ? { Authorization: `Bearer ${token}` } : {}, timeout: 20000, rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0' },
+        headers: token ? { Authorization: `Bearer ${token}` } : {}, timeout: 20000, rejectUnauthorized: tlsRejectUnauthorized() },
       (res) => {
         const chunks = []
         res.on('data', (c) => chunks.push(c))

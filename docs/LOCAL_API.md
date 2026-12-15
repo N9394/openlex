@@ -343,3 +343,4 @@ Every `LEXVAULT_*` variable can also be given as `OPENLEX_*`, for example `OPENL
 | `OPENLEX_TRUSTED_ORIGINS` | Extra allowed `Origin`s, comma-separated. |
 | `OPENLEX_OCR=0` / `OPENLEX_OCR_LANGS` | Turns OCR off, or sets the OCR languages. |
 | `LEXVAULT_KEEPALIVE=1` | Keeps the engine running when Word and Outlook are closed. |
+| `OPENLEX_ALLOW_INSECURE_TLS=1` (alias `LEXVAULT_ALLOW_INSECURE_TLS=1`) | **Development only — never production.** Disables TLS certificate verification for OpenLex's own HTTPS clients (license, model/pack downloads, updates), e.g. against a self-signed local license server. Certificate verification is on by default and stays on even if the generic `NODE_TLS_REJECT_UNAUTHORIZED=0` is set; only this explicit OpenLex-specific switch turns it off (with a warning in the log). |

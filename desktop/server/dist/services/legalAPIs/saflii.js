@@ -44,7 +44,11 @@ const bottleneck_1 = __importDefault(require("bottleneck"));
 const crypto = __importStar(require("crypto"));
 const https = __importStar(require("https"));
 const httpsAgent = new https.Agent({
-    rejectUnauthorized: false,
+    // Fail-closed: verification stays on regardless of the generic
+    // NODE_TLS_REJECT_UNAUTHORIZED env var. Dev-only opt-out is the
+    // explicit OPENLEX_ALLOW_INSECURE_TLS=1 / LEXVAULT_ALLOW_INSECURE_TLS=1
+    // (see sidecar/src/tls_policy.js; task 620c8e778523).
+    rejectUnauthorized: !(process.env.OPENLEX_ALLOW_INSECURE_TLS === '1' || process.env.LEXVAULT_ALLOW_INSECURE_TLS === '1'),
 });
 const DEFAULT_CONFIG = {
     baseUrl: 'https://www.saflii.org',
@@ -98,7 +102,7 @@ class SAFLIIClient {
                 }, this.timeout);
                 const options = {
                     hostname: urlObj.hostname,
-                    port: 443,
+                    port: urlObj.port || 443,
                     path: urlObj.pathname + urlObj.search,
                     method: 'GET',
                     headers: {

@@ -7,6 +7,7 @@
  * Shared by the `openlex` CLI (bin/openlex.js) and the terminal app (tui/).
  */
 
+const { tlsRejectUnauthorized } = require('../src/tls_policy') // first: fail-closed TLS policy for CLI/TUI processes (620c8e778523)
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
@@ -52,6 +53,7 @@ function request(method, pathname, body, { onEvent, signal, headers = {} } = {})
     const req = lib.request(u, {
       method,
       ca,
+      rejectUnauthorized: ca ? true : tlsRejectUnauthorized(),
       signal,
       headers: { Accept: onEvent ? 'text/event-stream' : 'application/json', 'X-OpenLex-Client': clientName, ...(hubToken() ? { Authorization: `Bearer ${hubToken()}` } : {}), ...headers, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) },
     }, (res) => {
