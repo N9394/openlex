@@ -10,11 +10,17 @@
  * - Network safety: only http(s) to public hosts. Loopback, private and
  *   link-local addresses are refused (a prompt-injected page must not be
  *   able to point the agent at the local sidecar or the office network).
+ *   safeFetch resolves each hop once and pins the TCP connect to the
+ *   validated IP (Host/SNI preserved), so a DNS-rebinding flip between
+ *   check and connect cannot pivot the request to a private address.
  * - Every call is audited with the host only (never the path or query).
  */
 
 const dns = require('dns').promises
+const http = require('http')
+const https = require('https')
 const net = require('net')
+const { Readable } = require('stream')
 const policy = require('../policy')
 
 function privateV4(ip) {
@@ -68,7 +74,11 @@ function privateIp(ip) {
   return false
 }
 
-// Short DNS cache: the browser re-checks every subresource request.
+// Short DNS cache for standalone URL checks (assertPublicUrl, e.g. the
+// browser's per-subresource re-check). It is NEVER used to connect:
+// safeFetch resolves fresh, validates, and pins the connection to the
+// validated addresses, so a flipped second answer (DNS rebinding) or a
+// stale cache entry cannot steer the socket anywhere unchecked.
 const dnsCache = new Map() // host → { addrs, at }
 async function resolve(host) {
   const hit = dnsCache.get(host)
@@ -76,6 +86,97 @@ async function resolve(host) {
   const addrs = (await dns.lookup(host, { all: true }).catch(() => [])).map((a) => a.address)
   dnsCache.set(host, { addrs, at: Date.now() })
   return addrs
+}
+
+/** Strips URL brackets from an IPv6 literal hostname. */
+const bareHost = (h) => String(h).replace(/^\[|\]$/g, '')
+
+/**
+ * Resolve once and validate: returns [{ address, family }] for a host
+ * whose every answer is a public address. Throws on no answer or any
+ * private answer. This is the single resolution a pinned connect uses.
+ */
+async function resolveValidated(host) {
+  const name = bareHost(host)
+  const addrs = net.isIP(name) ? [{ address: name, family: net.isIP(name) }] : await dns.lookup(name, { all: true }).catch(() => [])
+  if (!addrs.length) throw new Error(`cannot resolve ${name}`)
+  if (addrs.some((a) => privateIp(a.address))) throw new Error(`refusing private network address for ${name}`)
+  return addrs.map((a) => ({ address: a.address, family: a.family || net.isIP(a.address) }))
+}
+
+/**
+ * A net.connect `lookup` that answers only with the already-validated
+ * addresses, ignoring the hostname and any DNS state. Passing this to
+ * http(s).request pins the socket to the checked IP while Host/SNI
+ * still derive from the original hostname.
+ */
+function pinnedLookup(addrs) {
+  const list = addrs.map((a) => (typeof a === 'string' ? { address: a, family: net.isIP(a) } : a))
+  return (hostname, options, cb) => {
+    const callback = typeof options === 'function' ? options : cb
+    const want = options && options.family ? list.filter((a) => a.family === options.family) : list
+    const pool = want.length ? want : list
+    if (options && options.all) return callback(null, pool)
+    return callback(null, pool[0].address, pool[0].family)
+  }
+}
+
+let transportForTest = null
+/** Test-only seam: replace the pinned transport (still validates first). */
+function setTransportForTest(fn) { transportForTest = fn || null }
+
+function headerEntries(headers) {
+  if (!headers) return []
+  if (typeof headers.forEach === 'function') { const out = []; headers.forEach((v, k) => out.push([k, v])); return out }
+  if (Array.isArray(headers)) return headers.filter((e) => Array.isArray(e) && e.length >= 2).map(([k, v]) => [String(k), String(v)])
+  return Object.entries(headers).map(([k, v]) => [k, String(v)])
+}
+
+/**
+ * Pinned HTTP(S) transport returning a fetch-style Response: connects to
+ * a validated address from `addrs` (via pinnedLookup) while the Host
+ * header, TLS SNI and certificate name all come from the URL hostname.
+ */
+function pinnedTransport(u, init = {}, addrs) {
+  const host = bareHost(u.hostname)
+  const headers = {}
+  for (const [k, v] of headerEntries(init.headers)) headers[k] = v
+  if (!Object.keys(headers).some((k) => k.toLowerCase() === 'host')) headers.Host = u.host
+  let body = init.body
+  if (body !== undefined && body !== null && typeof body !== 'string' && !Buffer.isBuffer(body) && !(body instanceof Uint8Array)) {
+    if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) body = body.toString()
+    else return Promise.reject(new Error(`unsupported request body type for pinned fetch: ${typeof body}`))
+  }
+  if (body != null && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-length')) {
+    headers['Content-Length'] = String(Buffer.isBuffer(body) || body instanceof Uint8Array ? body.length : Buffer.byteLength(body))
+  }
+  const isHttps = u.protocol === 'https:'
+  return new Promise((resolveP, rejectP) => {
+    const req = (isHttps ? https : http).request({
+      protocol: u.protocol,
+      hostname: host,
+      port: u.port || (isHttps ? 443 : 80),
+      path: u.pathname + u.search,
+      method: init.method || 'GET',
+      headers,
+      agent: false, // no pooled socket reuse: every hop dials its own validated addresses
+      lookup: pinnedLookup(addrs),
+      ...(isHttps ? { servername: net.isIP(host) ? undefined : host } : {}),
+      ...(init.signal ? { signal: init.signal } : {}),
+    }, (res) => {
+      const h = new Headers()
+      for (const [k, v] of Object.entries(res.headers)) {
+        if (Array.isArray(v)) for (const x of v) h.append(k, x)
+        else if (v !== undefined) h.set(k, v)
+      }
+      const nullBody = [204, 205, 304].includes(res.statusCode) || init.method === 'HEAD'
+      if (nullBody) { res.resume(); return resolveP(new Response(null, { status: res.statusCode, statusText: res.statusMessage, headers: h })) }
+      resolveP(new Response(Readable.toWeb(res), { status: res.statusCode, statusText: res.statusMessage, headers: h }))
+    })
+    req.on('error', rejectP)
+    if (body != null) req.write(body)
+    req.end()
+  })
 }
 
 /**
@@ -87,15 +188,22 @@ function siteRule(host) {
   try { return require('../connectors').hostRule(host) } catch { return null }
 }
 
-/** Throws unless the URL is public http(s). Resolves DNS to catch names that point inside. */
-async function assertPublicUrl(raw) {
+/** Parses raw into a URL and applies the non-DNS host rules. */
+function checkHost(raw) {
   let u
   try { u = new URL(String(raw)) } catch { throw new Error(`invalid URL: ${raw}`) }
   if (!['http:', 'https:'].includes(u.protocol)) throw new Error(`only http(s) URLs are allowed (got ${u.protocol})`)
-  const host = u.hostname.replace(/^\[|\]$/g, '')
+  const host = bareHost(u.hostname)
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) throw new Error(`refusing local address ${host}`)
   const rule = siteRule(host)
   if (rule) throw new Error(rule)
+  return u
+}
+
+/** Throws unless the URL is public http(s). Resolves DNS to catch names that point inside. */
+async function assertPublicUrl(raw) {
+  const u = checkHost(raw)
+  const host = bareHost(u.hostname)
   const addrs = net.isIP(host) ? [host] : await resolve(host)
   if (!addrs.length) throw new Error(`cannot resolve ${host}`)
   if (addrs.some(privateIp)) throw new Error(`refusing private network address for ${host}`)
@@ -126,19 +234,28 @@ async function webHook(host, call, url) {
  */
 async function safeFetch(url, init = {}, { check = true, maxRedirects = 5 } = {}) {
   let target = String(url)
-  if (check) await assertPublicUrl(target)
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const res = await fetch(target, { ...init, redirect: 'manual' })
+    let res
+    if (check) {
+      // Resolve ONCE per hop, validate, and pin the connect to that exact
+      // answer — the HTTP stack never re-resolves (DNS-rebinding TOCTOU).
+      // Redirect hops loop back here, so every hop gets the same treatment.
+      const u = checkHost(target)
+      const addrs = await resolveValidated(bareHost(u.hostname))
+      res = transportForTest ? await transportForTest(u, init, addrs) : await pinnedTransport(u, init, addrs)
+    } else {
+      // Firm-configured local sources: unchanged fetch behaviour.
+      res = await fetch(target, { ...init, redirect: 'manual' })
+    }
     const loc = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
     if (!loc) return res
+    res.body?.cancel?.().catch?.(() => {})
     const next = new URL(loc, target)
     if (!['http:', 'https:'].includes(next.protocol)) throw new Error(`refusing redirect to ${next.protocol}`)
-    if (check) await assertPublicUrl(next.href)
     // Credentials never follow a redirect to another site.
     if (next.origin !== new URL(target).origin && init.headers) {
-      const h = { ...init.headers }
-      for (const k of Object.keys(h)) if (/^(authorization|cookie|x-api-key|api-key)$/i.test(k)) delete h[k]
-      init = { ...init, headers: h }
+      const entries = headerEntries(init.headers).filter(([k]) => !/^(authorization|cookie|x-api-key|api-key)$/i.test(k))
+      init = { ...init, headers: Object.fromEntries(entries) }
     }
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && init.method && init.method !== 'GET')) init = { ...init, method: 'GET', body: undefined }
     target = next.href
@@ -146,4 +263,11 @@ async function safeFetch(url, init = {}, { check = true, maxRedirects = 5 } = {}
   throw new Error('too many redirects')
 }
 
-module.exports = { assertPublicUrl, checkWeb, webHook, privateIp, siteRule, safeFetch }
+module.exports = {
+  assertPublicUrl, checkWeb, webHook, privateIp, siteRule, safeFetch,
+  // Test-only surface (see dns_pinning.test.js); not part of the public API.
+  _resolveValidated: resolveValidated,
+  _pinnedLookup: pinnedLookup,
+  _pinnedTransport: pinnedTransport,
+  _setTransportForTest: setTransportForTest,
+}

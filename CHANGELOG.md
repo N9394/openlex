@@ -4,6 +4,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Security
+- **Web fetches can no longer be redirected by DNS rebinding.** Guarded web requests now resolve the host once, check that every answer is a public address, and connect to that exact checked IP (the visible Host and TLS name stay the original). Previously the name was resolved again when connecting, so a flipping DNS answer could point the fetch at this computer or the office network between the check and the connect. The in-browser reader keeps its per-request checks; see the note in `sidecar/src/web/browser.js` for why Chromium connects cannot be IP-pinned the same way.
+
 ### Fixed
 - **Terminal app: empty screens now say what to do next.** Recent activity, the AI record (including the "only what left this computer" filter), the matter list's filter ("No matter matches…"), a matter without documents, and the empty conversation all follow the same pattern — what is empty, what will appear there, and the next action ("Ask a question or start a task and it appears here", "Press Esc to clear the filter", "Type below and press Enter · drag a file here · ? shows help"). The matter list also names the quick-question path when there are no matters yet, and Recent activity no longer advertises "↑↓ choose a request" when the list is empty. Wording only; no new screens, colours or symbols.
 - **Desktop app: packs with numeric chunk ids no longer break local ingest.** A pack written with numeric (int64) chunk ids used to fail part-way through installing the local search data in the desktop app ("Do not know how to serialize a BigInt"), after the search collection had already been created. Numeric chunk ids are now read as decimal text and install like packs with text ids.
