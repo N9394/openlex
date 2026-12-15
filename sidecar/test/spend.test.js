@@ -91,14 +91,14 @@ test('monthly limit: notice at 80 %, stop at 100 % before anything is sent', asy
   settings.update({ active: 'scaleway' })
   policy.setRule(null, { mode: 'allow-list', providers: ['scaleway'] })
   seen.length = 0
-  await assert.rejects(() => require('../src/llm').chat([{ role: 'user', content: 'hi' }]), (e) => e.code === 'SPEND_CAP')
+  await assert.rejects(() => policy.withMatter(null, () => require('../src/llm').chat([{ role: 'user', content: 'hi' }])), (e) => e.code === 'SPEND_CAP')
   assert.strictEqual(seen.length, 0, 'nothing sent')
 
   assert.throws(() => spend.setCap(-5), /more than 0/)
   st = spend.setCap(null)
   assert.strictEqual(st.cap, null)
   seen.length = 0
-  await require('../src/llm').chat([{ role: 'user', content: 'hi' }])
+  await policy.withMatter(null, () => require('../src/llm').chat([{ role: 'user', content: 'hi' }]))
   assert.strictEqual(seen.length, 1)
   const row = spend.status().byModel.find((x) => x.provider === 'scaleway')
   assert.deepStrictEqual([row.inTokens, row.outTokens, row.estimatedTokens], [1e6, 1e5, false], 'usage from the response')

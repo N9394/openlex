@@ -228,7 +228,7 @@ test('never for client data: Claude Fable, Mistral previews, Bedrock outside the
   settings.update({ active: 'scaleway' })
   policy.setRule(null, { mode: 'allow-list', providers: ['scaleway'] })
   seen.length = 0
-  await assert.rejects(() => llm.chat([{ role: 'user', content: 'x' }]), (e) => e.code === 'MODEL_BLOCKED')
+  await assert.rejects(() => policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'x' }])), (e) => e.code === 'MODEL_BLOCKED')
   assert.strictEqual(seen.length, 0)
   settings.update({ provider: 'scaleway', overrides: { model: 'gpt-oss-120b' } })
   settings.update({ active: 'local' })

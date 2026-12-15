@@ -189,6 +189,19 @@ function currentMatter() {
   return matterStore.getStore()?.matterId || null
 }
 
+/**
+ * Did the entry point establish a matter context at all (withMatter called,
+ * possibly with an explicit null for a genuine no-matter entry)?
+ * Distinguishes "explicitly no matter" from "entry forgot to wrap": without
+ * it, currentMatter() is null in both cases and check() silently falls back
+ * to the default rule — so an unwrapped entry serving privileged content
+ * under a cloud-allowing default would leak. llm.js fails closed on this.
+ */
+function hasMatterContext() {
+  const s = matterStore.getStore()
+  return !!s && 'matterId' in s
+}
+
 function appendAudit(entry) {
   const rid = matterStore.getStore()?.rid
   // The agent profile a call ran under (a panel's agents, "@drafter") — its name only.
@@ -213,4 +226,4 @@ function auditStrict(entry) {
   appendAudit(entry)
 }
 
-module.exports = { load, save, setRule, ruleFor, check, withMatter, withRequest, withRedaction, redactionContext, observeModels, reportModel, currentMatter, audit, auditStrict, POLICY_PATH, AUDIT_PATH, MODES }
+module.exports = { load, save, setRule, ruleFor, check, withMatter, withRequest, withRedaction, redactionContext, observeModels, reportModel, currentMatter, hasMatterContext, audit, auditStrict, POLICY_PATH, AUDIT_PATH, MODES }

@@ -86,6 +86,18 @@ async function routed(kind, messages, opts, runLocal, runCloud) {
  */
 async function prepare(p, kind) {
   const matter = policy.currentMatter()
+  // Fail closed when the entry point never established a matter context:
+  // without withMatter() there is no way to know whose data this is, and
+  // falling back to the default rule would send a privileged matter's
+  // content to the cloud under a cloud-allowing default. Entries that
+  // genuinely have no matter wrap withMatter(null) explicitly. Local
+  // providers never reach prepare(), so on-machine work is unaffected.
+  if (!policy.hasMatterContext()) {
+    policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason: 'no matter context established by the entry point' })
+    const err = new Error('Blocked by data policy: no matter context was established for this call, so OpenLex cannot tell whose data it is (fail-closed). This is an entry-point problem in OpenLex, not your settings — please report it.')
+    err.code = 'POLICY_BLOCKED'
+    throw err
+  }
   const decision = policy.check(p, matter)
   if (!decision.allowed) {
     policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason: decision.reason })
