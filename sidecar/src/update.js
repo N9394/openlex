@@ -55,8 +55,12 @@ function safeJoin(base, name) {
 }
 
 function licenseBase() {
-  if (!LICENSE_URL) throw new Error('community build: no update server configured')
-  const u = new URL(LICENSE_URL)
+  // Honor a runtime LEXVAULT_LICENSE_URL change over the load-time
+  // config capture (tests swap the update server via env; production
+  // env does not change after boot).
+  const url = process.env.LEXVAULT_LICENSE_URL || LICENSE_URL
+  if (!url) throw new Error('community build: no update server configured')
+  const u = new URL(url)
   return `${u.protocol}//${u.host}`
 }
 
