@@ -55,8 +55,11 @@ function around(text, terms, n = 220) {
 
 class SqliteIndex {
   constructor(file, d) {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
     this.db = d.open(`${file}.sqlite`)
+    // The driver creates the file itself (no mode option): tighten it
+    // owner-only after open, as in memory.js. POSIX only (see there).
+    if (process.platform !== 'win32') { try { fs.chmodSync(`${file}.sqlite`, 0o600) } catch { /* keep the umask mode */ } }
     this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(id UNINDEXED, title, body, meta UNINDEXED, tokenize = 'unicode61 remove_diacritics 2')`)
   }
   tx(fn) { this.db.exec('BEGIN'); try { fn(); this.db.exec('COMMIT') } catch (e) { this.db.exec('ROLLBACK'); throw e } }
@@ -80,13 +83,13 @@ class SqliteIndex {
 
 /** No SQLite: one JSON line per document, searched by reading them all. */
 class ScanIndex {
-  constructor(file) { this.file = `${file}.jsonl`; fs.mkdirSync(path.dirname(this.file), { recursive: true }) }
+  constructor(file) { this.file = `${file}.jsonl`; fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 }) }
   _all() { try { return fs.readFileSync(this.file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) } catch { return [] } }
-  _write(list) { fs.writeFileSync(this.file, list.map((d) => JSON.stringify({ id: String(d.id), title: d.title || '', body: d.body || '', meta: d.meta || {} })).join('\n') + (list.length ? '\n' : '')) }
+  _write(list) { fs.writeFileSync(this.file, list.map((d) => JSON.stringify({ id: String(d.id), title: d.title || '', body: d.body || '', meta: d.meta || {} })).join('\n') + (list.length ? '\n' : ''), { mode: 0o600 }) }
   replace(docs) { this._write(docs) }
   upsert(docs) { const ids = new Set(docs.map((d) => String(d.id))); this._write([...this._all().filter((d) => !ids.has(d.id)), ...docs]) }
   remove(ids) { const drop = new Set(ids.map(String)); this._write(this._all().filter((d) => !drop.has(d.id))) }
-  append(docs) { fs.appendFileSync(this.file, docs.map((d) => `${JSON.stringify({ id: String(d.id), title: d.title || '', body: d.body || '', meta: d.meta || {} })}\n`).join('')) }
+  append(docs) { fs.appendFileSync(this.file, docs.map((d) => `${JSON.stringify({ id: String(d.id), title: d.title || '', body: d.body || '', meta: d.meta || {} })}\n`).join(''), { mode: 0o600 }) }
   count() { return this._all().length }
   search(q, { limit = 8 } = {}) {
     const ws = words(q).map(fold)

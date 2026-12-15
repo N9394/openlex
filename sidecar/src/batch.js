@@ -187,7 +187,7 @@ function kindOf(name) {
 }
 
 const jobFile = (id) => path.join(DIR, `${id}.json`)
-function save(job) { fs.mkdirSync(DIR, { recursive: true }); job.updatedAt = new Date().toISOString(); fs.writeFileSync(jobFile(job.id), JSON.stringify(job, null, 2)) }
+function save(job) { fs.mkdirSync(DIR, { recursive: true, mode: 0o700 }); job.updatedAt = new Date().toISOString(); fs.writeFileSync(jobFile(job.id), JSON.stringify(job, null, 2), { mode: 0o600 }) }
 function load(id) {
   if (!ID_RE.test(String(id || ''))) throw new Error('unknown batch')
   const job = JSON.parse(fs.readFileSync(jobFile(id), 'utf8'))

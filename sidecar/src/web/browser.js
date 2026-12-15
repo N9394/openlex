@@ -35,7 +35,9 @@ function launchOptions(headless) {
 
 async function launch(headless) {
   const { chromium } = require('playwright-core')
-  fs.mkdirSync(PROFILE_DIR, { recursive: true })
+  // Owner-only: the profile holds the lawyer's browser cookies/logins.
+  // Chromium creates the files inside itself; the 0700 dir is the barrier.
+  fs.mkdirSync(PROFILE_DIR, { recursive: true, mode: 0o700 })
   const base = launchOptions(headless)
   if (base.executablePath) return chromium.launchPersistentContext(PROFILE_DIR, base)
   // The lawyer's installed browser first (Edge ships with Windows), then

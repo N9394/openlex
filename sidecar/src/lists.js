@@ -31,9 +31,9 @@ const newId = () => crypto.randomBytes(5).toString('hex')
 const whoami = () => { try { return os.userInfo().username } catch { return 'user' } }
 
 function save(list) {
-  fs.mkdirSync(LIST_DIR, { recursive: true })
+  fs.mkdirSync(LIST_DIR, { recursive: true, mode: 0o700 })
   list.updatedAt = new Date().toISOString()
-  fs.writeFileSync(file(list.id) + '.tmp', JSON.stringify(list, null, 1))
+  fs.writeFileSync(file(list.id) + '.tmp', JSON.stringify(list, null, 1), { mode: 0o600 })
   fs.renameSync(file(list.id) + '.tmp', file(list.id))
   return list
 }

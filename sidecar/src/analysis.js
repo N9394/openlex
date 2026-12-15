@@ -636,8 +636,8 @@ const AN_ID = /^an_[a-f0-9]{16}$/
 
 function register(a) {
   try {
-    fs.mkdirSync(REG_DIR(), { recursive: true })
-    fs.writeFileSync(path.join(REG_DIR(), `${a.id}.json`), JSON.stringify(a))
+    fs.mkdirSync(REG_DIR(), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(path.join(REG_DIR(), `${a.id}.json`), JSON.stringify(a), { mode: 0o600 })
   } catch (err) { console.warn('[analysis] could not register', err.message) }
 }
 

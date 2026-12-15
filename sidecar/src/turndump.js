@@ -71,7 +71,7 @@ function logTurn(o = {}) {
       stop: safeStr(o.stop || 'done'),
       err: safeStr(o.err || ''),
     }) + '\n'
-    fs.appendFileSync(FILE, line)
+    fs.appendFileSync(FILE, line, { mode: 0o600 })
   } catch { /* logging must never break the agent */ }
 }
 
@@ -91,7 +91,7 @@ function logTool(toolName, toolArgs) {
       tool: safeStr(toolName || ''),
       args: toolArgs && typeof toolArgs === 'object' ? toolArgs : null,
     }) + '\n'
-    fs.appendFileSync(FILE, line)
+    fs.appendFileSync(FILE, line, { mode: 0o600 })
   } catch { /* never break the agent */ }
 }
 
