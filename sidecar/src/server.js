@@ -351,12 +351,12 @@ function readBody(req, limitMb = 5) {
     let size = 0
     req.on('data', (c) => {
       size += c.length
-      if (size > limitMb * 1024 * 1024) { reject(new Error('body too large')); req.destroy() }
+      if (size > limitMb * 1024 * 1024) { const e = new Error('body too large'); e.status = 413; reject(e); req.pause() } // pause, not destroy: outer catch must still be able to send the 413 response
       else chunks.push(c)
     })
     req.on('end', () => {
       try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}) }
-      catch { reject(new Error('invalid JSON')) }
+      catch { const e = new Error('invalid JSON'); e.status = 400; reject(e) }
     })
     req.on('error', reject)
   })
@@ -1855,7 +1855,7 @@ async function handle(req, res) {
       })
     }
     if (req.method === 'POST' && p === '/api/workspace/reveal') {
-      const body = await readBody(req).catch(() => ({}))
+      const body = await readBody(req)
       const ws = require('./workspace')
       const { load } = require('./agent-config')
       ws.setBase(load().workspace)
@@ -1869,7 +1869,7 @@ async function handle(req, res) {
       return sendJson(res, 200, { ok: true, revealed: target })
     }
     if (req.method === 'POST' && p === '/api/config/workspace') {
-      const body = await readBody(req).catch(() => ({}))
+      const body = await readBody(req)
       const ws = require('./workspace')
       const { save } = require('./agent-config')
       ws.setBase(body.path)
@@ -1893,11 +1893,11 @@ async function handle(req, res) {
       return sendJson(res, 200, require('./calendar').providerConfig())
     }
     if (req.method === 'POST' && p === '/api/calendar/config') {
-      const body = await readBody(req).catch(() => ({}))
+      const body = await readBody(req)
       return sendJson(res, 200, require('./calendar').setProviderConfig(body))
     }
     if (req.method === 'POST' && p === '/api/workspace/open-ics') {
-      const body = await readBody(req).catch(() => ({}))
+      const body = await readBody(req)
       const ws = require('./workspace')
       const { load } = require('./agent-config')
       ws.setBase(load().workspace)
@@ -1913,14 +1913,14 @@ async function handle(req, res) {
     // Conversations (session.js): listed per matter and read by every window;
     // /api/session/clear forgets one (this document's, or a window's sessionId).
     if (p === '/api/sessions' || p === '/api/session' || p === '/api/session/clear') {
-      const body = req.method === 'POST' ? await readBody(req).catch(() => ({})) : {}
+      const body = req.method === 'POST' ? await readBody(req) : {}
       const r = require('./session').handle(req.method, p, url.searchParams, body, { forDoc: matters.forDoc })
       return sendJson(res, r.status, r.json)
     }
 
     return sendJson(res, 404, { error: 'not found', path: p })
   } catch (err) {
-    if (!res.headersSent) sendJson(res, 500, { error: err.message })
+    if (!res.headersSent) sendJson(res, err.status || 500, { error: err.message })
     else res.end()
   }
 }
