@@ -444,3 +444,77 @@ test('plan approve/decide/update/run need the token', async () => {
   const bogusRun = await post('/api/plans/run', { id: 'no-plan-pin' }, auth)
   assert.strictEqual(bogusRun.status, 400, JSON.stringify(bogusRun.json))
 })
+
+test('lists/monitors/grids writes need the token (item134 pin)', async () => {
+  // These three families mutate persistent stores behind only the global
+  // POST gate (server.js:405): lists create/delete, monitors
+  // create/delete/check (check drives a network sweep), grids
+  // create/delete/run (run executes the model over SSE). Seed one record
+  // per family with the token, snapshot the GET list oracles, then
+  // refused writes must leave every oracle unchanged.
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const seededList = await post('/api/lists', { title: 'pin134 list' }, auth)
+  assert.strictEqual(seededList.status, 200, JSON.stringify(seededList.json))
+  const seededMon = await post('/api/monitors', { title: 'pin134 mon', source: { type: 'ris', query: 'pin134' } }, auth)
+  assert.strictEqual(seededMon.status, 200, JSON.stringify(seededMon.json))
+  const seededGrid = await post('/api/grids', { title: 'pin134 grid', columns: [{ title: 'Pin', prompt: 'pin134 prompt' }], documents: ['pin134.pdf'] }, auth)
+  assert.strictEqual(seededGrid.status, 200, JSON.stringify(seededGrid.json))
+
+  const oracle = async () => ({
+    lists: (await getJson('/api/lists')).json.lists.map((l) => l.id),
+    monitors: (await getJson('/api/monitors')).json.monitors.map((m) => m.id),
+    grids: (await getJson('/api/grids')).json.grids.map((g) => g.id),
+  })
+  const before = await oracle()
+  assert.ok(before.lists.includes(seededList.json.list.id), 'seeded list in oracle')
+  assert.ok(before.monitors.includes(seededMon.json.monitor.id), 'seeded monitor in oracle')
+  assert.ok(before.grids.includes(seededGrid.json.id), 'seeded grid in oracle')
+
+  const refused = async (p, body, headers) => {
+    const r = await post(p, body, headers)
+    assert.strictEqual(r.status, 401, `${p}: ${JSON.stringify(r.json)}`)
+    assert.strictEqual(r.json.error, 'hub token required', `${p}: refusal is the global POST gate`)
+  }
+  for (const headers of [{}, wrong]) {
+    await refused('/api/lists', { title: 'evil134' }, headers)
+    await refused('/api/lists/delete', { id: seededList.json.list.id }, headers)
+    await refused('/api/monitors', { title: 'evil134', source: { type: 'ris', query: 'evil134' } }, headers)
+    await refused('/api/monitors/delete', { id: seededMon.json.monitor.id }, headers)
+    await refused('/api/monitors/check', {}, headers)
+    await refused('/api/monitors/check', { id: seededMon.json.monitor.id }, headers)
+    await refused('/api/grids', { title: 'evil134' }, headers)
+    await refused('/api/grids/delete', { id: seededGrid.json.id }, headers)
+    // grids/run refused must be the gate's JSON 401, never the SSE stream.
+    const run = await fetch(`${base}/api/grids/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ id: seededGrid.json.id }),
+    })
+    assert.strictEqual(run.status, 401, 'grids/run refused')
+    assert.ok(!(run.headers.get('content-type') || '').includes('text/event-stream'), 'grids/run refusal is JSON, not SSE')
+    assert.strictEqual((await run.json().catch(() => null))?.error, 'hub token required')
+  }
+  assert.deepStrictEqual(await oracle(), before, 'refused writes changed no store')
+
+  // Past-gate discriminators: valid token + bogus id reaches the handler
+  // and fails there (400), per family. grids/run valid happy control is
+  // deliberately absent (executes the model); bogus-id run throws in
+  // grid.get before any SSE header, so it discriminates without exec.
+  // monitors/check valid control likewise absent (network sweep).
+  for (const [p, body] of [
+    ['/api/lists/delete', { id: 'bogus134list' }],
+    ['/api/monitors/delete', { id: 'bogus134mon' }],
+    ['/api/grids/delete', { id: 'bogus134grid' }],
+  ]) {
+    const r = await post(p, body, auth)
+    assert.strictEqual(r.status, 400, `${p}: ${JSON.stringify(r.json)}`)
+  }
+  const bogusRun = await fetch(`${base}/api/grids/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...auth },
+    body: JSON.stringify({ id: 'bogus134grid' }),
+  })
+  assert.strictEqual(bogusRun.status, 400)
+  assert.ok(!(bogusRun.headers.get('content-type') || '').includes('text/event-stream'), 'bogus run is a JSON 400, not SSE')
+})
