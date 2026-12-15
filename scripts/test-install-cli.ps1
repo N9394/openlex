@@ -187,7 +187,12 @@ $extra
   try { $out = & $Shell -NoProfile -ExecutionPolicy Bypass -File $wrapper 2>&1 | Out-String } finally { $ErrorActionPreference = $old }
   $code = $LASTEXITCODE
   Write-Host $out
-  return @{ Ok = ($code -eq 0); Out = [string]$out; Code = $code }
+  # install.ps1 catches Fail() and prints it instead of exiting nonzero
+  # (so `irm | iex` cannot close the user's shell), so the subprocess
+  # exit code alone cannot tell failure from success; the printed
+  # 'openlex install:' failure line can.
+  $failed = ($code -ne 0) -or ([string]$out -match 'openlex install:')
+  return @{ Ok = (-not $failed); Out = [string]$out; Code = $code }
 }
 
 try {
