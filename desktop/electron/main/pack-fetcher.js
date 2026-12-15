@@ -20,6 +20,13 @@ const http = require('http')
 const crypto = require('crypto')
 const { URL } = require('url')
 
+// Bearer tokens must not cross the network in cleartext. Loopback http
+// never leaves this machine (local dev/tests), so it is exempt — the
+// same loopback-only exception sidecar/src/downloads.js makes.
+function isLoopbackHost(hostname) {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
+}
+
 function readState(stateFile) {
   if (!fs.existsSync(stateFile)) return { packs: {} }
   try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')) }
@@ -31,13 +38,15 @@ function writeState(stateFile, state) {
 }
 
 function downloadPack({ server, token, jurisdiction, version, dest, onProgress }) {
+  const url = new URL(`/api/app/packs/${jurisdiction}/${version}`, server)
+  if (token && url.protocol !== 'https:' && !isLoopbackHost(url.hostname)) {
+    return Promise.reject(new Error(`refusing to send Bearer token over non-HTTPS URL (${url.protocol}//${url.host})`))
+  }
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   const partPath = dest + '.part'
   let downloaded = 0
   if (fs.existsSync(partPath)) downloaded = fs.statSync(partPath).size
   if (fs.existsSync(dest)) return Promise.resolve({ skipped: true })
-
-  const url = new URL(`/api/app/packs/${jurisdiction}/${version}`, server)
   return new Promise((resolve, reject) => {
     const lib = url.protocol === 'https:' ? https : http
     const opts = {
@@ -170,6 +179,11 @@ async function _syncPacksImpl({ license, token, server, packsDir, archiveDir, st
     }
 
     emit({ kind: 'pack-download-start', code, version })
+    if (!/^[A-Za-z0-9-]+$/.test(String(code || '')) || !/^[A-Za-z0-9._-]+$/.test(String(version || ''))) {
+      console.warn(`[pack-fetcher] unsafe pack code/version skipped: ${JSON.stringify(code)} ${JSON.stringify(version)}`)
+      failed++
+      continue
+    }
     const dest = path.join(packsDir, `${code.toLowerCase()}-${version}.lvpack`)
 
     let lastPct = -1
