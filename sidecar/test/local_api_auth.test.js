@@ -394,3 +394,53 @@ test('mcp servers upsert/remove need the token', async () => {
   assert.strictEqual(afterRemove.status, 200)
   assert.strictEqual(entry(afterRemove.json.servers), undefined, 'server gone after valid remove')
 })
+
+test('plan approve/decide/update/run need the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  // Seed fixture (only fixture): plan files are plain DATA/plans/<id>.json,
+  // re-read per call, so the test process seed is visible to the engine.
+  fs.mkdirSync(path.join(DATA, 'plans'), { recursive: true })
+  const now = new Date().toISOString()
+  fs.writeFileSync(path.join(DATA, 'plans', 'pinplan1.json'), JSON.stringify({
+    id: 'pinplan1', matterId: null, goal: 'pin seed', documents: [],
+    steps: [{ id: 's1', kind: 'checkpoint', title: 'Decide', args: { question: 'Go?' }, status: 'waiting', dependsOn: [] }],
+    notes: [], status: 'proposed', createdAt: now, updatedAt: now,
+  }))
+  const before = await getJson('/api/plans/get?id=pinplan1')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(before.json.plan.status, 'proposed')
+  assert.strictEqual(before.json.plan.goal, 'pin seed')
+  assert.strictEqual(before.json.plan.steps[0].status, 'waiting')
+  for (const headers of [{}, wrong]) {
+    const refusedApprove = await post('/api/plans/approve', { id: 'pinplan1' }, headers)
+    assert.strictEqual(refusedApprove.status, 401, JSON.stringify(refusedApprove.json))
+    // decision 'continue', never 'stop': stop writes a report under the
+    // workspace base (outside DATA) — deliberately avoided in-test.
+    const refusedDecide = await post('/api/plans/decide', { id: 'pinplan1', stepId: 's1', decision: 'continue' }, headers)
+    assert.strictEqual(refusedDecide.status, 401, JSON.stringify(refusedDecide.json))
+    const refusedUpdate = await post('/api/plans/update', { id: 'pinplan1', goal: 'evil' }, headers)
+    assert.strictEqual(refusedUpdate.status, 401, JSON.stringify(refusedUpdate.json))
+    const refusedRun = await post('/api/plans/run', { id: 'pinplan1' }, headers)
+    assert.strictEqual(refusedRun.status, 401, JSON.stringify(refusedRun.json))
+  }
+  const afterRefusals = await getJson('/api/plans/get?id=pinplan1')
+  assert.strictEqual(afterRefusals.status, 200)
+  assert.strictEqual(afterRefusals.json.plan.status, 'proposed', 'plan still proposed after refused attempts')
+  assert.strictEqual(afterRefusals.json.plan.goal, 'pin seed')
+  assert.strictEqual(afterRefusals.json.plan.steps[0].status, 'waiting')
+  const approved = await post('/api/plans/approve', { id: 'pinplan1' }, auth)
+  assert.strictEqual(approved.status, 200, JSON.stringify(approved.json))
+  assert.strictEqual(approved.json.plan.status, 'approved')
+  const decided = await post('/api/plans/decide', { id: 'pinplan1', stepId: 's1', decision: 'continue' }, auth)
+  assert.strictEqual(decided.status, 200, JSON.stringify(decided.json))
+  assert.strictEqual(decided.json.plan.steps[0].status, 'done')
+  assert.strictEqual(decided.json.plan.steps[0].decision.decision, 'continue')
+  const updated = await post('/api/plans/update', { id: 'pinplan1', goal: 'pin edited' }, auth)
+  assert.strictEqual(updated.status, 200, JSON.stringify(updated.json))
+  assert.strictEqual(updated.json.plan.goal, 'pin edited')
+  // Valid run happy path deliberately absent (model steps exec + hooks);
+  // bogus-id run is the past-gate discriminator: get() throws before SSE.
+  const bogusRun = await post('/api/plans/run', { id: 'no-plan-pin' }, auth)
+  assert.strictEqual(bogusRun.status, 400, JSON.stringify(bogusRun.json))
+})
