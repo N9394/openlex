@@ -172,6 +172,9 @@ function absorb(acc, e) {
     else acc.lookups.push({ name, local: false, count: 1 })
     return
   }
+  // A pre-send audit line (llm.js): the outcome line for the same call
+  // is the one that counts.
+  if (e.preSend) return
   // An AI call.
   const { local, service } = serviceOf(e)
   if (e.decision === 'blocked') { acc.blocked.push({ what: service, why: /region/i.test(e.reason || '') ? 'outside the approved regions' : /redaction check/i.test(e.reason || '') ? 'the redaction check was not done' : 'your client-data rule does not allow it' }); return }
@@ -311,6 +314,7 @@ function standaloneEntries(lines) {
   const sig = (e) => `${e.provider}|${e.matter || ''}|${e.call}|${e.decision}|${e.by || ''}|${e.region || ''}`
   for (const e of lines) {
     if (lawGateLine(e)) continue
+    if (e.preSend) continue // llm.js pre-send gate line; its outcome line is the entry
     if (cur && cur.sig === sig(e) && Date.parse(e.ts) - Date.parse(cur.last) <= 10 * 60000) {
       absorb(cur.acc, e)
       cur.last = e.ts

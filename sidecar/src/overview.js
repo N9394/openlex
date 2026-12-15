@@ -306,6 +306,7 @@ function auditFor(matterId) {
     let e
     try { e = JSON.parse(line) } catch { continue }
     if (!e || e.matter !== matterId) continue
+    if (e.preSend) continue // llm.js pre-send gate line; the outcome line counts the request
     const d = String(e.ts || '').slice(0, 10)
     const who = e.provider === 'web' ? `web (${e.model || 'site'})` : e.provider === 'local' ? 'the local AI' : e.provider
     const k = `${d}|${who}|${e.decision}`

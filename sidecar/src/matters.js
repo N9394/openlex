@@ -55,6 +55,24 @@ function get(id) {
   return m ? withPolicy(m) : null
 }
 
+/**
+ * Is this matter marked privileged? Raw read (no policy attached) — policy.js
+ * uses it to fail closed. A missing file is "not privileged"; an unreadable
+ * or corrupt one throws, so the caller can fail closed instead of guessing.
+ */
+function isPrivileged(id) {
+  if (!id) return false
+  let d
+  try {
+    d = JSON.parse(fs.readFileSync(MATTERS_PATH, 'utf8'))
+  } catch (err) {
+    if (err.code === 'ENOENT') return false
+    throw err
+  }
+  const list = d && Array.isArray(d.matters) ? d.matters : []
+  return list.some((x) => x.id === id && x.privileged)
+}
+
 function create({ title, client, number, privileged } = {}) {
   title = str(title, 200)
   if (!title) throw new Error('matter title is required')
@@ -71,9 +89,11 @@ function create({ title, client, number, privileged } = {}) {
     createdAt: now,
     updatedAt: now,
   }
+  // The local-only rule lands before the matter itself: if setting it
+  // fails, nothing is persisted — never a privileged matter rule-less.
+  if (m.privileged) policy.setRule(m.id, { mode: 'local-only' })
   d.matters.push(m)
   write(d)
-  if (m.privileged) policy.setRule(m.id, { mode: 'local-only' })
   return withPolicy(m)
 }
 
@@ -180,4 +200,4 @@ function active(client) {
   return id ? get(id) : null
 }
 
-module.exports = { list, get, create, update, learnRedaction, bindDoc, unbindDoc, forDoc, setActive, active, MATTERS_PATH, STATUSES }
+module.exports = { list, get, isPrivileged, create, update, learnRedaction, bindDoc, unbindDoc, forDoc, setActive, active, MATTERS_PATH, STATUSES }
