@@ -47,7 +47,7 @@ const langNameOf = (t) => { const an = require('./analysis'); return require('./
 
 function file(id) { if (!ID_RE.test(String(id || ''))) throw new Error('unknown draft'); return path.join(DIR, `${id}.json`) }
 function get(id) { try { return JSON.parse(fs.readFileSync(file(id), 'utf8')) } catch (err) { if (/unknown draft/.test(err.message)) throw err; throw new Error('unknown draft') } }
-function write(d) { fs.mkdirSync(DIR, { recursive: true }); d.updatedAt = new Date().toISOString(); fs.writeFileSync(file(d.id), JSON.stringify(d)); return d }
+function write(d) { fs.mkdirSync(DIR, { recursive: true, mode: 0o700 }); d.updatedAt = new Date().toISOString(); fs.writeFileSync(file(d.id), JSON.stringify(d), { mode: 0o600 }); return d }
 const current = (d) => d.versions[d.versions.length - 1].text
 
 /** A new version (the earlier ones stay). */

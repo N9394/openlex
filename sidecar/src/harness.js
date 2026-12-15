@@ -150,8 +150,8 @@ function setUserSection(section, value) {
   const cur = readLayer(USER_PATH).data || {}
   if (value === null) delete cur[section]
   else cur[section] = value
-  fs.mkdirSync(path.dirname(USER_PATH), { recursive: true })
-  fs.writeFileSync(USER_PATH, JSON.stringify(cur, null, 2))
+  fs.mkdirSync(path.dirname(USER_PATH), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(USER_PATH, JSON.stringify(cur, null, 2), { mode: 0o600 })
   cache.delete(USER_PATH)
   return load()
 }

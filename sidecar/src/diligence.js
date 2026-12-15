@@ -72,7 +72,7 @@ const DEAL_WORDS = { share: 'share_purchase', shares: 'share_purchase', spa: 'sh
 
 const str = (v, max = 600) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : typeof v === 'number' ? String(v) : '')
 const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [])
-const save = (dir, id, obj) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj)) }
+const save = (dir, id, obj) => { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj), { mode: 0o600 }) }
 
 /** "/diligence buyer share" → options. */
 function optionsFor(text = '') {

@@ -67,7 +67,7 @@ const str = (v, max = 600) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').tr
 const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [])
 const langNameOf = (lang) => require('./workflows_docs').LANGS[lang] || 'English'
 
-function save(dir, id, obj) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj)) }
+function save(dir, id, obj) { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj), { mode: 0o600 }) }
 
 // ── pass 1: one document ─────────────────────────────────────────────────
 function scanPrompt(name, question, sections, langName) {

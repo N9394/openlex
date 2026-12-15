@@ -39,9 +39,9 @@ const MAX_STEPS = 12
 // ── storage ──────────────────────────────────────────────────────────────
 const file = (id) => path.join(PLAN_DIR, `${String(id).replace(/[^\w-]/g, '')}.json`)
 function save(plan) {
-  fs.mkdirSync(PLAN_DIR, { recursive: true })
+  fs.mkdirSync(PLAN_DIR, { recursive: true, mode: 0o700 })
   plan.updatedAt = new Date().toISOString()
-  fs.writeFileSync(file(plan.id) + '.tmp', JSON.stringify(plan, null, 1))
+  fs.writeFileSync(file(plan.id) + '.tmp', JSON.stringify(plan, null, 1), { mode: 0o600 })
   fs.renameSync(file(plan.id) + '.tmp', file(plan.id))
   return plan
 }
