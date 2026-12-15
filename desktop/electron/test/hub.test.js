@@ -56,7 +56,7 @@ test.after(async () => {
   fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
 })
 
-const { HubClient, readSidecar } = require('../main/hub-client')
+const { HubClient, ensureToken, readSidecar } = require('../main/hub-client')
 
 function get(pathname, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -73,6 +73,18 @@ test('sidecar registers itself; hub refuses requests without the token', async (
   assert.strictEqual((await get('/api/hub/info', { Authorization: 'Bearer ' + 'f'.repeat(64) })).status, 401)
   const mode = fs.statSync(path.join(DATA, 'run', 'hub.token')).mode & 0o777
   if (process.platform !== 'win32') assert.strictEqual(mode, 0o600) // no POSIX modes on Windows (profile ACL)
+})
+
+test('desktop ensureToken replaces a malformed hub token file instead of using it (#69)', () => {
+  // Same shared file the sidecar reads (it re-reads per request, so the
+  // later tests here are unaffected by the fresh token written below).
+  const tokenPath = path.join(DATA, 'run', 'hub.token')
+  fs.writeFileSync(tokenPath, 'garbage-token')
+  const t = ensureToken()
+  assert.match(t, /^[a-f0-9]{64}$/)
+  assert.strictEqual(fs.readFileSync(tokenPath, 'utf8').trim(), t)
+  fs.writeFileSync(tokenPath, '')
+  assert.match(ensureToken(), /^[a-f0-9]{64}$/, 'empty token file is replaced too')
 })
 
 test('app connects, sends text to Word, receives open-in-app', async () => {
