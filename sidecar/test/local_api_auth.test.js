@@ -37,6 +37,11 @@ async function post(p, body, headers = {}) {
   return { status: res.status, json: await res.json().catch(() => null) }
 }
 
+async function get(p) {
+  const res = await fetch(`${base}${p}`)
+  return { status: res.status, json: await res.json().catch(() => null) }
+}
+
 test.before(async () => {
   const port = await freePort()
   base = `http://127.0.0.1:${port}`
@@ -92,6 +97,50 @@ test('answering a permission prompt needs the token', async () => {
   assert.strictEqual(denied.status, 401)
   const ok = await post('/api/permissions/answer', { id: 'no-such-request', decision: 'allow' }, { Authorization: `Bearer ${token}` })
   assert.strictEqual(ok.status, 404, 'past the gate, unknown request id')
+})
+
+test('editing permission rules needs the token', async () => {
+  // GET /api/permissions (describe) is the unauthenticated read-back oracle:
+  // the valid add must show there, and refused deny/remove attempts must
+  // leave it byte-for-byte the same user layer.
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const added = await post('/api/permissions/rules', { action: 'allow', pattern: 'write_file' }, auth)
+  assert.strictEqual(added.status, 200, JSON.stringify(added.json))
+  assert.deepStrictEqual(added.json.user.allow, ['write_file'])
+  const before = await get('/api/permissions')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.deepStrictEqual(before.json.user, added.json.user)
+  for (const headers of [{}, wrong]) {
+    const denied = await post('/api/permissions/rules', { action: 'deny', pattern: 'write_file' }, headers)
+    assert.strictEqual(denied.status, 401, JSON.stringify(denied.json))
+    const removed = await post('/api/permissions/rules', { action: 'remove', pattern: 'write_file' }, headers)
+    assert.strictEqual(removed.status, 401, JSON.stringify(removed.json))
+  }
+  const after = await get('/api/permissions')
+  assert.strictEqual(after.status, 200)
+  assert.deepStrictEqual(after.json.user, before.json.user, 'GET describe unchanged after refused deny/remove attempts')
+})
+
+test('changing the redaction settings needs the token', async () => {
+  // GET /api/redaction is the unauthenticated read-back oracle: seeded
+  // check=true must survive refused attempts to switch it off.
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const seeded = await post('/api/redaction/settings', { check: true }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  assert.strictEqual(seeded.json.settings.check, true)
+  const before = await get('/api/redaction')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(before.json.settings.check, true)
+  for (const headers of [{}, wrong]) {
+    const refused = await post('/api/redaction/settings', { check: false }, headers)
+    assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
+  }
+  const after = await get('/api/redaction')
+  assert.strictEqual(after.status, 200)
+  assert.strictEqual(after.json.settings.check, true, 'redaction check still on after refused attempts')
+  assert.deepStrictEqual(after.json.settings, before.json.settings)
 })
 
 test('a foreign Origin is refused before the token gate', async () => {
