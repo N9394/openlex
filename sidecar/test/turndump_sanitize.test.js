@@ -87,6 +87,16 @@ test('unit: logTool stores only the safe toolDetail form (basename/host), never 
   assert.strictEqual(count(JSON.stringify(lines), 'CANARY35-UNIT'), 0, 'no canary token in stored lines')
 })
 
+test('unit: logTurn toolArgs stores only the safe toolDetail form (item60)', () => {
+  const { logTurn } = require('../src/turndump')
+  const before = turnText()
+  logTurn({ tool: 'write_file', toolArgs: { path: 'matter/secret.md', content: 'CANARY60-LOGURN body' } })
+  const lines = turnText().slice(before.length).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  assert.strictEqual(lines.length, 1, 'logTurn line landed')
+  assert.deepStrictEqual(lines[0].toolArgs, { file: 'secret.md' }, 'safe detail only')
+  assert.strictEqual(count(JSON.stringify(lines), 'CANARY60'), 0, 'canary must not persist via logTurn')
+})
+
 async function runArm(queue, message, docText) {
   replies.length = 0; replies.push(...queue)
   requests.length = 0

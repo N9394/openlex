@@ -49,7 +49,8 @@ function rotateIfNeeded() {
  *   o.estTokens  estimated message tokens BEFORE compact
  *   o.compacted  string[] actions taken by the compactor
  *   o.tool       tool name that preceded this turn (hop loop)
- *   o.toolArgs   object  tool args (hop loop)
+ *   o.toolArgs   object  tool args (hop loop) — stored only as the safe
+ *                toolDetail form, never raw (item60, same rule as logTool)
  *   o.latencyMs  number  wall-clock turn duration
  *   o.reasoningChars number length of reasoning returned
  *   o.contentChars   number length of content returned
@@ -59,6 +60,12 @@ function rotateIfNeeded() {
 function logTurn(o = {}) {
   try {
     rotateIfNeeded()
+    // Item60: same sink rule as logTool — toolArgs is stored only as the
+    // safe detail (basename/host/search words), never raw args.
+    let toolArgs = null
+    if (o.toolArgs && typeof o.toolArgs === 'object') {
+      try { toolArgs = require('./activity').toolDetail(safeStr(o.tool || ''), o.toolArgs, null) } catch { toolArgs = null }
+    }
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       sid: sid(),
@@ -66,7 +73,7 @@ function logTurn(o = {}) {
       estTokens: o.estTokens | 0,
       compacted: Array.isArray(o.compacted) ? o.compacted : [],
       tool: safeStr(o.tool || ''),
-      toolArgs: o.toolArgs && typeof o.toolArgs === 'object' ? o.toolArgs : null,
+      toolArgs,
       latencyMs: o.latencyMs | 0,
       reasoningChars: o.reasoningChars | 0,
       contentChars: o.contentChars | 0,

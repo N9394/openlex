@@ -95,12 +95,12 @@ test("logTurn: compacted must be array", () => {
   assert.deepEqual(obj.compacted, []);
 });
 
-test("logTurn: toolArgs preserved when object", () => {
+test("logTurn: toolArgs stored as safe detail only (item60)", () => {
   cleanup();
-  logTurn({ tool: "search", toolArgs: { q: "test" } });
+  logTurn({ tool: "write_file", toolArgs: { path: "notes/a.md", content: "must not persist" } });
   const obj = JSON.parse(fs.readFileSync(tmpFile, "utf8").trim());
-  assert.equal(obj.tool, "search");
-  assert.deepEqual(obj.toolArgs, { q: "test" });
+  assert.equal(obj.tool, "write_file");
+  assert.deepEqual(obj.toolArgs, { file: "a.md" });
 });
 
 test("logTurn: toolArgs null when not object", () => {
