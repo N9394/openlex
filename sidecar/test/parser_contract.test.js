@@ -21,7 +21,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { docxText } = require("../src/docx_text");
-const { xlsxText, readDocument } = require("../src/read");
+const { xlsxText, readDocument, htmlText, rtfText } = require("../src/read");
+const { pdfText } = require("../src/pdf_text");
+const { renderPdf } = require("../src/pdf");
+const zlib = require("node:zlib");
 const { xlsxBuffer } = require("../src/xlsx_write");
 
 const DOCX = fs.readFileSync(
@@ -131,4 +134,92 @@ test("eml lenient-empty: garbage input returns empty text, no throw", async () =
 test("eml lenient-empty: truncated input returns empty text, no throw", async () => {
   const r = await readDocument({ buffer: EML.subarray(0, 40), name: "m.eml" });
   assert.equal(r.text, "");
+});
+
+// ---- PDF malformed legs (measured 2026-12-15: clean InvalidPDF reject, no hang) ----
+test("pdf reject: garbage and empty buffers throw Invalid PDF, no hang", async () => {
+  await assert.rejects(pdfText(Buffer.from("not a pdf at all"), { ocr: false }), (e) => e.name === "InvalidPDFException");
+  await assert.rejects(pdfText(Buffer.alloc(0), { ocr: false }), (e) => e.name === "InvalidPDFException");
+});
+
+test("pdf reject: truncated valid PDF throws Invalid PDF, no hang", async () => {
+  const good = Buffer.from(renderPdf([{ title: "Lease", rows: [["Term", "24 months"]] }]), "latin1");
+  await assert.rejects(pdfText(good.subarray(0, Math.floor(good.length * 0.5)), { ocr: false }), (e) => e.name === "InvalidPDFException");
+  await assert.rejects(pdfText(good.subarray(0, 40), { ocr: false }), (e) => e.name === "InvalidPDFException");
+});
+
+// ---- Zip-bomb cap (docx_text MAX_INFLATED) ----
+function minimalZip(name, deflated) {
+  const nameB = Buffer.from(name);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(deflated.length, 18); local.writeUInt16LE(nameB.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(8, 10); central.writeUInt32LE(deflated.length, 20); central.writeUInt16LE(nameB.length, 28);
+  const cdStart = 30 + nameB.length + deflated.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 10); eocd.writeUInt32LE(cdStart, 16);
+  return Buffer.concat([Buffer.concat([local, nameB]), deflated, central, nameB, eocd]);
+}
+
+test("zip-bomb: entry inflating past the cap throws ERR_BUFFER_TOO_LARGE", async () => {
+  const def = zlib.createDeflateRaw();
+  const chunks = []; def.on("data", (c) => chunks.push(c));
+  const done = new Promise((r) => def.on("end", r));
+  const MB = Buffer.alloc(1024 * 1024);
+  for (let i = 0; i < 300; i++) def.write(MB); // ~300MB inflated, ~300KB compressed
+  def.end(); await done;
+  const zip = minimalZip("word/document.xml", Buffer.concat(chunks));
+  assert.throws(() => docxText(zip), (e) => e.code === "ERR_BUFFER_TOO_LARGE");
+});
+
+// ---- EML nesting depth + attached-.eml recursion exclusion ----
+function nestedEml(depth, inner) {
+  let body = inner;
+  for (let i = depth; i >= 1; i--) {
+    body = `Content-Type: multipart/mixed; boundary="B${i}"\r\n\r\n--B${i}\r\n${body}\r\n--B${i}--\r\n`;
+  }
+  return Buffer.from(`From: a@example.test\r\nSubject: nest\r\nMIME-Version: 1.0\r\n${body}`);
+}
+const LEAF = "Content-Type: text/plain; charset=utf-8\r\n\r\nDEEPSECRET";
+
+test("eml nesting: body at depth 5 surfaces; depth 6 is not descended into", async () => {
+  const at5 = await readDocument({ buffer: nestedEml(5, LEAF), name: "n.eml" });
+  assert.match(at5.text, /DEEPSECRET/);
+  const at6 = await readDocument({ buffer: nestedEml(6, LEAF), name: "n.eml" });
+  assert.ok(!at6.text.includes("DEEPSECRET"), "beyond the depth cap the body must not surface");
+  assert.match(at6.text, /Subject: nest/, "headers still survive at depth 6");
+});
+
+test("eml attached .eml: listed by name, never recursed into", async () => {
+  const inner = Buffer.from("From: x@example.test\r\nSubject: inner\r\nContent-Type: text/plain\r\n\r\nINNERSECRET").toString("base64");
+  const outer = Buffer.from([
+    "From: a@example.test", "Subject: outer", "MIME-Version: 1.0",
+    'Content-Type: multipart/mixed; boundary="OUT"', "",
+    "--OUT", "Content-Type: text/plain; charset=utf-8", "", "outer body", "",
+    "--OUT", 'Content-Type: application/octet-stream; name="inner.eml"',
+    'Content-Disposition: attachment; filename="inner.eml"', "Content-Transfer-Encoding: base64", "", inner, "",
+    "--OUT--", "",
+  ].join("\r\n"));
+  const r = await readDocument({ buffer: outer, name: "o.eml" });
+  assert.match(r.text, /Attachments: inner\.eml/);
+  assert.ok(!r.text.includes("INNERSECRET"), "attached .eml body must not be extracted");
+  assert.match(r.text, /outer body/, "outer body still surfaces");
+});
+
+// ---- HTML / RTF adversarial legs ----
+test("html: closed script/style stripped; unclosed script leaks as inert text, no hang", () => {
+  assert.equal(htmlText("<p>before</p><script>alert(1)</script><style>x{}</style><p>after</p>"), "before\nafter");
+  assert.equal(htmlText("<p>before</p><script>alert(1)<p>after</p>"), "before\nalert(1)after");
+});
+
+test("html: entities decoded; malformed markup returns text, no throw", () => {
+  assert.equal(htmlText("<p>caf&#233; &amp; &#x41;</p>"), "caf\u00e9 & A");
+  assert.equal(htmlText("<div<><p>text"), "text");
+});
+
+test("rtf: destinations stripped, hex and \\u escapes decoded, unbalanced braces no-throw", () => {
+  assert.equal(rtfText("{\\rtf1 {\\*\\generator Foo} caf\\'e9 \\u233? end"), "caf\u00e9 \u00e9 end");
+  assert.equal(rtfText("{\\rtf1 hello {{{ \\par world"), "hello  \nworld");
 });
