@@ -114,10 +114,6 @@
     FileWrite $0 "setlocal$\r$\n"
     FileWrite $0 "set ELECTRON_RUN_AS_NODE=1$\r$\n"
     FileWrite $0 '"%~dp0OpenLex.exe" "%~dp0resources\engine\bin\openlex.js" %*$\r$\n'
-$
-'
-$
-$\n'
     FileWrite $0 "exit /b %ERRORLEVEL%$\r$\n"
     FileClose $0
   ${EndIf}

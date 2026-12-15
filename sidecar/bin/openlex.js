@@ -344,8 +344,9 @@ async function main() {
   const [cmd, ...rest] = argv[0] && argv[0].startsWith('--') ? [undefined, ...argv] : argv
   const a = parseArgs(rest)
   // --ascii is strict (F-36): every byte that reaches stdout/stderr is
-  // plain ASCII, including engine-provided text and --json payloads.
-  if (a.ascii || process.env.OPENLEX_ASCII === '1') { process.env.OPENLEX_ASCII = '1'; guardAsciiStreams() }
+  // plain ASCII. In --json mode we escape non-ASCII as \uXXXX so the
+  // payload stays valid JSON (never transliterate quotes/structure).
+  if (a.ascii || process.env.OPENLEX_ASCII === '1') { process.env.OPENLEX_ASCII = '1'; guardAsciiStreams({ json: !!a.json }) }
   switch (cmd) {
     case 'tui':
       return startTui(a)
