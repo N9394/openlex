@@ -77,6 +77,13 @@ test('asciiSafe: every symbol the CLI used to print becomes plain ASCII', () => 
   assert.strictEqual(asciiSafe('plain'), 'plain')
 })
 
+test('assessReadiness: probe failure with no error string is not-ready and never says "ready"', () => {
+  const r = assessReadiness({ health: HEALTH_READY, loaded: true, probe: { ok: false, error: null } })
+  assert.strictEqual(r.ready, false)
+  assert.notStrictEqual(r.reason.en, 'ready')
+  assert.notStrictEqual(r.reason.de, 'bereit')
+})
+
 // ── integration: the real CLI against a stub engine ─────────────────────
 
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-cli-ready-'))
@@ -203,4 +210,15 @@ test('CLI --lang: the flag beats the app setting', async () => {
   const r = await cli('status', '--lang', 'en')
   assert.match(r.stdout, /^engine\s/m)
   assert.match(r.stdout, /- ready$/m)
+})
+
+test('CLI --json --ascii: output stays valid JSON and ASCII', async () => {
+  await start()
+  scenario.health = { state: 'not-installed', reachable: false, reasonCode: 'not-installed', reason: { en: 'No AI model installed — “check” …', de: 'Kein KI-Modell — „prüfen“…' } }
+  scenario.loaded = true; scenario.probe = PROBE_FAIL; scenario.uiLang = 'de'
+  const r = await cli('status', '--json', '--ascii')
+  assert.strictEqual(r.code, 0, r.stderr)
+  assert.ok(/^[\x20-\x7e\n\r\t]*$/.test(r.stdout), `not ASCII:\n${r.stdout}`)
+  const parsed = JSON.parse(r.stdout)
+  assert.strictEqual(parsed.model.health.state, 'not-installed')
 })

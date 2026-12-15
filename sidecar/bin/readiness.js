@@ -58,11 +58,23 @@ function assessReadiness({ health, loaded, error, probe } = {}) {
   // the same words `openlex test` printed), in whichever language the
   // engine produced them.
   if (probeError) return { ready: false, state: healthState, reasonCode: 'probe-failed', reason: { en: String(probeError), de: String(probeError) } }
+  // Probe said not-ok but gave no message: never surface a health "ready"
+  // reason for a not-ready verdict.
+  if (probeOk === false) {
+    const fromHealth = localizedReason(health && health.reason)
+    const healthSaysReady = fromHealth && (fromHealth.en === 'ready' || fromHealth.de === 'bereit')
+    if (fromHealth && (fromHealth.en || fromHealth.de) && !healthSaysReady) {
+      return { ready: false, state: healthState, reasonCode: health.reasonCode || 'not-ready', reason: fromHealth }
+    }
+    if (error) return { ready: false, state: healthState, reasonCode: 'model-error', reason: { en: String(error), de: String(error) } }
+    return { ready: false, state: healthState, reasonCode: 'probe-failed', reason: { en: 'not ready', de: 'nicht bereit' } }
+  }
+  // No probe result: prefer a precise model error, then the health reason.
+  if (error) return { ready: false, state: healthState, reasonCode: 'model-error', reason: { en: String(error), de: String(error) } }
   const fromHealth = localizedReason(health && health.reason)
   if (fromHealth && (fromHealth.en || fromHealth.de)) {
     return { ready: false, state: healthState, reasonCode: health.reasonCode || 'not-ready', reason: fromHealth }
   }
-  if (error) return { ready: false, state: healthState, reasonCode: 'model-error', reason: { en: String(error), de: String(error) } }
   return { ready: false, state: healthState, reasonCode: 'unknown', reason: { en: 'not ready', de: 'nicht bereit' } }
 }
 
@@ -106,17 +118,36 @@ function asciiSafe(s) {
   return out
 }
 
+/** JSON-safe ASCII: escape non-ASCII as \uXXXX so structure stays valid. */
+function asciiSafeJson(s) {
+  let out = ''
+  for (const ch of String(s ?? '')) {
+    const cp = ch.codePointAt(0)
+    if (cp < 128) { out += ch; continue }
+    if (cp <= 0xffff) out += `\\u${cp.toString(16).padStart(4, '0')}`
+    else {
+      // surrogate pair for JSON
+      const hi = Math.floor((cp - 0x10000) / 0x400) + 0xd800
+      const lo = ((cp - 0x10000) % 0x400) + 0xdc00
+      out += `\\u${hi.toString(16).padStart(4, '0')}\\u${lo.toString(16).padStart(4, '0')}`
+    }
+  }
+  return out
+}
+
 let guarded = false
 
-/** Route stdout/stderr through asciiSafe (the --ascii guard; once only). */
-function guardAsciiStreams() {
+/** Route stdout/stderr through ASCII sanitization (--ascii guard; once only).
+ *  json=true uses JSON-safe \uXXXX escaping so --json payloads stay valid. */
+function guardAsciiStreams({ json = false } = {}) {
   if (guarded) return
   guarded = true
+  const safe = json ? asciiSafeJson : asciiSafe
   for (const stream of [process.stdout, process.stderr]) {
     const orig = stream.write.bind(stream)
     stream.write = (chunk, ...rest) => {
-      if (typeof chunk === 'string') return orig(asciiSafe(chunk), ...rest)
-      if (chunk instanceof Uint8Array) return orig(asciiSafe(Buffer.from(chunk).toString('utf8')), ...rest)
+      if (typeof chunk === 'string') return orig(safe(chunk), ...rest)
+      if (chunk instanceof Uint8Array) return orig(safe(Buffer.from(chunk).toString('utf8')), ...rest)
       return orig(chunk, ...rest)
     }
   }

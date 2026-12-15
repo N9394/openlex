@@ -167,6 +167,12 @@ test('the Windows installer puts openlex on the user PATH (F-37)', () => {
   const nsh = read('build/installer.nsh')
   assert.match(nsh, /!macro customInstall/)
   assert.match(nsh, /!macro customUnInstall/)
+  // No stray lines: every non-empty line is a comment, label, macro/! directive, or NSIS instruction.
+  for (const [i, line] of nsh.split('\n').entries()) {
+    const t = line.trim()
+    if (!t) continue
+    assert.ok(/^(;|!|\$\{|[A-Za-z_][A-Za-z0-9_]*:|[A-Za-z]+\b)/.test(t), `installer.nsh:${i + 1} looks like a stray fragment: ${line}`)
+  }
   // The shim runs the bundled engine with the app itself as Node — the
   // ELECTRON_RUN_AS_NODE invocation that worked on the audit machine.
   assert.match(nsh, /\$INSTDIR\\openlex\.cmd/)
