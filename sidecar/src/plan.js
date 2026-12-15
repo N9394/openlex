@@ -123,6 +123,10 @@ DOCUMENTS IN THE MATTER (${documents.length}): ${documents.slice(0, 60).map((d) 
 }
 
 async function propose({ goal, matterId = null, documents } = {}) {
+  // The proposal knows its matter: establish the policy context here when
+  // the caller forgot to wrap, so the planning call is judged by that rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => propose({ goal, matterId, documents }))
   if (!String(goal || '').trim()) throw new Error('describe the goal')
   const docs = documents?.length ? documents.map((d) => path.resolve(String(d))) : wf.listDocs(wf.matterFolders(matterId))
   const playbooks = ['', ...wf.bundledPlaybooks()].filter(Boolean)
@@ -210,6 +214,10 @@ async function runStep(plan, step, { signal, onProgress }) {
  */
 async function run(id, { signal, onProgress } = {}) {
   let plan = get(id)
+  // The plan knows its matter: establish the policy context here when the
+  // caller forgot to wrap, so every step is judged by the plan matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(plan.matterId, () => run(id, { signal, onProgress }))
   if (plan.status === 'proposed') throw new Error('approve the plan before running it')
   if (['done', 'stopped'].includes(plan.status)) return plan
   plan.status = 'running'

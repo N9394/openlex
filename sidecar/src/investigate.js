@@ -90,6 +90,10 @@ function readPrompt(name, question, part, idx, total, langName, outline) {
  * → what the batch keeps per file: { resultId, relevant, findings, high, medium }
  */
 async function investigateOne({ matterId = null, file, attachments, name, options = {}, signal, onProgress } = {}) {
+  // The entry knows its matter: establish the policy context here when the
+  // caller (the batch runner wraps) did not, so the call is judged by it.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => investigateOne({ matterId, file, attachments, name, options, signal, onProgress }))
   const read = require('./read')
   const an = require('./analysis')
   let text = ''
@@ -222,6 +226,9 @@ function checkPrompt(question, claims, evidence, langName) {
 
 /** After the last document (the batch's finish step): comparison, check, the stored investigation. */
 async function finish(job, signal) {
+  // The job knows its matter: same self-wrap as investigateOne.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(job.matterId || null, () => finish(job, signal))
   const an = require('./analysis')
   const docs = job.files.filter((f) => f.status === 'done' && f.resultId).map((f) => docResult(f.resultId))
   const question = str(job.options?.question, 1000)

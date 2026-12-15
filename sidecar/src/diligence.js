@@ -108,6 +108,10 @@ const tierOf = (v) => {
 }
 
 async function reviewOne({ matterId = null, file, attachments, name, options = {}, signal, onProgress } = {}) {
+  // The entry knows its matter: establish the policy context here when the
+  // caller (the batch runner wraps) did not, so the call is judged by it.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => reviewOne({ matterId, file, attachments, name, options, signal, onProgress }))
   const an = require('./analysis')
   const read = require('./read')
   const docKey = Array.isArray(attachments) && attachments.length ? `att:${attachments[0]}` : file
@@ -187,6 +191,9 @@ function summaryPrompt(o, docs, langName) {
 }
 
 async function finish(job, signal) {
+  // The job knows its matter: same self-wrap as reviewOne.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(job.matterId || null, () => finish(job, signal))
   const an = require('./analysis')
   const docs = job.files.filter((f) => f.status === 'done' && f.resultId).map((f) => docResult(f.resultId))
   const o = job.options || {}

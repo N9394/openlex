@@ -163,6 +163,10 @@ function parseTranslations(items) {
 const looksLikeHeading = (p) => p.length < 90 && !/[.;:,]$/.test(p) && /^(§|Art\.?|Article|Artikel|Section|Clause|Klausel|Punkt|[IVX]+\.|\d+(\.\d+)*\.?\s)/i.test(p)
 
 async function runTranslate({ matterId, file, target = 'en', glossary: glossaryName, onProgress, signal } = {}) {
+  // The entry knows its matter: establish the policy context here when the
+  // caller forgot to wrap, so model calls are judged by this matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId || null, () => runTranslate({ matterId, file, target, glossary: glossaryName, onProgress, signal }))
   const targetName = LANGS[target] || target
   const src = resolveDoc(matterId, file)
   const name = path.basename(src)
@@ -299,6 +303,9 @@ async function rateChanges(hs, nameA, nameB) {
 }
 
 async function runCompare({ matterId, fileA, fileB, rate = true, onProgress, signal } = {}) {
+  // The entry knows its matter: same self-wrap as runTranslate.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId || null, () => runCompare({ matterId, fileA, fileB, rate, onProgress, signal }))
   const a = resolveDoc(matterId, fileA)
   const b = resolveDoc(matterId, fileB)
   const nameA = path.basename(a)
