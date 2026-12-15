@@ -182,3 +182,14 @@ test('healthy control: normal plan+write resolves with answer', async () => {
   assert.ok(result.text.length > 0)
   assertNoCanary([result.text, ...warns], 'healthy')
 })
+
+test('hop-k2-then-write-500 (item73 degrade-then-escape composed): hop degrades, write fails -> resolves, no canary', async () => {
+  const { result, warns } = await runArm([
+    { type: 'ok', content: '{"tool":"get_document_map","args":{}}' }, // plan: tool call
+    { type: '500' }, // hop at :781 fails -> wrapped degrade/break
+    { type: '500' }, // write at :851 fails -> wrapped degrade
+  ])
+  assert.equal(typeof result.text, 'string')
+  assert.ok(result.text.length > 0)
+  assertNoCanary([result.text, ...warns], 'hop-k2-composed')
+})
