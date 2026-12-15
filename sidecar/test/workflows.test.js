@@ -160,3 +160,37 @@ test('dedupeParagraphs: empty/null input returns empty string', () => {
   assert.strictEqual(wf.dedupeParagraphs(null), '')
   assert.strictEqual(wf.dedupeParagraphs(undefined), '')
 })
+
+test('chronology: duplicate paragraphs in source do not break quote verification (deduped before prompt, original kept for verify)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-wf-chrono-dup-'))
+  const content = 'The lease commences on 1 March 2026 and runs for two years.\n\nOther clause.\n\nThe lease commences on 1 March 2026 and runs for two years.'
+  fs.writeFileSync(path.join(dir, 'lease.txt'), content)
+  const wf = require('../src/workflows')
+  const r = await wf.runChronology({ folder: dir })
+  assert.ok(r.events.some((e) => e.event.includes('Lease starts')))
+  assert.strictEqual(r.stats.errors.length, 0)
+})
+
+test('chronology: no-duplicate doc unchanged (regression)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-wf-chrono-nodup-'))
+  const content = 'The lease commences on 1 March 2026 and runs for two years.\n\nSigned in Vienna on 15 November 2025.'
+  fs.writeFileSync(path.join(dir, 'lease.txt'), content)
+  const wf = require('../src/workflows')
+  const r = await wf.runChronology({ folder: dir })
+  assert.ok(r.events.some((e) => e.event.includes('Lease starts')))
+})
+
+test('investigate dedupe: dedupeParagraphs removes repeated body paragraphs (same function used by investigate.js)', () => {
+  const wf = require('../src/workflows')
+  const body = 'Clause A: The supplier delivers goods.\n\nClause B: Payment due.\n\nClause A: The supplier delivers goods.'
+  const deduped = wf.dedupeParagraphs(body)
+  assert.strictEqual(deduped, 'Clause A: The supplier delivers goods.\n\nClause B: Payment due.')
+  // Original body still contains the quote twice (verification must use original)
+  assert.ok(body.indexOf('Clause A') !== body.lastIndexOf('Clause A'))
+})
+
+test('investigate dedupe: no-op on unique paragraphs', () => {
+  const wf = require('../src/workflows')
+  const body = 'Clause A.\n\nClause B.\n\nClause C.'
+  assert.strictEqual(wf.dedupeParagraphs(body), body)
+})
