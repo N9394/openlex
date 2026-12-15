@@ -30,6 +30,18 @@ const REGISTRY_PATH = path.join(DATA_DIR, 'tiers.json')
 fs.mkdirSync(MODELS_DIR, { recursive: true })
 fs.mkdirSync(PACKS_DIR, { recursive: true })
 
+function safeJoin(base, name) {
+  const raw = String(name ?? '')
+  const baseName = path.basename(raw)
+  if (!raw || !baseName || baseName === '.' || baseName === '..' || baseName !== raw || raw.includes('\0') || raw.includes('/') || raw.includes('\\')) {
+    throw new Error(`unsafe filename from registry: ${JSON.stringify(raw)}`)
+  }
+  const dest = path.resolve(base, baseName)
+  const root = path.resolve(base) + path.sep
+  if (!dest.startsWith(root)) throw new Error(`unsafe filename escapes directory: ${JSON.stringify(raw)}`)
+  return dest
+}
+
 function licenseBase() {
   if (!LICENSE_URL) throw new Error('No download server in this build (community build): add models and law packs locally, or install a distribution that provides them.')
   const u = new URL(LICENSE_URL)
@@ -39,12 +51,15 @@ function licenseBase() {
 function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr)
+    if (token && u.protocol !== 'https:') {
+      return reject(new Error(`refusing to send Bearer token over non-HTTPS URL (${u.protocol}//${u.host})`))
+    }
     const headers = { 'User-Agent': 'OpenLex-Engine' }
     if (token) headers.Authorization = `Bearer ${token}`
     if (range) headers.Range = `bytes=${range}-`
     const reqLib = u.protocol === 'http:' ? http : https
     const req = reqLib.request(
-      { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET', headers, timeout: timeoutMs },
+      { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET', headers, timeout: timeoutMs, rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0' },
       (res) => {
         if (res.statusCode === 401 || res.statusCode === 403) {
           res.resume()
@@ -76,10 +91,13 @@ function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
 async function fetchJson(urlStr, token) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr)
+    if (token && u.protocol !== 'https:') {
+      return reject(new Error(`refusing to send Bearer token over non-HTTPS URL (${u.protocol}//${u.host})`))
+    }
     const reqLib = u.protocol === 'http:' ? http : https
     const req = reqLib.request(
       { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET',
-        headers: token ? { Authorization: `Bearer ${token}` } : {}, timeout: 20000 },
+        headers: token ? { Authorization: `Bearer ${token}` } : {}, timeout: 20000, rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0' },
       (res) => {
         const chunks = []
         res.on('data', (c) => chunks.push(c))
@@ -183,7 +201,7 @@ async function downloadModel(variant, opts = {}) {
   if (!token) throw new Error('no login token — paste it in Settings first')
   const info = modelInfo(variant) || (await fetchRegistry(true)).models?.[variant]
   if (!info) throw new Error(`unknown model variant: ${variant}`)
-  const dest = path.join(MODELS_DIR, info.filename)
+  const dest = safeJoin(MODELS_DIR, info.filename)
   if (fs.existsSync(dest)) {
     if (info.sha256 && (await streamSha256(dest)) === info.sha256) {
       opts.onProgress?.({ kind: 'download-progress', what: variant, received: fs.statSync(dest).size, total: fs.statSync(dest).size, pct: 100, done: true, cached: true })
@@ -206,7 +224,11 @@ async function downloadPack(jurisdiction, opts = {}) {
   if (!token) throw new Error('no login token — paste it in Settings first')
   const version = opts.version || (await currentPackVersion(jurisdiction))
   if (!version) throw new Error(`no pack version known for ${jurisdiction}`)
-  const dest = path.join(PACKS_DIR, `${jurisdiction.toLowerCase()}-${version}.lvpack`)
+  const safeJur = String(jurisdiction || '').toLowerCase()
+  const safeVer = String(version || '')
+  if (!/^[a-z0-9-]+$/.test(safeJur)) throw new Error(`unsafe jurisdiction: ${JSON.stringify(jurisdiction)}`)
+  if (!/^[A-Za-z0-9._-]+$/.test(safeVer)) throw new Error(`unsafe pack version: ${JSON.stringify(version)}`)
+  const dest = safeJoin(PACKS_DIR, `${safeJur}-${safeVer}.lvpack`)
   if (fs.existsSync(dest)) {
     opts.onProgress?.({ kind: 'download-progress', what: jurisdiction, received: fs.statSync(dest).size, total: fs.statSync(dest).size, pct: 100, done: true, cached: true })
   } else {
@@ -230,7 +252,7 @@ async function installedModels() {
   try {
     const reg = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'))
     for (const [variant, info] of Object.entries(reg.models || {})) {
-      const p = path.join(MODELS_DIR, info.filename)
+      let p; try { p = safeJoin(MODELS_DIR, info.filename) } catch { out.push({ variant, filename: info.filename, installed: false, size_bytes: info.size_bytes, unsafe: true }); continue }
       const ok = fs.existsSync(p) && (!info.sha256 || (await streamSha256(p)) === info.sha256)
       out.push({ variant, filename: info.filename, installed: ok, size_bytes: info.size_bytes })
     }

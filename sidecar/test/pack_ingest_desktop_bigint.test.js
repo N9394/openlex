@@ -83,6 +83,7 @@ function loadDesktopPackIngest(t) {
     LEXVAULT_LOCAL_QDRANT_URL: QDRANT_URL,
     LEXVAULT_LOCAL_COLLECTION: COLLECTION,
     LEXVAULT_PUBLIC_KEY_PEM: undefined,
+    LEXVAULT_ALLOW_UNSIGNED_PACKS: '1', // explicit dev opt-in for tests that don't exercise signature
   }
   const savedEnv = {}
   for (const k of Object.keys(env)) savedEnv[k] = process.env[k]

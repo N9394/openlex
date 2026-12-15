@@ -47,6 +47,7 @@ function loadPackIngest(envPatch = {}) {
     LEXVAULT_LOCAL_QDRANT_URL: QDRANT_URL,
     LEXVAULT_LOCAL_COLLECTION: COLLECTION,
     LEXVAULT_PUBLIC_KEY_PEM: undefined,
+    LEXVAULT_ALLOW_UNSIGNED_PACKS: '1', // explicit dev opt-in for tests that don't exercise signature
     ...envPatch,
   }
   const savedEnv = {}
@@ -562,4 +563,27 @@ test('ingestPack slices dense/sparse correctly across the 64-row batch boundary'
   assert.deepEqual(emitted, [{
     kind: 'pack-ingest-progress', code: 'DE', version: '2026.1', inserted: 70, total: 70,
   }])
+})
+
+test('ingestPack refuses when no public key and no explicit dev opt-in (fail-closed)', async (t) => {
+  const s = stagePack(t, { chunkCount: 0, files: { 'dense.bin': Buffer.alloc(0), 'sparse.bin': sparseBuf([]), 'chunks.parquet': fs.readFileSync(PARQUET_FIXTURE) } })
+  const mod = loadPackIngest({ LEXVAULT_PUBLIC_KEY_PEM: undefined, LEXVAULT_ALLOW_UNSIGNED_PACKS: undefined })
+  const calls = stubFetch(t, () => ({ status: 200, body: { result: { exists: true } } }))
+  await assert.rejects(
+    quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+    /refusing to ingest pack|no public key/
+  )
+  assert.equal(calls.length, 0)
+})
+
+test('ingestPack allows unsigned only with explicit dev opt-in flag', async (t) => {
+  const s = stagePack(t, { chunkCount: 0, files: { 'dense.bin': Buffer.alloc(0), 'sparse.bin': sparseBuf([]), 'chunks.parquet': fs.readFileSync(PARQUET_FIXTURE) } })
+  const mod = loadPackIngest({ LEXVAULT_PUBLIC_KEY_PEM: undefined, LEXVAULT_ALLOW_UNSIGNED_PACKS: '1' })
+  const calls = stubFetch(t, () => ({ status: 200, body: { result: { exists: true } } }))
+  // Should not fail with the "no public key" refusal; may fail later on stubbed qdrant flow.
+  try {
+    await quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir }))
+  } catch (err) {
+    assert.doesNotMatch(String(err.message), /refusing to ingest pack|no public key/)
+  }
 })

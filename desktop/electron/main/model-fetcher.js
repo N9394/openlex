@@ -55,6 +55,9 @@ async function fetchModel({
   }
 
   const url = new URL(`/api/app/model/${variant}`, server)
+  if (token && url.protocol !== 'https:') {
+    throw new Error(`refusing to send Bearer token over non-HTTPS URL (${url.protocol}//${url.host})`)
+  }
   let downloaded = 0
   if (fs.existsSync(partPath)) {
     downloaded = fs.statSync(partPath).size

@@ -18,6 +18,7 @@ const { spawnSync } = require('child_process')
 const QDRANT_LOCAL_URL = process.env.LEXVAULT_LOCAL_QDRANT_URL || 'http://127.0.0.1:16333'
 const COLLECTION = process.env.LEXVAULT_LOCAL_COLLECTION || 'legal_chunks_local'
 const PUBLIC_KEY_PEM = process.env.LEXVAULT_PUBLIC_KEY_PEM || null
+const ALLOW_UNSIGNED_PACKS = process.env.LEXVAULT_ALLOW_UNSIGNED_PACKS === '1'
 
 const VECTOR_DIM = 1024
 const BINARY_BYTES = VECTOR_DIM / 8 // 128
@@ -77,8 +78,11 @@ function verifyFiles(manifest, unpackedDir) {
 
 function verifySignature(manifest, unpackedDir) {
   if (!PUBLIC_KEY_PEM) {
-    console.warn('[pack_ingest] no public key embedded — skipping signature verify (DEV ONLY)')
-    return
+    if (ALLOW_UNSIGNED_PACKS) {
+      console.warn('[pack_ingest] no public key embedded — skipping signature verify (LEXVAULT_ALLOW_UNSIGNED_PACKS=1, DEV ONLY)')
+      return
+    }
+    throw new Error('refusing to ingest pack: no public key configured (set LEXVAULT_PUBLIC_KEY_PEM, or LEXVAULT_ALLOW_UNSIGNED_PACKS=1 for explicit dev-only opt-in)')
   }
   const sigPath = path.join(unpackedDir, 'signature.ed25519')
   if (!fs.existsSync(sigPath)) throw new Error('missing signature.ed25519')

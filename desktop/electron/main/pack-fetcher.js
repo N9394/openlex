@@ -31,13 +31,15 @@ function writeState(stateFile, state) {
 }
 
 function downloadPack({ server, token, jurisdiction, version, dest, onProgress }) {
+  const url = new URL(`/api/app/packs/${jurisdiction}/${version}`, server)
+  if (token && url.protocol !== 'https:') {
+    return Promise.reject(new Error(`refusing to send Bearer token over non-HTTPS URL (${url.protocol}//${url.host})`))
+  }
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   const partPath = dest + '.part'
   let downloaded = 0
   if (fs.existsSync(partPath)) downloaded = fs.statSync(partPath).size
   if (fs.existsSync(dest)) return Promise.resolve({ skipped: true })
-
-  const url = new URL(`/api/app/packs/${jurisdiction}/${version}`, server)
   return new Promise((resolve, reject) => {
     const lib = url.protocol === 'https:' ? https : http
     const opts = {
@@ -170,6 +172,11 @@ async function _syncPacksImpl({ license, token, server, packsDir, archiveDir, st
     }
 
     emit({ kind: 'pack-download-start', code, version })
+    if (!/^[A-Za-z0-9-]+$/.test(String(code || '')) || !/^[A-Za-z0-9._-]+$/.test(String(version || ''))) {
+      console.warn(`[pack-fetcher] unsafe pack code/version skipped: ${JSON.stringify(code)} ${JSON.stringify(version)}`)
+      failed++
+      continue
+    }
     const dest = path.join(packsDir, `${code.toLowerCase()}-${version}.lvpack`)
 
     let lastPct = -1
