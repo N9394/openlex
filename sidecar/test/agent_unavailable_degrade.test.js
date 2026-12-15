@@ -174,6 +174,16 @@ test('writeHard-k3 (site :910): rewrite ask, write prose, hard-retry 500 -> reso
   assertNoCanary([result.text, ...warns], 'writeHard-k3')
 })
 
+test('write-400 non-retryable (site :851, item81 class): 400 on write -> resolves unavailable, no canary', async () => {
+  const { result, warns } = await runArm([
+    { type: 'ok', content: 'Plan prose.' },
+    { type: '400' },
+  ])
+  assert.equal(typeof result.text, 'string')
+  assert.match(result.text, /temporarily unavailable/i)
+  assertNoCanary([result.text, ...warns], 'write-400')
+})
+
 test('healthy control: normal plan+write resolves with answer', async () => {
   const { result, warns } = await runArm([
     { type: 'ok', content: 'Sure, here is the answer.' }, // plan (prose, no rewrite)
