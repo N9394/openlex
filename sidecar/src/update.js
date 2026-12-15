@@ -12,11 +12,18 @@
  *
  * Trust: token-authed channel + sha256 of the payload (same chain of
  * custody as the App's updater — "we issued the artifact, the hash is the
- * signature"). Signed manifests come when code-signing ships.
+ * signature"). When a manifest carries a `signature` (Ed25519 over the
+ * canonical payload — see manifestSignaturePayload), it MUST verify
+ * against OPENLEX_UPDATE_PUBLIC_KEY_PEM (alias
+ * LEXVAULT_UPDATE_PUBLIC_KEY_PEM) or the manifest is refused; an unsigned
+ * manifest is still admitted with a warning (transitional: the license
+ * server does not sign yet — slice 1 of the registry-signing decision,
+ * task df8b116ce6fc).
  */
 
 const fs = require('fs')
 const path = require('path')
+const crypto = require('crypto')
 const os = require('os')
 const { spawn } = require('child_process')
 const { execFileSync } = require('child_process')
@@ -78,6 +85,81 @@ function compareVersion(a, b) {
     if (x !== y) return x - y
   }
   return 0
+}
+
+/**
+ * Canonical bytes a server signer must sign for an update manifest:
+ * a versioned prefix plus stable JSON (keys filename, sha256, size_bytes,
+ * version — missing fields as null, in that order). Pinned by
+ * sidecar/test/update_manifest_sig.test.js; changing this breaks every
+ * issued signature, deliberately.
+ */
+function manifestSignaturePayload(manifest) {
+  return (
+    'openlex-update-manifest-v1\n' +
+    JSON.stringify({
+      filename: manifest?.filename ?? null,
+      sha256: manifest?.sha256 ?? null,
+      size_bytes: manifest?.size_bytes ?? null,
+      version: manifest?.version ?? null,
+    })
+  )
+}
+
+/** Configured update-manifest public key (PEM), or null when unset. LEXVAULT_* wins over OPENLEX_* (config.js convention). Read per call: env is launch-time in production, per-case in tests. */
+function manifestPublicKeyPem() {
+  return process.env.LEXVAULT_UPDATE_PUBLIC_KEY_PEM || process.env.OPENLEX_UPDATE_PUBLIC_KEY_PEM || null
+}
+
+/**
+ * Classify a manifest's signature: 'absent' (no signature field),
+ * 'valid' / 'invalid' (Ed25519 check against the configured key), or
+ * 'unverifiable' (signed, but no key configured).
+ */
+function verifyManifestSignature(manifest) {
+  if (!manifest) return 'invalid'
+  if (!manifest.signature) return 'absent'
+  const pem = manifestPublicKeyPem()
+  if (!pem) return 'unverifiable'
+  let key
+  try {
+    key = crypto.createPublicKey(pem)
+  } catch {
+    return 'unverifiable' // key configured but unusable — operability, still refused
+  }
+  try {
+    const ok = crypto.verify(
+      null,
+      Buffer.from(manifestSignaturePayload(manifest), 'utf8'),
+      key,
+      Buffer.from(String(manifest.signature), 'base64'),
+    )
+    return ok ? 'valid' : 'invalid'
+  } catch {
+    return 'invalid'
+  }
+}
+
+/**
+ * Gate a fetched manifest before anything trusts its version/filename/
+ * sha256. Returns the classification; throws on invalid/unverifiable.
+ */
+function assertManifestTrusted(manifest) {
+  const verdict = verifyManifestSignature(manifest)
+  if (verdict === 'valid') return verdict
+  if (verdict === 'absent') {
+    // Transitional (slice 1): the server does not sign yet, so unsigned
+    // manifests still proceed. Gating follow-up before server-signing
+    // rollout: absent/empty signature must throw (at minimum when a key
+    // is configured) — until then an attacker stripping `signature`
+    // bypasses this check, and no signature-protection claim is licensed.
+    console.warn('[updater] update manifest is unsigned — proceeding on token channel + sha256 only (transitional; server not signing yet)')
+    return verdict
+  }
+  if (verdict === 'unverifiable') {
+    throw new Error('update manifest is signed but no public key is configured or the configured key is invalid (OPENLEX_UPDATE_PUBLIC_KEY_PEM) — refusing to trust it')
+  }
+  throw new Error('update manifest signature did NOT verify — refusing to trust it')
 }
 
 function streamSha256(p) {
@@ -191,6 +273,7 @@ class Updater {
       }
       const platform = platformKey()
       const manifest = await fetchJson(`${licenseBase()}/api/app/update/plugin-${platform}`, token)
+      assertManifestTrusted(manifest)
       const remote = manifest.version
       if (!remote) throw new Error('plugin update manifest missing version')
       if (compareVersion(remote, PLUGIN_VERSION) <= 0) {
@@ -221,6 +304,7 @@ class Updater {
      const token = loadToken()
      if (!token) throw new Error('no token — cannot download update')
     const manifest = await fetchJson(`${licenseBase()}/api/app/update/plugin-${platformKey()}`, token)
+    assertManifestTrusted(manifest)
     const artifactName = manifest.filename
     if (!artifactName || !/\.zip$/.test(String(artifactName))) throw new Error('manifest has no valid payload filename')
     const artifactPath = safeJoin(UPDATES_DIR, artifactName)
@@ -320,4 +404,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin }
+module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted }
