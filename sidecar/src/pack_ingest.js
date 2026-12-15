@@ -93,8 +93,60 @@ function verifySignature(manifest, unpackedDir) {
 
 // ── Untar ──────────────────────────────────────────────────────────────────
 
+function assertSafePackEntryName(name) {
+  if (!name || typeof name !== 'string') throw new Error('unsafe pack entry: empty name')
+  // Reject absolute paths (unix /foo, UNC //foo, windows drive C:\foo or C:/foo).
+  if (name.startsWith('/') || name.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(name)) {
+    throw new Error(`unsafe absolute pack entry: ${String(name).slice(0, 120)}`)
+  }
+  // Reject traversal. Never allow '..' segments.
+  const parts = name.split(/[\\/]+/)
+  if (parts.some((p) => p === '..')) {
+    throw new Error(`unsafe path traversal in pack entry: ${String(name).slice(0, 120)}`)
+  }
+}
+
+function listTarLines(packPath, flag) {
+  // flag is '-tf' (names) or '-tvf' (verbose/type).
+  const r = spawnSync('tar', ['--zstd', flag, packPath], { stdio: 'pipe', encoding: 'utf8' })
+  if (r.status === 0) return String(r.stdout || '').split('\n').filter(Boolean)
+  // Fallback: decompress to a temp tar, then list. Mirrors untar() fallback.
+  const tmpTar = packPath + '.openlex-list.tmp.tar'
+  try {
+    const z = spawnSync('zstd', ['-d', '-q', '-f', '-o', tmpTar, '--', packPath], { stdio: 'pipe' })
+    if (z.status === 0) {
+      const r2 = spawnSync('tar', [flag, tmpTar], { stdio: 'pipe', encoding: 'utf8' })
+      if (r2.status === 0) return String(r2.stdout || '').split('\n').filter(Boolean)
+    }
+  } finally { try { fs.rmSync(tmpTar, { force: true }) } catch { /* gone */ } }
+  throw new Error(`failed to list ${packPath} (no zstd or tar in PATH?)`)
+}
+
+function assertSafeTarEntries(packPath) {
+  const names = listTarLines(packPath, '-tf')
+  if (names.length === 0) throw new Error('pack archive is empty')
+  for (const name of names) assertSafePackEntryName(name)
+
+  const verbose = listTarLines(packPath, '-tvf')
+  if (verbose.length !== names.length) {
+    throw new Error(`pack entry listing mismatch (${verbose.length} vs ${names.length})`)
+  }
+  for (let i = 0; i < verbose.length; i++) {
+    const line = verbose[i]
+    const t = line[0]
+    // Allow only regular files ('-') and directories ('d'). Reject symlinks,
+    // hardlinks, devices, fifos, sockets — they can escape or confuse extraction.
+    if (t !== '-' && t !== 'd') {
+      throw new Error(`unsafe pack entry type '${t}' for ${String(names[i]).slice(0, 120)}`)
+    }
+  }
+}
+
 function untar(packPath, destDir) {
   fs.mkdirSync(destDir, { recursive: true })
+  // Preflight before any extraction: reject traversal/absolute/link entries.
+  // Mirrors item36/159 measurement (b5db223830c9 @68327c3).
+  assertSafeTarEntries(packPath)
   // Native zstd may or may not be available; tar with --zstd if it is
   const r = spawnSync('tar', ['--zstd', '-xf', packPath, '-C', destDir], { stdio: 'pipe' })
   if (r.status === 0) return
@@ -494,7 +546,7 @@ async function dropStaleVersions(code, keepVersion) {
   return res?.result?.operation_id ? 1 : 0
 }
 
-module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions }
+module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions, untar, assertSafeTarEntries, assertSafePackEntryName }
 
 // NOTE: This file is shared with the Electron App (product/electron/sidecars/
 // pack_ingest.js). Keep both in sync when changing ingest behavior.
