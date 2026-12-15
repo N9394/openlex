@@ -262,6 +262,9 @@ jobs:
       - name: install.sh --app (fake release)
         if: runner.os != 'Windows'
         run: bash scripts/test-install-app.sh
+      - name: install.sh CLI (fake release, fail-closed checksum+origin)
+        if: runner.os != 'Windows'
+        run: bash scripts/test-install-cli.sh
       - name: install.ps1 -App (fake release; Windows PowerShell 5.1 and PowerShell 7)
         if: runner.os == 'Windows'
         shell: powershell
