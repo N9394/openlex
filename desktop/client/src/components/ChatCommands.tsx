@@ -19,7 +19,7 @@ import EmptyState from './EmptyState'
 import { ModelPicker, PickerProvider } from './ModelPicker'
 import AgentEditor from './AgentEditor'
 import { useWordLink } from '../lib/hub'
-import { ChatCommand, PROVIDER_WORDS, agentDescription, agentTitle, commandPrefill, didYouMean, engine, filterCommands, loadCommands, matterFolderName, menuQuery, needsArgumentCommand, parseCommand } from '../lib/commands'
+import { ChatCommand, PROVIDER_WORDS, agentDescription, agentTitle, didYouMean, engine, filterCommands, loadCommands, matterFolderName, menuQuery, parseCommand } from '../lib/commands'
 import { Basis, friendly, patternWords, sourcesNote } from '../lib/turn'
 import { download } from '../lib/attach'
 import LawSources from './LawSources'
@@ -290,9 +290,10 @@ export function useChatCommands(opts: {
       setPick((i) => (i + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length)
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      // An argument command fills the composer instead of running empty (like the palette).
-      if (needsArgumentCommand(shown[pick].name)) { setInput(commandPrefill(shown[pick].name)); focusInput() }
-      else run(shown[pick].name)
+      // Enter runs the highlighted command (menu hint: "Enter run"); Tab
+      // prefills for details. Argument-needing commands guard themselves
+      // in Research (draft hint, investigate prefill, analyse picker).
+      run(shown[pick].name)
     } else if (e.key === 'Tab') {
       e.preventDefault()
       setInput(`/${shown[pick].name} `)
@@ -310,7 +311,7 @@ export function useChatCommands(opts: {
           type="button"
           role="option"
           aria-selected={i === pick}
-          onMouseDown={(e) => { e.preventDefault(); if (needsArgumentCommand(c.name)) { setInput(commandPrefill(c.name)); focusInput() } else run(c.name) }}
+          onMouseDown={(e) => { e.preventDefault(); run(c.name) }}
           onMouseMove={() => setPick(i)}
           className={`w-full flex items-baseline gap-3 px-3 py-1.5 text-left text-sm ${i === pick ? 'bg-accent/10' : ''}`}
         >
