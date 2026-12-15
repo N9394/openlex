@@ -5,8 +5,8 @@ deterministic, seeded output. Uses invented entities only and public/cleared
 corpus paragraphs as neutral carrier text (never gold eval docs).
 
 Emits provenance per example: source, weakness tags, scenario/template id,
-split, split_group. Splits are grouped by template/doc group so near-duplicates
-cannot leak between train and dev/calibration.
+seed, generator, split, split_group. Splits are grouped by template/doc group
+so near-duplicates cannot leak between train/dev/calibration (80/10/10).
 """
 from __future__ import annotations
 
@@ -15,10 +15,11 @@ import random
 import re
 from pathlib import Path
 
-from gowa.register import Register
+from gowa.register import NotCleared, Register
 
 HERE = Path(__file__).resolve().parent
 GOLD_RE = re.compile(r"(^|[\\/])eval[\\/](redaction|tasks)[\\/]gold([\\/]|$)" )
+GENERATOR = "redaction_data/v2"  # provenance stamp on every emitted example (spec section 4)
 
 # ── invented entities (no real persons) ──────────────────────────────────
 FIRST = {
@@ -94,7 +95,9 @@ def load_corpus(corpus_path: str | Path, reg: Register | None = None) -> list[di
             if not line.strip():
                 continue
             doc = json.loads(line)
-            reg.require(doc["source"])
+            entry = reg.require(doc["source"])
+            if "redaction" not in entry.get("tasks", []):
+                raise NotCleared(f"source {doc['source']!r} is not cleared for the redaction task (tasks: {entry.get('tasks')})")
             text = doc.get("text", "")
             if not isinstance(text, str) or not text.strip():
                 continue
@@ -201,6 +204,8 @@ def _mk_example(*, lang: str, source: str, answer: str, state: str, value: str, 
         "split": split,
         "weakness": weakness,
         "scenario": scenario,
+        "template": scenario,
+        "generator": GENERATOR,
         "split_group": group,
     }
 
@@ -210,11 +215,15 @@ def _group_for(split: str, scenario: str, lang: str, idx: int) -> str:
     return f"{scenario}:{lang}:{idx % 50}"
 
 
-def _split_for(group: str, calib_groups: set[str]) -> str:
-    return "calibration" if group in calib_groups else "train"
+def _split_for(group: str, calib_groups: set[str], dev_groups: set[str]) -> str:
+    if group in calib_groups:
+        return "calibration"
+    if group in dev_groups:
+        return "dev"
+    return "train"
 
 
-def build_examples(corpus: list[dict], *, seed: int = 13, per_doc: int = 2, realistic_calib_ratio: float = 0.2) -> list[dict]:
+def build_examples(corpus: list[dict], *, seed: int = 13, per_doc: int = 2, calib_ratio: float = 0.1, dev_ratio: float = 0.1) -> list[dict]:
     rng = random.Random(seed)
     out: list[dict] = []
     if not corpus:
@@ -226,10 +235,14 @@ def build_examples(corpus: list[dict], *, seed: int = 13, per_doc: int = 2, real
         for scenario in SCENARIOS:
             for b in range(50):
                 all_group_keys.append(f"{scenario}:{lang}:{b}")
+    if not (0 <= calib_ratio and 0 <= dev_ratio and calib_ratio + dev_ratio < 1):
+        raise ValueError(f"calib_ratio + dev_ratio must be < 1, got {calib_ratio} + {dev_ratio}")
     rng_groups = random.Random(seed + 17)
     rng_groups.shuffle(all_group_keys)
-    calib_n = max(1, int(len(all_group_keys) * realistic_calib_ratio))
+    calib_n = max(1, int(len(all_group_keys) * calib_ratio)) if calib_ratio else 0
+    dev_n = max(1, int(len(all_group_keys) * dev_ratio)) if dev_ratio else 0
     calib_groups = set(all_group_keys[:calib_n])
+    dev_groups = set(all_group_keys[calib_n:calib_n + dev_n])
 
     # index docs by lang
     by_lang: dict[str, list[dict]] = {l: [] for l in LANGS}
@@ -249,9 +262,12 @@ def build_examples(corpus: list[dict], *, seed: int = 13, per_doc: int = 2, real
             idx = (LANGS.index(lang) * len(SCENARIOS) + si)
             for ex in gen(rng=rng, doc=doc, para=para, lang=lang, source=doc["source"], idx=idx):
                 group = ex.get("split_group") or _group_for("calibration", scen, lang, idx)
-                ex["split"] = _split_for(group, calib_groups)
+                ex["split"] = _split_for(group, calib_groups, dev_groups)
                 ex.setdefault("weakness", [])
                 ex.setdefault("scenario", scen)
+                ex["seed"] = seed
+                ex["template"] = ex["scenario"]
+                ex["generator"] = GENERATOR
                 ex["split_group"] = group
                 out.append(ex)
 
@@ -266,9 +282,12 @@ def build_examples(corpus: list[dict], *, seed: int = 13, per_doc: int = 2, real
             idx = 1000 + LANGS.index(lang) * 100 + di
             for ex in gen(rng=rng, doc=doc, para=para, lang=lang, source=doc["source"], idx=idx):
                 group = ex.get("split_group") or _group_for("calibration", scen, lang, idx)
-                ex["split"] = _split_for(group, calib_groups)
+                ex["split"] = _split_for(group, calib_groups, dev_groups)
                 ex.setdefault("weakness", [])
                 ex.setdefault("scenario", scen)
+                ex["seed"] = seed
+                ex["template"] = ex["scenario"]
+                ex["generator"] = GENERATOR
                 ex["split_group"] = group
                 out.append(ex)
     return out
@@ -432,6 +451,23 @@ def scen_foreign_name(rng, doc, para, lang, source, idx):
                         weakness=["w9"], scenario="foreign_name", split="train", group=group)]
 
 
+def scen_person_consistency(rng, doc, para, lang, source, idx):
+    # w7: doc-level consistency - a person introduced by full name earlier is
+    # later mentioned bare (surname / initial+surname) with no cue; the model
+    # must use the earlier introduction in the same document context.
+    first, last, full = _person_name(rng, lang)
+    lead = rng.choice(LEADS["person"][lang])
+    later = last if rng.random() < 0.5 else f"{first[0]}. {last}"
+    intro = f" {lead}: {full}. "
+    tail = f" {later} confirmed the receipt after review. "
+    cut = min(len(para) // 2, len(para) - 1)
+    mixed = para[:cut] + intro + para[cut:cut + 80] + tail + para[cut + 80:]
+    s2 = mixed.find(tail) + 1
+    group = _group_for("calibration", "person_consistency", lang, idx)
+    return [_mk_example(lang=lang, source=source, answer="person", state=context(mixed, s2, s2 + len(later)), value=later,
+                        weakness=["w7"], scenario="person_consistency", split="train", group=group)]
+
+
 def scen_org_and_hard_negative(rng, doc, para, lang, source, idx):
     # org + hard negatives (legal terms / caps words)
     last = rng.choice(LAST[lang])
@@ -454,7 +490,7 @@ def scen_org_and_hard_negative(rng, doc, para, lang, source, idx):
 
 SCENARIOS = [
     "person_lead", "person_no_clue", "person_inflected", "person_later",
-    "no_cue_header", "lookalike", "multipart", "fixed_shapes", "foreign_name", "org_neg",
+    "no_cue_header", "lookalike", "multipart", "fixed_shapes", "foreign_name", "org_neg", "person_consistency",
 ]
 SCENARIO_FUNCS = {
     "person_lead": scen_person_lead,
@@ -467,6 +503,7 @@ SCENARIO_FUNCS = {
     "fixed_shapes": scen_fixed_shapes,
     "foreign_name": scen_foreign_name,
     "org_neg": scen_org_and_hard_negative,
+    "person_consistency": scen_person_consistency,
 }
 
 

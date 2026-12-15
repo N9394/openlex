@@ -48,7 +48,7 @@ def test_weakness_coverage_all_languages():
         for e in exs:
             if e["lang"] == lang:
                 seen.update(e.get("weakness", []))
-        for w in ["w1", "w2", "w3", "w4", "w5", "w6", "w8", "w9"]:
+        for w in ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9"]:
             assert w in seen, f"{lang} missing {w}"
 
 
@@ -60,7 +60,11 @@ def test_provenance_and_grouped_split():
         assert isinstance(e.get("weakness"), list) and e["weakness"]
         assert isinstance(e.get("scenario"), str) and e["scenario"]
         assert isinstance(e.get("split_group"), str) and e["split_group"]
-        assert e.get("split") in ("train", "calibration")
+        assert e.get("split") in ("train", "dev", "calibration")
+        # explicit provenance (dataset spec section 4)
+        assert e.get("seed") == 13
+        assert e.get("template") == e["scenario"]
+        assert e.get("generator") == rd.GENERATOR
         # register compliance
         Register().require(e["source"])
     # grouped split: same split_group never appears in different splits
@@ -71,7 +75,32 @@ def test_provenance_and_grouped_split():
     assert not leaked, f"split leakage across groups: {list(leaked)[:3]}"
     # both splits exist
     splits = {e["split"] for e in exs}
-    assert "train" in splits and "calibration" in splits
+    assert splits == {"train", "dev", "calibration"}
+
+
+def test_licence_guard_requires_redaction_cleared_source(tmp_path):
+    # include:yes but not cleared for redaction (cuad feeds clause_type only)
+    bad = tmp_path / "cuad.jsonl"
+    bad.write_text(json.dumps({"source": "cuad", "lang": "en", "text": "x " * 60}) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        rd.load_corpus(bad, Register())
+    # include:no source is refused outright
+    nc = tmp_path / "ai4.jsonl"
+    nc.write_text(json.dumps({"source": "ai4privacy", "lang": "en", "text": "x " * 60}) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        rd.load_corpus(nc, Register())
+    # redaction-cleared source passes
+    ok = tmp_path / "ok.jsonl"
+    ok.write_text(json.dumps({"source": "eurlex_texts", "lang": "de", "text": "x " * 60}) + "\n", encoding="utf-8")
+    assert rd.load_corpus(ok, Register())[0]["source"] == "eurlex_texts"
+
+
+def test_trainer_split_holds_out_dev_and_calibration():
+    from gowa.data import split_examples
+    rows = [{"split": s} for s in ("train", "dev", "calibration", "train")]
+    tr, ho = split_examples(rows)
+    assert [r["split"] for r in tr] == ["train", "train"]
+    assert [r["split"] for r in ho] == ["dev", "calibration"]
 
 
 def test_no_gold_leak_guard():
