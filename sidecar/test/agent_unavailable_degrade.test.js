@@ -174,6 +174,28 @@ test('writeHard-k3 (site :910): rewrite ask, write prose, hard-retry 500 -> reso
   assertNoCanary([result.text, ...warns], 'writeHard-k3')
 })
 
+test('truncPlan-400 (site :576, non-retryable): truncated plan then 400 on retry -> falls through to write, resolves', async () => {
+  const { result, warns } = await runArm([
+    { type: 'ok', content: '{"tool":"get_document_map","args":{' }, // truncated
+    { type: '400' }, // retry at :576
+    { type: '500' }, // write phase :851 after fall-through
+  ])
+  assert.equal(typeof result.text, 'string')
+  assert.ok(result.text.length > 0)
+  assertNoCanary([result.text, ...warns], 'truncPlan-400')
+})
+
+test('steer-400 (site :606, non-retryable): unknown tool then 400 on steer -> falls through to write, resolves', async () => {
+  const { result, warns } = await runArm([
+    { type: 'ok', content: '{"tool":"no_such_tool_probe","args":{}}' },
+    { type: '400' }, // steer at :606
+    { type: '500' }, // write phase :851
+  ])
+  assert.equal(typeof result.text, 'string')
+  assert.ok(result.text.length > 0)
+  assertNoCanary([result.text, ...warns], 'steer-400')
+})
+
 test('write-400 non-retryable (site :851, item81 class): 400 on write -> resolves unavailable, no canary', async () => {
   const { result, warns } = await runArm([
     { type: 'ok', content: 'Plan prose.' },
