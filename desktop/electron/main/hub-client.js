@@ -25,13 +25,23 @@ const SIDECAR_REG = path.join(RUN_DIR, 'sidecar.json')
 
 function ensureToken() {
   fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 })
-  try {
-    const t = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
-    if (/^[a-f0-9]{64}$/.test(t)) return t
-  } catch { /* create */ }
-  const t = crypto.randomBytes(32).toString('hex')
-  try { fs.writeFileSync(TOKEN_PATH, t, { mode: 0o600, flag: 'wx' }) } catch { return fs.readFileSync(TOKEN_PATH, 'utf8').trim() }
-  return t
+  // Only ever return a well-formed token - see sidecar/src/hub.js.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let existing = null
+    try {
+      const t = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
+      if (/^[a-f0-9]{64}$/.test(t)) return t
+      existing = t // file is there but malformed (corrupt, hand-edited, legacy, empty)
+    } catch { /* missing: create below */ }
+    const t = crypto.randomBytes(32).toString('hex')
+    try {
+      fs.writeFileSync(TOKEN_PATH, t, { mode: 0o600, flag: existing !== null ? 'w' : 'wx' })
+      if (process.platform !== 'win32') fs.chmodSync(TOKEN_PATH, 0o600)
+      const written = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
+      if (/^[a-f0-9]{64}$/.test(written)) return written
+    } catch { /* lost race / write failed: loop re-reads and re-validates */ }
+  }
+  throw new Error(`could not create a valid hub token at ${TOKEN_PATH}`)
 }
 
 function pidAlive(pid) {
