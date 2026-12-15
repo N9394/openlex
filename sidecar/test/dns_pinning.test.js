@@ -119,19 +119,23 @@ test('redirect hops are re-resolved, re-validated and re-pinned', async () => {
 })
 
 test('no pooled socket reuse: a later hop dials its own validated IP, not the pooled one', async (t) => {
-  const mk = (ip, body) => new Promise((res) => {
+  // Second origin on the same port via ::1 (IPv6 loopback): 127.0.0.2 is
+  // bindable on Linux but not macOS, where listen fails EADDRNOTAVAIL —
+  // and this promise never rejecting turned that failure into a hang.
+  const mk = (ip, body) => new Promise((res, rej) => {
     const srv = http.createServer((req, r) => r.end(body))
+    srv.once('error', rej)
     srv.listen(0, ip, () => res(srv))
   })
   const a = await mk('127.0.0.1', 'server-a')
-  const b = await mk('127.0.0.2', 'server-b')
+  const b = await mk('::1', 'server-b')
   t.after(() => { a.close(); b.close() })
   const port = a.address().port
   b.close()
-  await new Promise((r) => b.listen(port, '127.0.0.2', r))
+  await new Promise((res, rej) => { b.once('error', rej); b.listen(port, '::1', res) })
   const u = new URL(`http://rebind.test:${port}/`)
   const r1 = await guard._pinnedTransport(u, {}, [{ address: '127.0.0.1', family: 4 }])
   assert.equal(await r1.text(), 'server-a')
-  const r2 = await guard._pinnedTransport(u, {}, [{ address: '127.0.0.2', family: 4 }])
+  const r2 = await guard._pinnedTransport(u, {}, [{ address: '::1', family: 6 }])
   assert.equal(await r2.text(), 'server-b', 'second hop must dial its validated address, not a pooled socket')
 })
