@@ -240,7 +240,7 @@ Both layers are read separately: a user's own `allow` never removes a firm `deny
 | Default | Tools | Why |
 |---|---|---|
 | allow | `get_document_map`, `get_range_text`, `get_clause_analysis`, `recall`, `risk_scorecard`, `run_playbook` | Reading the open document and the agent's own notes. |
-| allow | `remember` | Writes only the agent's own memory folder (nothing else) — the one note-writing default that is not asked first. |
+| ask | `remember` | Saves a fact to the agent's own memory folder (the lawyer's notes). Asked first; "Always allow" saves a `remember` rule. |
 | allow | `analyse_document` | Reads the document and writes only its own report files into the matter folder (earlier versions are kept) — a writing tool that is not asked first. Its law lookups follow the data policy. |
 | allow | `read_attachment` | Reads a file the lawyer attached in the chat (chosen by the lawyer) on this computer; where that text may go is the data policy's call. |
 | allow | `propose_suggestions` | Each proposed change is a card the lawyer accepts or rejects. |
