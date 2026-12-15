@@ -20,6 +20,9 @@ function readZipEntry(buf, name) {
   const count = buf.readUInt16LE(eocd + 10)
   let p = buf.readUInt32LE(eocd + 16)
   for (let n = 0; n < count; n++) {
+    // A crafted archive can put the directory (or a local header) outside the
+    // buffer; fail with a clean error instead of leaking a RangeError.
+    if (p < 0 || p + 46 > buf.length) throw new Error('corrupt zip directory')
     if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('corrupt zip directory')
     const method = buf.readUInt16LE(p + 10)
     const compSize = buf.readUInt32LE(p + 20)
@@ -29,6 +32,7 @@ function readZipEntry(buf, name) {
     const localOff = buf.readUInt32LE(p + 42)
     const entryName = buf.toString('utf8', p + 46, p + 46 + nameLen)
     if (entryName === name) {
+      if (localOff < 0 || localOff + 30 > buf.length) throw new Error('corrupt zip directory')
       const lNameLen = buf.readUInt16LE(localOff + 26)
       const lExtraLen = buf.readUInt16LE(localOff + 28)
       const start = localOff + 30 + lNameLen + lExtraLen
