@@ -153,3 +153,60 @@ test('S1 POST /api/sources/key (generic branch) refuses no-credential local requ
   assert.deepStrictEqual(secretWrites(secretLog), [], 'secret-tool must not be called before auth')
   assert.ok(!fs.existsSync(secretStore), 'no secret must be stored')
 })
+
+test('P5 POST /api/ner remove refuses no-credential local request and does not delete model dir', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-authz-p5-'))
+  const binDir = path.join(tmp, 'bin')
+  const secretLog = path.join(tmp, 'secret.log')
+  const secretStore = path.join(tmp, 'secret.store')
+  makeFakeSecretTool(binDir)
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { port, DATA } = await startEngine(t, { binDir, secretLog, secretStore })
+
+  // Seed a canary inside the NER model dir the handler would rm -rf.
+  const nerDir = path.join(DATA, 'models', 'gliner-x-small')
+  fs.mkdirSync(nerDir, { recursive: true })
+  const canary = path.join(nerDir, 'canary.bin')
+  fs.writeFileSync(canary, 'do-not-delete')
+
+  const res = await post(port, '/api/ner', { action: 'remove' })
+  assert.strictEqual(res.status, 401, `expected 401, got ${res.status}: ${res.raw}`)
+  assert.strictEqual(res.json && res.json.error, 'hub token required')
+  assert.ok(fs.existsSync(canary), 'ner model dir must not be deleted before auth')
+  assert.deepStrictEqual(secretWrites(secretLog), [], 'no secret side effects before auth')
+})
+
+test('E1 POST /api/web/login refuses no-credential local request and does not create browser profile', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-authz-e1-'))
+  const binDir = path.join(tmp, 'bin')
+  const secretLog = path.join(tmp, 'secret.log')
+  const secretStore = path.join(tmp, 'secret.store')
+  makeFakeSecretTool(binDir)
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { port, DATA } = await startEngine(t, { binDir, secretLog, secretStore })
+
+  const profileDir = path.join(DATA, 'browser-profile')
+  assert.ok(!fs.existsSync(profileDir), 'precondition: no browser profile')
+
+  const res = await post(port, '/api/web/login', { url: 'https://example.invalid/login' })
+  assert.strictEqual(res.status, 401, `expected 401, got ${res.status}: ${res.raw}`)
+  assert.strictEqual(res.json && res.json.error, 'hub token required')
+  assert.ok(!fs.existsSync(profileDir), 'browser profile/session must not be created before auth')
+  assert.deepStrictEqual(secretWrites(secretLog), [], 'no secret side effects before auth')
+})
+
+test('E10b POST /api/document/analyze refuses no-credential local request before analysis work', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-authz-e10b-'))
+  const binDir = path.join(tmp, 'bin')
+  const secretLog = path.join(tmp, 'secret.log')
+  const secretStore = path.join(tmp, 'secret.store')
+  makeFakeSecretTool(binDir)
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { port } = await startEngine(t, { binDir, secretLog, secretStore })
+
+  const res = await post(port, '/api/document/analyze', { docId: 'probe', text: 'CONFIDENTIAL test document', styles: [] })
+  assert.strictEqual(res.status, 401, `expected 401, got ${res.status}: ${res.raw}`)
+  assert.strictEqual(res.json && res.json.error, 'hub token required')
+  assert.notStrictEqual(res.headers['content-type'], 'text/event-stream')
+  assert.deepStrictEqual(secretWrites(secretLog), [], 'no secret side effects before auth')
+})
