@@ -1491,6 +1491,43 @@ test('empty states: status + hint + next action, and honest key hints (P2-2)', a
   }
 })
 
+
+test('error parts / friendly strings: ASCII-safe arrows in ASCII mode (error-box path)', async () => {
+  const theme = await import('../tui/theme.mjs')
+  const { errorParts } = await import('../bin/friendly.js')
+  const { friendly } = await import('../src/explain.js')
+  const { ErrorBox } = await import('../tui/ui.mjs')
+  const { render } = await import('ink-testing-library')
+  const { default: htm } = await import('htm')
+  const { createElement: h } = await import('react')
+  const html = htm.bind(h)
+  const prev = process.env.OPENLEX_ASCII
+  try {
+    process.env.OPENLEX_ASCII = '1'
+    theme.configure({}, { tty: false })
+    assert.strictEqual(theme.look.ascii, true)
+    for (const msg of ['no API key', 'Blocked by data policy', 'model not installed', '401 unauthorized', 'model unavailable']) {
+      const p = errorParts(new Error(msg))
+      for (const field of [p.what, p.why, p.todo]) {
+        if (!field) continue
+        assert.ok(!/[^\x20-\x7e]/.test(field), `errorParts(${msg}) printable ASCII: "${field}"`)
+      }
+      const f = friendly(new Error(msg))
+      assert.ok(!/[^\x20-\x7e]/.test(f), `friendly(${msg}) printable ASCII: "${f}"`)
+    }
+    // error-box path: rendered frame is ASCII-only and shows the ASCII crumb
+    const err = errorParts(new Error('no API key'))
+    const r = render(html`<${ErrorBox} err=${err} isActive=${false} />`)
+    const frame = r.lastFrame() || ''
+    const lines = frame.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n')
+    for (const l of lines) assert.ok(!/[^\x20-\x7e]/.test(l), `error-box line printable ASCII: "${l}"`)
+    assert.match(frame.replace(/\s+/g, ' '), /Settings > Which AI/)
+    r.unmount()
+  } finally {
+    if (prev === undefined) delete process.env.OPENLEX_ASCII; else process.env.OPENLEX_ASCII = prev
+    theme.configure({}, { tty: false })
+  }
+})
 test('empty states fit 80x24 in plain ASCII (P2-2 ASCII leg)', async () => {
   const theme = await import('../tui/theme.mjs')
   const mt = await import('../tui/matter.mjs')
