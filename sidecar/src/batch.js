@@ -152,7 +152,7 @@ async function quickSize(file) {
         return { file, name: path.basename(file), bytes: st.size, chars: pages * 2500, pages, tokens: Math.ceil(pages * 2500 / 3.8), scanned: true }
       } catch { /* fall through */ }
     }
-    return { file, name: path.basename(file), bytes: st.size, unreadable: true, note: err.message }
+    return { file, name: path.basename(file), bytes: st.size, unreadable: true, note: errLabel(err) }
   }
 }
 

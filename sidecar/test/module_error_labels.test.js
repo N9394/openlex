@@ -16,6 +16,8 @@ const assert = require('assert')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const http = require('http')
+const crypto = require('crypto')
 
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-moderr-'))
 process.env.LEXVAULT_DATA_DIR = DATA
@@ -31,6 +33,8 @@ const plan = require('../src/plan')
 const grid = require('../src/grid')
 const gowa = require('../src/gowa')
 const wf = require('../src/workflows')
+const harness = require('../src/harness')
+const fakeGowa = require('./fixtures/fake_gowa')
 const { scripted } = require('./fixtures/scripted_gowa')
 
 test.after(() => { try { gowa._setTestBackend(null) } catch {} fs.rmSync(DATA, { recursive: true, force: true }) })
@@ -105,6 +109,20 @@ test('batch: benign code survives in the file note; healthy runner completes wit
   const ok = await batchArm(async () => ({ analyses: [{ id: 'a135', stats: { high: 0, medium: 0, low: 0 } }] }))
   assert.strictEqual(ok.files[0].status, 'done')
   assert.ok(!('note' in ok.files[0]), 'healthy file carries no note')
+})
+
+test('batch: unreadable estimate file -> note is the label in the estimate and the persisted job file', async () => {
+  const broken = path.join(DATA, 'workspace', 'broken135.docx')
+  fs.writeFileSync(broken, 'CANARY135Q not a zip')
+  const est = await batch.estimate({ files: [broken] })
+  assert.strictEqual(est.files[0].note, 'Error')
+  assert.ok(!JSON.stringify(est.files[0]).includes('zip'), 'estimate note carries no raw parse message')
+  batch.setRunner(async () => ({ analyses: [{ id: 'a135q', stats: { high: 0, medium: 0, low: 0 } }] }))
+  const job = await batch.start({ files: [broken], confirmed: true })
+  const done = await batch.settle(job.id)
+  assert.strictEqual(done.files[0].note, 'Error')
+  assert.ok(!jobText(done.id).includes('CANARY135Q'), 'canary file content must not reach the job file')
+  assert.ok(!jobText(done.id).includes('not a zip'), 'raw parse message must not reach the job file')
 })
 
 test('batch: finish-arm canary throw -> job note label, canary absent from disk', async () => {
@@ -191,6 +209,7 @@ test('grid: readDoc throw -> stats.errors entry is the code label, no canary', a
     const { stats } = await grid.run(g.id)
     assert.ok(stats.errors.length > 0 && stats.errors.every((e) => e.includes('ECONNREFUSED')), JSON.stringify(stats.errors))
     assert.ok(!JSON.stringify(stats).includes('CANARY135GR'))
+    assert.ok(!read(path.join(grid.GRID_DIR, `${g.id}.json`)).includes('CANARY135GR'), 'canary must not reach the grid file')
   } finally { wf.readDoc = orig }
 })
 
@@ -226,6 +245,42 @@ test('gowa: canary backend throw -> lastRun.error is the label; the thrown error
     assert.strictEqual(s.lastRun.error, 'HTTP 500')
     assert.ok(!JSON.stringify(s).includes('CANARY135W'), 'canary must not reach status()')
   } finally { gowa._setTestBackend(null) }
+})
+
+test('gowa: failed download -> status().error is the label; the thrown error itself is unchanged', async () => {
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-gowa-src135-'))
+  fakeGowa.writeFakeModel(src)
+  const files = gowa.REQUIRED.map((name) => { const b = fs.readFileSync(path.join(src, name)); return { name, bytes: b.length, sha256: crypto.createHash('sha256').update(b).digest('hex') } })
+  const srv = http.createServer((req, res) => {
+    const m = req.url.match(/^\/r\/([^/]+)\/(.+)$/)
+    let body = fs.readFileSync(path.join(src, decodeURIComponent(m[2])))
+    if (m[2] === 'model.onnx') body = Buffer.concat([body.subarray(0, body.length - 1), Buffer.from([0])])
+    res.writeHead(200); res.end(body)
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  try {
+    harness.setUserSection('decide', { gowa: { source: { url: `http://127.0.0.1:${srv.address().port}/r/{revision}/{file}`, revision: 'abc123', version: 'v0-test', files } } })
+    await assert.rejects(gowa.install(), /checksum/)
+    assert.strictEqual(gowa.status().error, 'Error')
+    assert.ok(!JSON.stringify(gowa.status()).includes('checksum'), 'raw download failure text must not reach status()')
+  } finally {
+    srv.close()
+    harness.setUserSection('decide', null)
+    gowa.remove()
+    fs.rmSync(src, { recursive: true, force: true })
+  }
+})
+
+test('gowa: broken installed config -> status() config-read error is the label', async () => {
+  fakeGowa.writeFakeModel(gowa.dir())
+  try {
+    fs.writeFileSync(path.join(gowa.dir(), 'gowa-model.json'), '{"format":"CANARY135CFG"}')
+    const s = gowa.status()
+    assert.strictEqual(s.installed, true)
+    assert.strictEqual(s.error, 'Error')
+    assert.ok(!JSON.stringify(s).includes('CANARY135CFG'))
+    assert.ok(!JSON.stringify(s).includes('format must be'), 'raw config message must not reach status()')
+  } finally { gowa.remove() }
 })
 
 test('gowa: benign code survives in lastRun.error; healthy run records ok with no error', async () => {
