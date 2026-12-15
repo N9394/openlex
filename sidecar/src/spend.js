@@ -12,7 +12,9 @@
  * The monthly cap (in euros) comes from openlex.json → "spending":
  *   { "cap": 50, "warnAt": 0.8 }
  * set by the lawyer here, or by the firm in its openlex.json (with
- * "lock": ["spending"] the lawyer cannot change it). At warnAt (80 %) the
+ * "lock": ["spending"] the lawyer cannot change it; when the firm file
+ * cannot be read at all, check() fails closed instead of passing
+ * unlimited). At warnAt (80 %) the
  * windows show a notice; at 100 % cloud calls stop with a plain message
  * (code SPEND_CAP) and the routing moves on to the AI on this computer
  * when it is a fallback.
@@ -149,14 +151,20 @@ function record({ provider, model = null, matterId = null, usage = null, inChars
 function settings() {
   let cfg = {}
   let locked = false
+  let firmUnreadable = false
   try {
-    const h = require('./harness').load()
+    const harness = require('./harness')
+    const h = harness.load()
     cfg = h.spending || {}
     locked = (h.locked || []).includes('spending')
+    // The firm layer's parse error (not a legitimate lock): the cap and
+    // its lock state are unknown, so check() must fail closed. An absent
+    // firm file has error=null and does not count.
+    firmUnreadable = !!harness.layers().firm.error
   } catch { cfg = {} }
   const cap = typeof cfg.cap === 'number' && cfg.cap > 0 ? cfg.cap : null
   const warnAt = typeof cfg.warnAt === 'number' && cfg.warnAt > 0 && cfg.warnAt < 1 ? cfg.warnAt : 0.8
-  return { cap, warnAt, locked }
+  return { cap, warnAt, locked, firmUnreadable }
 }
 
 /** This month in numbers, for the meter and its details. */
@@ -184,7 +192,16 @@ function status() {
 /** Before a cloud call: stop when this month's cap is reached. */
 function check(provider) {
   if (!provider || provider.local) return
-  const { cap } = settings()
+  const { cap, firmUnreadable } = settings()
+  if (firmUnreadable) {
+    // Fail closed (item 47): with the firm layer unreadable the firm cap
+    // and its lock are unknown, so an unlimited pass would silently drop
+    // the firm's limit. Coded SPEND_CAP so callers route to the local AI
+    // exactly as for a reached cap; the message names the real cause.
+    const e = new Error('The firm\'s configuration (openlex.json) cannot be read, so the monthly limit for online AI cannot be checked. Fix the firm configuration file, or use the AI on this computer (/model local).')
+    e.code = 'SPEND_CAP'
+    throw e
+  }
   if (!cap) return
   const total = totalOf(load())
   if (total >= cap) {

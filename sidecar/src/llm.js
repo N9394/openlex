@@ -115,7 +115,7 @@ async function prepare(p, kind) {
   if (p.needsKey && !key) { const e = new Error(`${p.label}: no API key set (Settings → Model provider)`); e.code = 'NO_KEY'; throw e }
   // The monthly limit for online AI (spend.js): stop before anything is sent.
   try { require('./spend').check(p) } catch (err) {
-    policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason: 'monthly spending limit reached' })
+    policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason: err.code === 'SPEND_CAP' && /cannot be read/.test(err.message || '') ? 'firm configuration cannot be read' : 'monthly spending limit reached' })
     throw err
   }
   return { key, matter }

@@ -44,6 +44,8 @@ function settings() {
 /** Switch the check on or off for this user (refused when the firm locked it). */
 function setCheck(on) {
   const harness = require('./harness')
+  // Firm layer unreadable (item 47): name that cause, not a firm lock.
+  if (harness.layers().firm.error) throw new Error('the firm\'s openlex.json cannot be read; fix it first')
   if (harness.load().locked.includes('redaction')) throw new Error('Your firm has set the redaction check; it cannot be changed here.')
   const cur = harness.layers().user.data?.redaction || {}
   harness.setUserSection('redaction', { ...cur, check: !!on })
