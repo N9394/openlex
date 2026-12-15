@@ -71,7 +71,7 @@ jobs:
         with:
           node-version: 22
       - name: Token benchmark gate
-        run: node benchmarks/tokens/run.js
+        run: node scripts/check-token-baseline.mjs
 
   package:
     name: package CLI tarball (smoke test)

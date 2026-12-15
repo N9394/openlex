@@ -1,35 +1,38 @@
 {
   "version": 1,
-  "estimator": "chars/4 ceil",
   "threshold": 0.1,
-  "updated_at": "2026-12-15T06:13:28.481Z",
-  "workflows": [
-    {
-      "workflow": "review",
-      "calls": 1,
-      "messages": 2,
-      "chars": 11436,
-      "tokens": 2860,
-      "parts": 1,
-      "per_call_avg_tokens": 2860
+  "estimator": "ceil(chars/4) — sidecar/src/compress.js estimateTokens, applied to message/content text at the fake model",
+  "updated_from": "scripts/check-token-baseline.mjs --update",
+  "profiles": {
+    "local-small": {
+      "analyse": 8947,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 8188,
+      "judge": 3947,
+      "panel": 9374,
+      "review-word": 17573,
+      "retry-probe": 64
     },
-    {
-      "workflow": "chronology",
-      "calls": 1,
-      "messages": 2,
-      "chars": 1368,
-      "tokens": 343,
-      "parts": 1,
-      "per_call_avg_tokens": 343
+    "frontier": {
+      "analyse": 7085,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 11636,
+      "judge": 3947,
+      "panel": 4344,
+      "review-word": 14154,
+      "retry-probe": 64
     },
-    {
-      "workflow": "investigate",
-      "calls": 4,
-      "messages": 8,
-      "chars": 12371,
-      "tokens": 3094,
-      "parts": 3,
-      "per_call_avg_tokens": 774
+    "compact": {
+      "analyse": 7085,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 11636,
+      "judge": 3947,
+      "panel": 4444,
+      "review-word": 14203,
+      "retry-probe": 64
     }
-  ]
+  }
 }
