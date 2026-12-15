@@ -45,7 +45,15 @@ function fromSaved(saved) {
 }
 
 function load() {
-  return fromSaved(readSaved().saved)
+  const { saved, error } = readSaved()
+  const out = fromSaved(saved)
+  // Item62: a corrupt providers.json keeps the defaults fallback (routing
+  // never crashes) but surfaces `unreadable: true` instead of looking like
+  // a fresh install — the saved config's loss was otherwise invisible
+  // until update() refused. Absent/valid reads carry no flag key, and
+  // update() builds from fromSaved() so the flag is never persisted.
+  if (error) out.unreadable = true
+  return out
 }
 
 function save(next) {

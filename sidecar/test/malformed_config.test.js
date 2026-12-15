@@ -16,8 +16,9 @@
  *   user corrupt   every user-layer write refused, bytes unchanged,
  *                  errors() still surfaces the corruption
  *   both corrupt   as firm corrupt, plus both hashes unchanged
- *   providers      corrupt providers.json: update() refuses, bytes unchanged
- *   providers-array valid JSON but not an object: same refusal
+ *   providers      corrupt providers.json: update() refuses, bytes unchanged,
+ *                  load() defaults AND surfaces unreadable:true (item62)
+ *   providers-array valid JSON but not an object: same refusal + flag
  *
  *   node --test test/malformed_config.test.js
  */
@@ -93,6 +94,7 @@ test('absent: no files — no locks, no cap, cloud passes, writes work', () => {
   accepted(r.attempts, 'spend.setCap(5) (absent layers)')
   assert.strictEqual(r.providersLoad.active, 'local')
   assert.strictEqual(r.providersLoad.overrides.openai.model, 'pin-model-2')
+  assert.ok(!('unreadable' in r.providersLoad), 'absent/valid load carries no unreadable flag (item62)')
   assert.deepStrictEqual(r.providersKeys, ['active', 'overrides'])
 })
 
@@ -165,7 +167,8 @@ test('providers corrupt: update refuses and surfaces, bytes unchanged', () => {
   const r = drive('providers')
   assert.strictEqual(r.preLoad.active, 'openai', 'control seed loads')
   assert.strictEqual(r.preLoad.overrides.bedrock.region, 'eu-central-1')
-  assert.deepStrictEqual(r.postCorruptLoad, { active: 'local', overrides: {} }, 'reads keep the defaults fallback (no crash)')
+  assert.deepStrictEqual(r.postCorruptLoad, { active: 'local', overrides: {}, unreadable: true }, 'reads keep the defaults fallback (no crash) but surface the unreadable state (item62)')
+  assert.deepStrictEqual(r.postLoad, { active: 'local', overrides: {}, unreadable: true }, 'still unreadable (and still defaulted) after the refused updates')
   refused(r.attempts, 'providers.update model', /providers\.json cannot be read/)
   refused(r.attempts, 'providers.update active', /providers\.json cannot be read/)
   assert.strictEqual(r.hashAfterAttempts, r.hashBeforeAttempts, 'providers.json bytes unchanged')
@@ -175,4 +178,5 @@ test('providers non-object: update refuses, bytes unchanged', () => {
   const r = drive('providers-array')
   refused(r.attempts, 'providers.update model', /providers\.json cannot be read/)
   assert.strictEqual(r.hashAfterAttempts, r.hashBeforeAttempts, 'providers.json bytes unchanged')
+  assert.deepStrictEqual(r.postLoad, { active: 'local', overrides: {}, unreadable: true }, 'non-object providers.json also surfaces as unreadable (item62)')
 })
