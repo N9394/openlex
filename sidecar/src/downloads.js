@@ -48,10 +48,17 @@ function licenseBase() {
   return `${u.protocol}//${u.host}`
 }
 
+// Bearer tokens must not cross the network in cleartext. Loopback http
+// never leaves this machine (local dev/tests), so it is exempt — the
+// same loopback-only exception install.ps1 makes for its release URL.
+function isLoopbackHost(hostname) {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
+}
+
 function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr)
-    if (token && u.protocol !== 'https:') {
+    if (token && u.protocol !== 'https:' && !isLoopbackHost(u.hostname)) {
       return reject(new Error(`refusing to send Bearer token over non-HTTPS URL (${u.protocol}//${u.host})`))
     }
     const headers = { 'User-Agent': 'OpenLex-Engine' }
@@ -91,7 +98,7 @@ function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
 async function fetchJson(urlStr, token) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr)
-    if (token && u.protocol !== 'https:') {
+    if (token && u.protocol !== 'https:' && !isLoopbackHost(u.hostname)) {
       return reject(new Error(`refusing to send Bearer token over non-HTTPS URL (${u.protocol}//${u.host})`))
     }
     const reqLib = u.protocol === 'http:' ? http : https

@@ -200,10 +200,10 @@ async function test(name, fn) {
   })
 
 
-  await test('security: http+token rejected (cleartext Bearer blocked)', async () => {
+  await test('security: non-loopback http+token rejected (cleartext Bearer blocked)', async () => {
     saveToken(GOOD_TOKEN)
     await assert.rejects(
-      () => downloads.downloadFile('http://127.0.0.1:' + port + '/api/app/model/test-model', path.join(tmp, 'models', 'nope.gguf'), { token: GOOD_TOKEN, expectedSha256: PAYLOAD_SHA }),
+      () => downloads.downloadFile('http://192.0.2.123:' + port + '/api/app/model/test-model', path.join(tmp, 'models', 'nope.gguf'), { token: GOOD_TOKEN, expectedSha256: PAYLOAD_SHA }),
       (e) => /non-HTTPS/i.test(e.message)
     )
   })
