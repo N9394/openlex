@@ -291,3 +291,74 @@ test('changing the workspace needs the token', async () => {
   assert.strictEqual(after.json.base, before.json.base, 'workspace base unchanged after refused attempts')
   assert.strictEqual(fs.existsSync(evil), false, 'refused workspace path was never created')
 })
+
+test('redaction check/confirm/cancel need the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const before = await getJson('/api/redaction')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  // Valid control is branch-robust: check answers 200 whether or not a
+  // review is due in this harness (needed false early-return or review).
+  const checked = await post('/api/redaction/check', { text: 'Quarterly report for Acme pin', name: 'pin.txt' }, auth)
+  assert.strictEqual(checked.status, 200, JSON.stringify(checked.json))
+  for (const headers of [{}, wrong]) {
+    const refusedCheck = await post('/api/redaction/check', { text: 'pin secret', name: 'pin.txt' }, headers)
+    assert.strictEqual(refusedCheck.status, 401, JSON.stringify(refusedCheck.json))
+    const refusedConfirm = await post('/api/redaction/confirm', { id: 'rc_pin_bogus' }, headers)
+    assert.strictEqual(refusedConfirm.status, 401, JSON.stringify(refusedConfirm.json))
+    const refusedCancel = await post('/api/redaction/cancel', { id: 'rc_pin_bogus' }, headers)
+    assert.strictEqual(refusedCancel.status, 401, JSON.stringify(refusedCancel.json))
+  }
+  // Past-gate discriminators on bogus ids (mutate nothing by construction):
+  // confirm throws CHECK_EXPIRED before any learning; cancel no-ops.
+  const expired = await post('/api/redaction/confirm', { id: 'rc_pin_bogus' }, auth)
+  assert.strictEqual(expired.status, 410, JSON.stringify(expired.json))
+  assert.strictEqual(expired.json.code, 'CHECK_EXPIRED')
+  const cancelled = await post('/api/redaction/cancel', { id: 'rc_pin_bogus' }, auth)
+  assert.strictEqual(cancelled.status, 200, JSON.stringify(cancelled.json))
+  assert.strictEqual(cancelled.json.ok, true)
+  const after = await getJson('/api/redaction')
+  assert.strictEqual(after.status, 200)
+  assert.deepStrictEqual(after.json.settings, before.json.settings, 'redaction settings unchanged')
+})
+
+test('changing the judge config needs the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const seeded = await post('/api/config/judge', { enabled: false }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  assert.strictEqual(seeded.json.enabled, false)
+  const before = await getJson('/api/config/judge')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(before.json.enabled, false)
+  for (const headers of [{}, wrong]) {
+    const refused = await post('/api/config/judge', { enabled: true }, headers)
+    assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
+  }
+  const after = await getJson('/api/config/judge')
+  assert.strictEqual(after.status, 200)
+  assert.strictEqual(after.json.enabled, false, 'judge still off after refused attempts')
+})
+
+// open-ics last: it reseeds the workspace, repointing the shared engine's
+// base for the remainder of this file's run.
+test('opening a calendar file needs the token (neg-only)', async () => {
+  // No valid .ics control: it would exec the OS opener (open / Invoke-Item),
+  // which must never run from a test on CI. The valid non-.ics 400 below is
+  // the past-gate discriminator — the handler rejects before any exec.
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const wsDir = path.join(DATA, 'ws-e4')
+  const seeded = await post('/api/config/workspace', { path: wsDir }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  const sentinel = path.join(wsDir, 'pin.ics')
+  const ICS = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n'
+  fs.writeFileSync(sentinel, ICS)
+  for (const headers of [{}, wrong]) {
+    const refused = await post('/api/workspace/open-ics', { path: 'pin.ics' }, headers)
+    assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
+  }
+  const pastGate = await post('/api/workspace/open-ics', { path: 'note.txt' }, auth)
+  assert.strictEqual(pastGate.status, 400, JSON.stringify(pastGate.json))
+  assert.strictEqual(fs.readFileSync(sentinel, 'utf8'), ICS, 'sentinel calendar file untouched')
+})
