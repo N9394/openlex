@@ -205,20 +205,23 @@ function canonicalDates(text) {
   const ok = (y, m, d) => y >= 1900 && y <= 2200 && m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate()
   const tok = (y, m, d) => (ok(+y, +m, +d) ? `⟦${y}-${pad(+m)}-${pad(+d)}⟧` : null)
   const mon = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join('|')
-  let t = String(text || '')
+  // Already-canonical ⟦YYYY-MM-DD⟧ tokens must survive a second pass unchanged
+  // (the ISO pattern below would otherwise re-wrap the date inside them).
+  const stash = []
+  let t = String(text || '').replace(/⟦\d{4}-\d{2}-\d{2}⟧/g, (m) => { stash.push(m); return `\u0000${stash.length - 1}\u0000` })
   t = t.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m0, y, mo, d) => tok(y, mo, d) || m0)
   t = t.replace(/\b(\d{1,2})[./]\s?(\d{1,2})[./]\s?(\d{4})\b/g, (m0, d, mo, y) => tok(y, mo, d) || m0)
   t = t.replace(new RegExp(`\\b(\\d{1,2})\\.?\\s+(?:de\\s+|of\\s+)?(${mon})\\.?\\s+(?:de\\s+)?(\\d{4})`, 'giu'), (m0, d, name, y) => tok(y, MONTHS[name.toLowerCase()], d) || m0)
   t = t.replace(new RegExp(`\\b(${mon})\\.?\\s+(\\d{1,2}),?\\s+(\\d{4})\\b`, 'giu'), (m0, name, d, y) => tok(y, MONTHS[name.toLowerCase()], d) || m0)
   t = t.replace(new RegExp(`\\b(\\d{4})\\.\\s+(${mon})\\s+(\\d{1,2})\\.?`, 'giu'), (m0, y, name, d) => tok(y, MONTHS[name.toLowerCase()], d) || m0)
-  return t
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => stash[+i])
 }
 
 /** Dates written in a quote, as YYYY-MM-DD / YYYY-MM strings. */
 function datesInText(text) {
   const t = String(text || '').toLowerCase()
   const out = new Set()
-  const ok = (y, m, d) => y >= 1900 && y <= 2200 && m >= 1 && m <= 12 && (!d || d <= new Date(Date.UTC(y, m, 0)).getUTCDate())
+  const ok = (y, m, d) => y >= 1900 && y <= 2200 && m >= 1 && m <= 12 && (d === undefined || (+d >= 1 && +d <= new Date(Date.UTC(y, m, 0)).getUTCDate()))
   for (const [, y, m, d] of t.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) if (ok(+y, +m, +d)) out.add(`${y}-${m}-${d}`)
   for (const [, d, m, y] of t.matchAll(/\b(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})\b/g)) if (ok(+y, +m, +d)) out.add(`${y}-${pad(m)}-${pad(d)}`)
   const mon = Object.keys(MONTHS).sort((a, b) => b.length - a.length).join('|')
