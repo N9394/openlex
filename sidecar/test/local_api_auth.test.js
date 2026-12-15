@@ -166,3 +166,128 @@ test('reads (GET) stay open to local programs', async () => {
   const res = await fetch(`${base}/api/status`)
   assert.strictEqual(res.status, 200)
 })
+
+// GET read-back helper for the settings oracles below (unauthenticated by
+// design; named getJson so this file section stands alone at EOF).
+async function getJson(p) {
+  const res = await fetch(`${base}${p}`)
+  return { status: res.status, json: await res.json().catch(() => null) }
+}
+
+test('changing the active provider needs the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const seeded = await post('/api/providers', { active: 'local-server' }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  assert.strictEqual(seeded.json.active, 'local-server')
+  const before = await getJson('/api/providers')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(before.json.active, 'local-server')
+  for (const headers of [{}, wrong]) {
+    const refused = await post('/api/providers', { active: 'local' }, headers)
+    assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
+  }
+  const after = await getJson('/api/providers')
+  assert.strictEqual(after.status, 200)
+  assert.strictEqual(after.json.active, 'local-server', 'active provider unchanged after refused attempts')
+})
+
+test('changing the decide config needs the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const seeded = await post('/api/decide/config', { url: 'http://127.0.0.1:8009', model: 'kev-4b' }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  assert.deepStrictEqual(seeded.json.config, { url: 'http://127.0.0.1:8009', model: 'kev-4b' })
+  const before = await getJson('/api/decide/config')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.deepStrictEqual(before.json.config, seeded.json.config)
+  for (const headers of [{}, wrong]) {
+    const refused = await post('/api/decide/config', { url: 'https://api.typesafe.example', model: 'jev-latest' }, headers)
+    assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
+  }
+  const after = await getJson('/api/decide/config')
+  assert.strictEqual(after.status, 200)
+  assert.deepStrictEqual(after.json.config, before.json.config, 'decide config unchanged after refused attempts')
+})
+
+test('gowa remove/install need the token (unload is the valid control)', async () => {
+  // Valid control is unload only: remove deletes the model dir and the
+  // default action downloads — both deliberate-absent as valid controls.
+  // The bundled manifest pins no files, so a bypassed install answers 409
+  // (never a network fetch) — the 401-vs-409 status is the discriminator.
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const unloaded = await post('/api/decide/gowa', { action: 'unload' }, auth)
+  assert.strictEqual(unloaded.status, 200, JSON.stringify(unloaded.json))
+  const shape = (m) => ({ status: m.status, installed: m.installed, downloading: m.downloading, loaded: m.loaded })
+  const before = await getJson('/api/decide/gowa')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.deepStrictEqual(shape(before.json.model), shape(unloaded.json.model))
+  for (const headers of [{}, wrong]) {
+    const removed = await post('/api/decide/gowa', { action: 'remove' }, headers)
+    assert.strictEqual(removed.status, 401, JSON.stringify(removed.json))
+    const installed = await post('/api/decide/gowa', { action: 'install' }, headers)
+    assert.strictEqual(installed.status, 401, JSON.stringify(installed.json))
+  }
+  const after = await getJson('/api/decide/gowa')
+  assert.strictEqual(after.status, 200)
+  assert.deepStrictEqual(shape(after.json.model), shape(before.json.model), 'gowa status unchanged after refused attempts')
+})
+
+test('changing the agent config needs the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const seeded = await post('/api/config/agent', { answerLang: 'de' }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  assert.strictEqual(seeded.json.answerLang, 'de')
+  const before = await getJson('/api/config/agent')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(before.json.answerLang, 'de')
+  for (const headers of [{}, wrong]) {
+    const refused = await post('/api/config/agent', { answerLang: 'en' }, headers)
+    assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
+  }
+  const after = await getJson('/api/config/agent')
+  assert.strictEqual(after.status, 200)
+  assert.strictEqual(after.json.answerLang, 'de', 'agent config unchanged after refused attempts')
+})
+
+test('changing the local-memory budget needs the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const seeded = await post('/api/config/local-memory', { auto: true }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  assert.strictEqual(seeded.json.automatic, true)
+  const before = await getJson('/api/config/local-memory')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(before.json.automatic, true)
+  for (const headers of [{}, wrong]) {
+    const refused = await post('/api/config/local-memory', { gb: 9999 }, headers)
+    assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
+  }
+  const after = await getJson('/api/config/local-memory')
+  assert.strictEqual(after.status, 200)
+  assert.strictEqual(after.json.automatic, true, 'local-memory still automatic after refused attempts')
+  assert.strictEqual(after.json.gb, before.json.gb)
+})
+
+// Workspace last: it repoints the shared engine's working folder for the
+// remainder of this file's run, so no later test here may depend on the base.
+test('changing the workspace needs the token', async () => {
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const seeded = await post('/api/config/workspace', { path: path.join(DATA, 'ws-pin') }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  const before = await getJson('/api/workspace')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(before.json.base, seeded.json.base)
+  const evil = path.join(DATA, 'ws-evil')
+  for (const headers of [{}, wrong]) {
+    const refused = await post('/api/config/workspace', { path: evil }, headers)
+    assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
+  }
+  const after = await getJson('/api/workspace')
+  assert.strictEqual(after.status, 200)
+  assert.strictEqual(after.json.base, before.json.base, 'workspace base unchanged after refused attempts')
+  assert.strictEqual(fs.existsSync(evil), false, 'refused workspace path was never created')
+})
