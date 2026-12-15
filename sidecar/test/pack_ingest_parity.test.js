@@ -1,0 +1,308 @@
+"use strict"
+
+// Parity audit for the two shipped copies of pack_ingest (task 919cc64dc32d):
+//   sidecar/src/pack_ingest.js                      (loaded by packstore.js)
+//   desktop/electron/sidecars/pack_ingest.js        (loaded by pack-fetcher.js)
+// On main 312fe77 the files differed only by a trailing sync-note comment in
+// the sidecar copy (fresh diff this cycle); every security-relevant path —
+// manifest/sha256/size gates (verifyFiles), Ed25519 signature verify
+// (verifySignature), argv-only untar — was byte-identical. Sync between the
+// copies is manual (c82d429 landed the BigInt fix sidecar-only; 330d664
+// synced the desktop copy afterwards), so this file pins parity two ways:
+//   1. byte-parity: the two files must be identical, full stop;
+//   2. shared behaviour: the security-path scenarios below run against BOTH
+//      copies through the real ingestPack entry point (stubbed fetch for
+//      Qdrant, stubbed child_process spawnSync for untar, staged pack dirs).
+// Harness adapted from pack_ingest.test.js. Note the no-key case pins the
+// CURRENT dev-skip behaviour in both copies (warn + skip when
+// LEXVAULT_PUBLIC_KEY_PEM is unset) — making that fail-closed is PR #184's
+// scope, explicitly out of scope here; the pin exists so any future change
+// lands in both copies at once or this test goes red.
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const crypto = require('crypto')
+
+const COPIES = [
+  { label: 'sidecar', file: require.resolve('../src/pack_ingest') },
+  { label: 'desktop', file: require.resolve(path.join(__dirname, '..', '..', 'desktop', 'electron', 'sidecars', 'pack_ingest.js')) },
+]
+const QDRANT_URL = 'http://stub-qdrant:16399'
+const COLLECTION = 'legal_chunks_local_test'
+
+test('pack_ingest copies are byte-identical (sidecar/src vs desktop/electron/sidecars)', () => {
+  const [a, b] = COPIES.map(c => fs.readFileSync(c.file))
+  assert.ok(a.equals(b), `pack_ingest copies diverged (${a.length} vs ${b.length} bytes) — sync sidecar/src/pack_ingest.js with desktop/electron/sidecars/pack_ingest.js`)
+})
+
+let stagedDir = null
+let spawnCalls = []
+// 'ok' = first tar extracts; 'failAll' = every route fails; 'fallbackOk' =
+// tar --zstd fails, zstd -d + tar succeed (the untar fallback route).
+let tarBehaviour = 'ok'
+let tarCalls = 0
+
+function fakeSpawnSync(cmd, args, opts) {
+  spawnCalls.push({ cmd, args, opts })
+  if (tarBehaviour === 'failAll') return { status: 1 }
+  if (tarBehaviour === 'fallbackOk') {
+    if (cmd === 'zstd') return { status: 0 }
+    if (cmd !== 'tar') return { status: 1 }
+    tarCalls++
+    if (tarCalls === 1) return { status: 1 }
+  } else if (cmd !== 'tar') return { status: 1 }
+  const ci = args.indexOf('-C')
+  if (ci === -1) return { status: 1 }
+  const dest = args[ci + 1]
+  fs.mkdirSync(dest, { recursive: true })
+  if (stagedDir) fs.cpSync(stagedDir, dest, { recursive: true })
+  return { status: 0 }
+}
+
+// Fresh-require the given copy with the child_process stub primed and env
+// applied (the module captures Qdrant URL/collection/public key at load).
+function loadPackIngest(copyFile, envPatch = {}) {
+  const env = {
+    LEXVAULT_LOCAL_QDRANT_URL: QDRANT_URL,
+    LEXVAULT_LOCAL_COLLECTION: COLLECTION,
+    LEXVAULT_PUBLIC_KEY_PEM: undefined,
+    ...envPatch,
+  }
+  const savedEnv = {}
+  for (const k of Object.keys(env)) savedEnv[k] = process.env[k]
+  const cpKey = 'child_process'
+  const hadCp = cpKey in require.cache
+  const prevCp = require.cache[cpKey]
+  let mod
+  try {
+    for (const [k, v] of Object.entries(env)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    require.cache[cpKey] = { id: cpKey, filename: cpKey, loaded: true, exports: { spawnSync: fakeSpawnSync } }
+    delete require.cache[copyFile]
+    mod = require(copyFile)
+  } finally {
+    delete require.cache[copyFile]
+    if (hadCp) require.cache[cpKey] = prevCp
+    else delete require.cache[cpKey]
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+  return mod
+}
+
+function stubFetch(t, handler) {
+  const calls = []
+  const orig = global.fetch
+  global.fetch = async (url, init = {}) => {
+    calls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null })
+    const res = await handler(url, init, calls.length - 1)
+    const text = typeof res.body === 'string' ? res.body : JSON.stringify(res.body ?? {})
+    return { ok: res.status >= 200 && res.status < 300, status: res.status, text: async () => text }
+  }
+  t.after(() => { global.fetch = orig })
+  return calls
+}
+
+async function quiet(fn) {
+  const { log, warn } = console
+  console.log = () => {}
+  console.warn = () => {}
+  try { return await fn() } finally { console.log = log; console.warn = warn }
+}
+
+function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex')
+}
+
+function stagePack(t, { files = {}, chunkCount = 0, manifest = {}, manifestFiles = {}, missingFiles = [] } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-pack-parity-'))
+  t.after(() => {
+    if (stagedDir === stage) stagedDir = null
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+  const stage = path.join(root, 'stage')
+  fs.mkdirSync(stage, { recursive: true })
+  const entries = {}
+  for (const [name, content] of Object.entries(files)) {
+    const buf = Buffer.isBuffer(content) ? content : Buffer.from(content)
+    fs.writeFileSync(path.join(stage, name), buf)
+    entries[name] = { size: buf.length, sha256: sha256(buf), ...(manifestFiles[name] || {}) }
+  }
+  for (const name of missingFiles) {
+    entries[name] = { size: 4, sha256: 'f'.repeat(64), ...(manifestFiles[name] || {}) }
+  }
+  const m = {
+    format_version: 1,
+    vector_dim: 1024,
+    jurisdiction: 'DE',
+    pack_version: '2026.1',
+    chunk_count: chunkCount,
+    files: entries,
+    ...manifest,
+  }
+  fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify(m))
+  const packPath = path.join(root, 'DE-2026.1.lvpack')
+  fs.writeFileSync(packPath, 'fake-pack-bytes')
+  stagedDir = stage
+  spawnCalls = []
+  tarBehaviour = 'ok'
+  tarCalls = 0
+  return { root, stage, manifest: m, packPath, workDir: path.join(root, 'work') }
+}
+
+function signaturePayload(manifest) {
+  return Object.keys(manifest.files).sort()
+    .map(name => `${name}\0${manifest.files[name].sha256}`)
+    .join('\n')
+}
+
+for (const copy of COPIES) {
+  const L = copy.label
+
+  test(`${L}: checksum-mismatched file is refused before any HTTP`, async (t) => {
+    const s = stagePack(t, {
+      files: { 'dense.bin': Buffer.from('abc') },
+      manifestFiles: { 'dense.bin': { sha256: '0'.repeat(64) } },
+    })
+    const mod = loadPackIngest(copy.file)
+    const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      /dense\.bin checksum mismatch/
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  test(`${L}: size-mismatched file is refused before any HTTP`, async (t) => {
+    const s = stagePack(t, {
+      files: { 'dense.bin': Buffer.from('abc') },
+      manifestFiles: { 'dense.bin': { size: 4 } },
+    })
+    const mod = loadPackIngest(copy.file)
+    const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      /dense\.bin size mismatch \(3 vs 4\)/
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  test(`${L}: invalid signature is refused when a key is configured`, async (t) => {
+    const { publicKey } = crypto.generateKeyPairSync('ed25519')
+    const pem = publicKey.export({ type: 'spki', format: 'pem' })
+    const s = stagePack(t, { files: { 'dummy.txt': 'hello' } })
+    fs.writeFileSync(path.join(s.stage, 'signature.ed25519'), Buffer.alloc(64, 7))
+    const mod = loadPackIngest(copy.file, { LEXVAULT_PUBLIC_KEY_PEM: pem })
+    const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      /signature did NOT verify — refusing to ingest/
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  test(`${L}: missing signature file is refused when a key is configured`, async (t) => {
+    const { publicKey } = crypto.generateKeyPairSync('ed25519')
+    const pem = publicKey.export({ type: 'spki', format: 'pem' })
+    const s = stagePack(t, { files: { 'dummy.txt': 'hello' } })
+    const mod = loadPackIngest(copy.file, { LEXVAULT_PUBLIC_KEY_PEM: pem })
+    const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      /missing signature\.ed25519/
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  test(`${L}: valid signature is admitted past verification (ENOENT dense.bin discriminator)`, async (t) => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519')
+    const pem = publicKey.export({ type: 'spki', format: 'pem' })
+    const s = stagePack(t, { files: { 'zeta.txt': 'hello', 'alpha.txt': 'world' } })
+    const sig = crypto.sign(null, Buffer.from(signaturePayload(s.manifest), 'utf8'), privateKey)
+    fs.writeFileSync(path.join(s.stage, 'signature.ed25519'), sig)
+    const mod = loadPackIngest(copy.file, { LEXVAULT_PUBLIC_KEY_PEM: pem })
+    const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      (err) => err.code === 'ENOENT' && /dense\.bin/.test(err.message)
+    )
+    assert.deepEqual(calls.map(c => `${c.method} ${c.url}`), [`GET ${QDRANT_URL}/collections/${COLLECTION}`])
+  })
+
+  test(`${L}: no key configured skips signature verify (current DEV ONLY posture, pinned)`, async (t) => {
+    const s = stagePack(t, { files: { 'dummy.txt': 'hello' } })
+    const mod = loadPackIngest(copy.file)
+    const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+    // No signature.ed25519 staged and no key configured: proceeds past the
+    // signature gate to the collection probe, then ENOENT on dense.bin.
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      (err) => err.code === 'ENOENT' && /dense\.bin/.test(err.message)
+    )
+    assert.deepEqual(calls.map(c => `${c.method} ${c.url}`), [`GET ${QDRANT_URL}/collections/${COLLECTION}`])
+  })
+
+  test(`${L}: extraction failure is refused before any HTTP`, async (t) => {
+    const s = stagePack(t, {})
+    tarBehaviour = 'failAll'
+    t.after(() => { tarBehaviour = 'ok' })
+    const mod = loadPackIngest(copy.file)
+    const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      /failed to extract .*\(no zstd or tar in PATH\?\)/
+    )
+    assert.equal(calls.length, 0)
+  })
+
+  test(`${L}: untar is argv-only (no shell, pack path is a single argv entry)`, async (t) => {
+    const s = stagePack(t, { files: { 'dense.bin': Buffer.from('abc') } })
+    const mod = loadPackIngest(copy.file)
+    stubFetch(t, () => ({ status: 200, body: {} }))
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      /dense\.bin size mismatch \(got 3, expected 0\)/
+    )
+    assert.ok(spawnCalls.length >= 1, 'untar must invoke tar via spawnSync')
+    const first = spawnCalls[0]
+    assert.equal(first.cmd, 'tar')
+    assert.ok(Array.isArray(first.args), 'tar args must be an argv array')
+    assert.deepEqual(first.args, ['--zstd', '-xf', s.packPath, '-C', s.workDir])
+    assert.ok(!first.opts || !first.opts.shell, 'no shell option may be passed')
+  })
+
+  test(`${L}: untar fallback (zstd -d then tar) is argv-only with end-of-options guard`, async (t) => {
+    const s = stagePack(t, { files: { 'dense.bin': Buffer.from('abc') } })
+    tarBehaviour = 'fallbackOk'
+    t.after(() => { tarBehaviour = 'ok' })
+    const mod = loadPackIngest(copy.file)
+    stubFetch(t, () => ({ status: 200, body: {} }))
+    // Fallback extraction succeeds, so ingest proceeds to the dense.bin
+    // size gate (3 bytes staged vs chunk_count 0) — proving extraction ran.
+    await assert.rejects(
+      quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+      /dense\.bin size mismatch \(got 3, expected 0\)/
+    )
+    assert.equal(spawnCalls.length, 3)
+    for (const c of spawnCalls) {
+      assert.ok(Array.isArray(c.args), `${c.cmd} args must be an argv array`)
+      assert.ok(!c.opts || !c.opts.shell, `${c.cmd} must not be spawned through a shell`)
+    }
+    assert.equal(spawnCalls[0].cmd, 'tar')
+    assert.deepEqual(spawnCalls[0].args, ['--zstd', '-xf', s.packPath, '-C', s.workDir])
+    assert.equal(spawnCalls[1].cmd, 'zstd')
+    assert.equal(spawnCalls[1].args[0], '-d')
+    const dd = spawnCalls[1].args.indexOf('--')
+    assert.ok(dd !== -1 && dd < spawnCalls[1].args.indexOf(s.packPath), 'zstd must get -- before the pack path (end-of-options)')
+    assert.equal(spawnCalls[2].cmd, 'tar')
+    assert.deepEqual(spawnCalls[2].args.slice(0, 2), ['-xf', spawnCalls[1].args[spawnCalls[1].args.indexOf('-o') + 1]])
+    assert.deepEqual(spawnCalls[2].args.slice(2), ['-C', s.workDir])
+  })
+}
