@@ -398,7 +398,10 @@ async function handle(req, res) {
   // Changing anything needs the hub token (~/.lexvault/run/hub.token, 0600,
   // same OS user) unless the request comes from a pane in the browser.
   // Reads (GET) stay open to local programs; the panes and the desktop app
-  // (hub-client.js sends the token) are unaffected.
+  // (hub-client.js sends the token) are unaffected. The two GETs that do
+  // work instead of only reading — a recall summary (runs the model) and
+  // the decide-config keychain lookup (spawns a helper) — gate themselves
+  // the same way at their routes below.
   if (req.method === 'POST' && p.startsWith('/api/') && !isPaneRequest(req) && !hub.tokenOk(req)) {
     return sendJson(res, 401, { error: 'hub token required' })
   }
@@ -884,7 +887,10 @@ async function handle(req, res) {
       const decide = require('./decide')
       try {
         if (req.method === 'GET' && p === '/api/decide/config') {
-          return sendJson(res, 200, { config: decide.loadConfig(), endpoint: decide.descriptor(), hasKey: await secrets.hasKey('decide') })
+          // An unauthenticated read must not spawn the keychain helper: answer
+          // hasKey from env/cache only. Pane and hub-token requests may read the store.
+          const authed = isPaneRequest(req) || hub.tokenOk(req)
+          return sendJson(res, 200, { config: decide.loadConfig(), endpoint: decide.descriptor(), hasKey: authed ? await secrets.hasKey('decide') : secrets.hasKeyLocal('decide') })
         }
         // GOWA (OpenLex's own decision model) and the task switches.
         if (req.method === 'GET' && p === '/api/decide/gowa') return sendJson(res, 200, { model: require('./gowa').status() })
@@ -1024,6 +1030,15 @@ async function handle(req, res) {
     }
     // Matter overview, recall and the matter memo (overview.js) — what is stored, readable.
     if (p === '/api/matters/overview' || p === '/api/matters/recall' || p === '/api/matters/overview/export') {
+      // A recall summary runs the model (compute — and recall notes may egress
+      // to a hosted provider), unlike the other reads: gate it like the POSTs,
+      // pane or hub token. The CLI sends the token on every request
+      // (bin/client.js) and the panes are same-origin; plain recall stays open.
+      if (req.method === 'GET' && p === '/api/matters/recall'
+        && (url.searchParams.get('summary') === '1' || url.searchParams.get('summary') === 'true')
+        && !isPaneRequest(req) && !hub.tokenOk(req)) {
+        return sendJson(res, 401, { error: 'hub token required' })
+      }
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./overview').handle(req.method, p, url.searchParams, body)

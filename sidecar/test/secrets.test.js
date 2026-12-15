@@ -12,7 +12,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { envKey, _wrap, _unwrap, getKey, hasKey, setKey, deleteKey } = require("../src/secrets");
+const { envKey, _wrap, _unwrap, getKey, hasKey, hasKeyLocal, setKey, deleteKey } = require("../src/secrets");
 
 function withEnv(name, value, fn) {
   const prev = process.env[name];
@@ -113,6 +113,24 @@ test("deleteKey clears cached/env-independent state and does not throw for missi
   // Use a valid id that is not in env and not in store; delete should be safe.
   await deleteKey("nonexistent_test_key");
   await deleteKey("nonexistent_test_key"); // idempotent
+});
+
+test("hasKeyLocal answers from the env override without touching the keychain", () => {
+  return withEnv("OPENLEX_KEY_LOCALONLY", "env-secret", async () => {
+    assert.equal(hasKeyLocal("localonly"), true);
+  });
+});
+
+test("hasKeyLocal is false when neither env nor cache has the key (never spawns)", () => {
+  return withEnv("OPENLEX_KEY_LOCALONLYCHECK", undefined, async () => {
+    // A never-read id: no env, empty cache. Any keychain spawn here would be
+    // a platform command attempt; hasKeyLocal must not make one.
+    assert.equal(hasKeyLocal("localonlycheck"), false);
+  });
+});
+
+test("hasKeyLocal rejects invalid provider ids synchronously", () => {
+  assert.throws(() => hasKeyLocal("../evil"), /invalid provider id/);
 });
 
 test("env override wins over missing store (getKey/hasKey)", async () => {
