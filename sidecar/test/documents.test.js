@@ -416,7 +416,8 @@ test('batches: estimate before a cloud run (pages, tokens, service, cost), confi
   assert.strictEqual(batch.list(matterId)[0].id, started.id)
 
   // Above the threshold: 409 with the estimate until confirmed.
-  const many = Array.from({ length: 3 }, (_, i) => { const f = path.join(dir, `huge${i}.txt`); fs.writeFileSync(f, 'Clause. '.repeat(120000)); return f })
+  const wsBase = require('../src/workspace').base()
+  const many = Array.from({ length: 3 }, (_, i) => { const f = path.join(wsBase, `huge${i}.txt`); fs.writeFileSync(f, 'Clause. '.repeat(120000)); return f })
   const r = await batch.handle('POST', '/api/batch/start', null, { files: many, matterId })
   assert.strictEqual(r.status, 409)
   assert.strictEqual(r.json.confirm, true)

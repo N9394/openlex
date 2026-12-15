@@ -95,7 +95,7 @@ async function create({ matterId = null, instruction = '', attachments = [], fil
   const sources = []
   if (Array.isArray(attachments) && attachments.length) for (const a of require('./attachments').load(attachments.slice(0, 10))) sources.push({ name: a.name, text: a.text, attachmentId: a.id })
   for (const f of (Array.isArray(files) ? files : []).slice(0, 10)) {
-    const p = require('./workflows_docs').resolveDoc(matterId, String(f))
+    const p = require('./workflows_docs').resolveDoc(matterId, String(f), { strict: true })
     sources.push({ name: path.basename(p), text: String(await wf.readDoc(p)), path: p })
   }
   const inst = String(instruction || '').trim()

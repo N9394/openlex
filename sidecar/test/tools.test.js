@@ -130,6 +130,7 @@ test.before(async () => {
   matterId = require('../src/matters').create({ title: 'Beta acquisition', number: '2026-88' }).id
   require('../src/analysis').setLawSources(sources)
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-room-'))
+  require('../src/library').addFolder(dir, matterId)
   fs.writeFileSync(path.join(dir, 'lease.txt'), LEASE)
   fs.writeFileSync(path.join(dir, 'supply.txt'), SUPPLY)
 })

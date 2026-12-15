@@ -263,8 +263,15 @@ async function draftPlaybook({ files = [], matterId = null, folder, title, focus
   // caller forgot to wrap, so model calls are judged by this matter's rule.
   const policy = require('./policy')
   if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => draftPlaybook({ files, matterId, folder, title, focus }))
-  let docs = files.map((f) => path.resolve(String(f)))
-  if (!docs.length) docs = listDocs(matterFolders(matterId, folder))
+  let extraFolder = folder
+  if (extraFolder) {
+    const fo = require('./folder').check(extraFolder)
+    if (!fo.ok) throw new Error(fo.error)
+    extraFolder = fo.path
+  }
+  let docs = files.length
+    ? files.map((f) => require('./workflows_docs').resolveDoc(matterId, String(f), { strict: true }))
+    : listDocs(matterFolders(matterId, extraFolder))
   if (!docs.length) throw new Error('No precedent documents: pass files, or a matter/folder with documents.')
   docs = docs.slice(0, 5)
   const texts = []

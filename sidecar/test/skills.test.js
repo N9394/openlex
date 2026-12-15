@@ -132,8 +132,9 @@ test('agent with a skill: instructions in the system prompt, tools outside the a
 
 test('playbook builder: standards kept only with a verbatim quote from the precedents; save to workspace', async () => {
   const wf = require('../src/workflows')
-  const dir = path.join(DATA, 'precedents')
-  fs.mkdirSync(dir)
+  const ws = require('../src/workspace')
+  const dir = path.join(ws.base(), 'precedents')
+  fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'firm-nda.txt'), 'Mutual NDA (firm standard)\n\n5. Term. The obligations end three (3) years after disclosure.\n\n9. Law. Austrian law applies; courts of Vienna.')
   replies.push(JSON.stringify([
     { id: 'term', question: 'How long do the obligations last?', standard: 'Three years after disclosure.', quote: 'The obligations end three (3) years after disclosure.', severity: 'high' },

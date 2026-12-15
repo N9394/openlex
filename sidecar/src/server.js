@@ -867,7 +867,8 @@ async function handle(req, res) {
         const ready = await engineReady()
         if (!ready?.ok) return sendJson(res, 503, { error: `model unavailable: ${ready.reason}` })
         const matterId = body.matterId || null
-        return sendJson(res, 200, await policy.withMatter(matterId, () => require('./workflows').draftPlaybook({ ...body, matterId })))
+        const folderDir = folderFor(body)
+        return sendJson(res, 200, await require('./folder').run(folderDir, () => policy.withMatter(matterId, () => require('./workflows').draftPlaybook({ ...body, matterId }))))
       } catch (err) {
         return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message })
       }
@@ -1655,13 +1656,17 @@ async function handle(req, res) {
       const body = req.method === 'POST' ? await readBody(req, 20) : {}
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const mod = p === '/api/find' ? require('./find') : p.startsWith('/api/saved') ? require('./saved') : p.startsWith('/api/investigat') ? require('./investigate') : p.startsWith('/api/diligence') ? require('./diligence') : require('./draft')
-      const r = await mod.handle(req.method, p, url.searchParams, body)
+      let folderDir = null
+      try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      const r = await require('./folder').run(folderDir, () => mod.handle(req.method, p, url.searchParams, body))
       if (r) return sendJson(res, r.status, r.json)
     }
     if (p === '/api/batches' || p === '/api/batch' || p.startsWith('/api/batch/')) {
       const body = req.method === 'POST' ? await readBody(req) : {}
       require('./workspace').setBase(require('./agent-config').load().workspace)
-      const r = await require('./batch').handle(req.method, p, url.searchParams, body)
+      let folderDir = null
+      try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      const r = await require('./folder').run(folderDir, () => require('./batch').handle(req.method, p, url.searchParams, body))
       if (r) return sendJson(res, r.status, r.json)
     }
 
