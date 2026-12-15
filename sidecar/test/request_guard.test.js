@@ -128,3 +128,105 @@ test('the pane\'s own files may be framed by Office on the web (cross-site GET),
   assert.strictEqual(ask({ host: 'localhost:18001', 'sec-fetch-site': 'cross-site' }, '/taskpane.html', 'POST').ok, false)
   assert.strictEqual(ask({ host: 'evil.example:18001', 'sec-fetch-site': 'cross-site' }).ok, false, 'Host still checked')
 })
+
+test('oversize /api/document/read body is refused fail-closed with 413 (no large payload accepted)', async () => {
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-guard-size-'))
+  const port = 21400 + Math.floor(Math.random() * 150)
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+    env: { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', OPENLEX_TRUSTED_ORIGINS: '' },
+    stdio: 'ignore',
+  })
+  try {
+    let up = false
+    for (let i = 0; i < 150 && !up; i++) {
+      try { up = (await call(port, '/health')).status === 200 } catch { /* starting */ }
+      if (!up) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(up, 'engine started')
+    // limit is maxFileMB()*1.37+1 MB; send a clearly-oversized body (> 30MB).
+    // Pane headers: since main's POST hub-token gate, an unauthenticated POST
+    // is refused 401 before the body is read — the pane shape reaches readBody,
+    // which is the behaviour under test here.
+    const big = Buffer.alloc(31 * 1024 * 1024, 0x61)
+    const res = await new Promise((resolve, reject) => {
+      const r = http.request({
+        host: '127.0.0.1', port, path: '/api/document/read', method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': big.length, Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' },
+      }, (resp) => {
+        let raw = ''; resp.on('data', (c) => { raw += c }); resp.on('end', () => resolve({ status: resp.statusCode, raw }))
+      })
+      r.on('error', reject)
+      r.write(big)
+      r.end()
+    })
+    assert.strictEqual(res.status, 413)
+    assert.match(res.raw, /FILE_TOO_LARGE|too large/i)
+  } finally {
+    child.kill()
+    await new Promise((r) => setTimeout(r, 200))
+    fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
+
+test('static serving refuses dotfile / dot-segment escape inside pane paths', async () => {
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-guard-dot-'))
+  const port = 21600 + Math.floor(Math.random() * 150)
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+    env: { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', OPENLEX_TRUSTED_ORIGINS: '' },
+    stdio: 'ignore',
+  })
+  try {
+    let up = false
+    for (let i = 0; i < 150 && !up; i++) {
+      try { up = (await call(port, '/health')).status === 200 } catch { /* starting */ }
+      if (!up) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(up, 'engine started')
+    // Dot-segment / dotfile traversal attempts (isPaneFile matches these prefixes).
+    for (const p of ['/assets/../.env', '/assets/.hidden', '/taskpane/../../sidecar/package.json']) {
+      const r = await call(port, p)
+      assert.notStrictEqual(r.status, 200, `dot-segment must not be served: ${p}`)
+      assert.ok([403, 404].includes(r.status), `expected 403/404 for ${p}, got ${r.status}`)
+    }
+  } finally {
+    child.kill()
+    await new Promise((r) => setTimeout(r, 200))
+    fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
+
+test('static serving refuses symlink escape from add-in root (fail-closed)', async () => {
+  const addin = path.resolve(__dirname, '..', '..', 'add-in')
+  const assets = path.join(addin, 'assets')
+  if (!fs.existsSync(assets)) fs.mkdirSync(assets, { recursive: true })
+  const link = path.join(assets, '__test_symlink_escape__.txt')
+  const target = path.resolve(__dirname, '..', 'package.json') // exists, outside add-in
+  try { fs.symlinkSync(target, link) } catch (e) {
+    // If symlinks cannot be created, skip (Windows without perms).
+    return
+  }
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-guard-sym-'))
+  const port = 21800 + Math.floor(Math.random() * 150)
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+    env: { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', OPENLEX_TRUSTED_ORIGINS: '' },
+    stdio: 'ignore',
+  })
+  try {
+    let up = false
+    for (let i = 0; i < 150 && !up; i++) {
+      try { up = (await call(port, '/health')).status === 200 } catch { /* starting */ }
+      if (!up) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(up, 'engine started')
+    const r = await call(port, '/assets/__test_symlink_escape__.txt')
+    // Must not serve the outside-of-root target.
+    assert.notStrictEqual(r.status, 200, 'symlink escape must not be served')
+    assert.ok([403, 404].includes(r.status), `expected 403/404, got ${r.status}`)
+    assert.doesNotMatch(r.raw, /"name"\s*:/, 'must not leak target file content')
+  } finally {
+    try { fs.unlinkSync(link) } catch { /* cleanup */ }
+    child.kill()
+    await new Promise((r) => setTimeout(r, 200))
+    fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
