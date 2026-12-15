@@ -82,9 +82,14 @@ async function routed(kind, messages, opts, runLocal, runCloud) {
 
 /**
  * Policy gate + key lookup for a cloud provider. Throws POLICY_BLOCKED
- * (audited) when the matter's data policy forbids this provider.
+ * (audited) when the matter's data policy forbids this provider. Reserves
+ * the estimated call cost against the monthly spend cap (spend.js) — the
+ * only reserve site; panel.js keeps a non-reserving peek. The caller owns
+ * the returned hold: record() settles it, release() drops it on any other
+ * exit. `estimateOpts.maxTokens` is the caller's requested output budget
+ * (before the model's profile cap), still an upper bound for the call.
  */
-async function prepare(p, kind) {
+async function prepare(p, kind, estimateOpts = {}) {
   const matter = policy.currentMatter()
   // Fail closed when the entry point never established a matter context:
   // without withMatter() there is no way to know whose data this is, and
@@ -113,12 +118,14 @@ async function prepare(p, kind) {
   }
   const key = await secrets.getKey(p.id)
   if (p.needsKey && !key) { const e = new Error(`${p.label}: no API key set (Settings → Model provider)`); e.code = 'NO_KEY'; throw e }
-  // The monthly limit for online AI (spend.js): stop before anything is sent.
-  try { require('./spend').check(p) } catch (err) {
+  // The monthly limit for online AI (spend.js): reserve the estimated call
+  // cost before anything is sent, so parallel calls each see the others.
+  let reservation
+  try { reservation = require('./spend').reserve(p, estimateOpts) } catch (err) {
     policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason: err.code === 'SPEND_CAP' && /cannot be read/.test(err.message || '') ? 'firm configuration cannot be read' : 'monthly spending limit reached' })
     throw err
   }
-  return { key, matter }
+  return { key, matter, reservation }
 }
 
 const chars = (messages) => messages.reduce((n, m) => n + String(m.content || '').length, 0)
@@ -131,7 +138,11 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
   const { compact } = require('./ctx')
   const out = compact(messages, opts.maxTokens || AGENT.GENERATION_MAX_TOKENS)
   if (out.compacted) opts.onCompacted?.(out.compacted)
-  const { key, matter } = await prepare(p, kind)
+  const { key, matter, reservation } = await prepare(p, kind, { inChars: chars(out.messages), maxTokens: opts.maxTokens || AGENT.GENERATION_MAX_TOKENS })
+  // The reservation is held from here to the end of the call: record()
+  // settles it on success; the finally releases it on every other exit
+  // (redaction-check throw below, run failure, abort, pre-send audit throw).
+  try {
   // The redaction check: in a checked request nothing goes online before
   // the lawyer confirmed what is hidden (redaction_check.js).
   const check = require('./redaction_check')
@@ -184,7 +195,7 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
       restorer?.flush()
       r = { ...r, content: red.restore(r.content), reasoning: red.restore(r.reasoning) }
     }
-    try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local }) } catch (err) { console.warn('[spend] not recorded:', err.message) }
+    try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local, reservation }) } catch (err) { console.warn('[spend] not recorded:', err.message) }
     policy.audit({ provider: p.id, model: p.model || null, ...(p.region ? { region: p.region } : {}), matter, call: kind, ...(opts.role || opts.phase ? { role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed', ok: true, ms: Date.now() - t0, inChars: chars(messagesOut), outChars: (r.content || '').length, ...(red ? { redacted: red.replaced, hidden: red.hidden, ...note } : {}) })
     return r
   } catch (err) {
@@ -193,6 +204,9 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
     // to record (and the audit log is the thing that just failed).
     if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: String(err.message).slice(0, 200) })
     throw err
+  }
+  } finally {
+    reservation?.release()
   }
 }
 
