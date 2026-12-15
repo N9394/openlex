@@ -28,6 +28,7 @@ const os = require('os')
 const https = require('https')
 const { DATA_DIR } = require('./config')
 const { downloadModel } = require('./downloads')
+const { tlsRejectUnauthorized } = require('./tls_policy')
 const runtime = require('./onnx_runtime')
 
 const MODELS_DIR = path.join(DATA_DIR, 'models')
@@ -61,7 +62,7 @@ function downloadHfFile(name) {
   if (fs.existsSync(dest) && fs.statSync(dest).size > 0) return Promise.resolve()
   return new Promise((resolve, reject) => {
     const req = (u) => {
-      https.get(u, { headers: { 'User-Agent': 'OpenLex-Engine' } }, (res) => {
+      https.get(u, { headers: { 'User-Agent': 'OpenLex-Engine' }, rejectUnauthorized: tlsRejectUnauthorized() }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume()
           return req(new URL(res.headers.location, u).toString())

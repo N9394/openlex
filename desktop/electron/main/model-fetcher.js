@@ -29,6 +29,7 @@ const https = require('https')
 const http = require('http')
 const crypto = require('crypto')
 const { URL } = require('url')
+const { tlsRejectUnauthorized } = require('./tls-policy')
 
 // Bearer tokens must not cross the network in cleartext. Loopback http
 // never leaves this machine (local dev/tests), so it is exempt — the
@@ -72,6 +73,7 @@ async function fetchModel({
 
   await new Promise((resolve, reject) => {
     const req = (url.protocol === 'https:' ? https : http).get(url.toString(), {
+      rejectUnauthorized: tlsRejectUnauthorized(),
       headers: {
         'Authorization': `Bearer ${token}`,
         ...(downloaded > 0 ? { 'Range': `bytes=${downloaded}-` } : {}),

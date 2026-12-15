@@ -18,6 +18,7 @@
  * so we can iterate on the Electron shell without fighting Qdrant binaries.
  */
 
+const { tlsRejectUnauthorized } = require('./tls-policy') // first: fail-closed TLS policy for this process (620c8e778523)
 const { app, BrowserWindow, dialog, ipcMain, shell, Notification } = require('electron')
 
 // The product is called OpenLex now, but existing installs keep their
@@ -207,6 +208,7 @@ async function fetchLicenseFromServer(token) {
   const devLabel = deviceLabel()
   return new Promise((resolve, reject) => {
     const req = fetcher.get(url.toString(), {
+      rejectUnauthorized: tlsRejectUnauthorized(),
       headers: {
         'Authorization': `Bearer ${token}`,
         'Accept': 'application/json',

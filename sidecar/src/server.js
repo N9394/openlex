@@ -11,6 +11,7 @@
  * Only the license watchdog touches the network.
  */
 
+require('./tls_policy') // first: fail-closed TLS policy before any client module loads (620c8e778523)
 const http = require('http')
 const fs = require('fs')
 const path = require('path')

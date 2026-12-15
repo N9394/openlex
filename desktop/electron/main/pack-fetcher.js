@@ -19,6 +19,7 @@ const https = require('https')
 const http = require('http')
 const crypto = require('crypto')
 const { URL } = require('url')
+const { tlsRejectUnauthorized } = require('./tls-policy')
 
 // Bearer tokens must not cross the network in cleartext. Loopback http
 // never leaves this machine (local dev/tests), so it is exempt — the
@@ -50,6 +51,7 @@ function downloadPack({ server, token, jurisdiction, version, dest, onProgress }
   return new Promise((resolve, reject) => {
     const lib = url.protocol === 'https:' ? https : http
     const opts = {
+      rejectUnauthorized: tlsRejectUnauthorized(),
       headers: { 'Authorization': `Bearer ${token}` },
     }
     if (downloaded > 0) opts.headers['Range'] = `bytes=${downloaded}-`
@@ -105,7 +107,7 @@ async function fetchCurrentVersions(server) {
   return new Promise((resolve, reject) => {
     const url = new URL('/api/jurisdictions', server)
     const lib = url.protocol === 'https:' ? https : http
-    lib.get(url.toString(), { headers: { 'User-Agent': 'OpenLex-PackFetcher/1' } }, res => {
+    lib.get(url.toString(), { headers: { 'User-Agent': 'OpenLex-PackFetcher/1' }, rejectUnauthorized: tlsRejectUnauthorized() }, res => {
       const chunks = []
       res.on('data', c => chunks.push(c))
       res.on('end', () => {

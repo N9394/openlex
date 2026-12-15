@@ -41,6 +41,7 @@ const https = require('https')
 const http = require('http')
 const crypto = require('crypto')
 const { spawn } = require('child_process')
+const { tlsRejectUnauthorized } = require('./tls-policy')
 
 const POLL_INTERVAL_MS = 60 * 60 * 1000   // hourly after first 30s check
 const FIRST_CHECK_DELAY_MS = 30 * 1000
@@ -83,7 +84,7 @@ function fetchBuffer(url, headers, onProgress, hops = 0) {
   return new Promise((resolve, reject) => {
     if (!transportOk(url)) return reject(new Error(`refusing insecure update URL ${String(url).slice(0, 80)}`))
     const lib = url.startsWith('https://') ? https : http
-    const req = lib.get(url, { headers }, res => {
+    const req = lib.get(url, { headers, rejectUnauthorized: tlsRejectUnauthorized() }, res => {
       if (res.statusCode === 301 || res.statusCode === 302 || res.statusCode === 307 || res.statusCode === 308) {
         res.resume()
         if (hops >= 5) return reject(new Error('too many redirects'))
@@ -134,7 +135,7 @@ async function downloadResumable(url, headers, destPath, onProgress) {
         const lib = url.startsWith('https://') ? https : http
         const reqHeaders = { ...headers }
         if (startBytes > 0) reqHeaders['Range'] = `bytes=${startBytes}-`
-        const req = lib.get(url, { headers: reqHeaders }, res => {
+        const req = lib.get(url, { headers: reqHeaders, rejectUnauthorized: tlsRejectUnauthorized() }, res => {
           if (res.statusCode === 301 || res.statusCode === 302) {
             return reject(new Error(`unexpected redirect to ${res.headers.location}`))
           }
