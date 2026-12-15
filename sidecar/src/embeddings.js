@@ -48,6 +48,13 @@ function httpJson(method, base, pathname, body, timeoutMs) {
   })
 }
 
+function assertDenseArray(dense, where) {
+  if (!Array.isArray(dense) || dense.length === 0 || !dense.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+    throw new Error(`embedding dense shape mismatch from ${where}`)
+  }
+  return dense
+}
+
 // ── Backend 1: App embeddings service (:11435) ─────────────────────────────
 // One text per call (the App service accepts { text }), batched in parallel.
 // Health probe is GET / (answers instantly, never loads the model).
@@ -64,7 +71,7 @@ async function appEmbed(queries) {
   const results = await Promise.all(queries.map((text) =>
     httpJson('POST', APP_EMBEDDINGS_URL, '/api/hybrid', { text }, 60000)))
   return results.map((v) => ({
-    dense: v.dense,
+    dense: assertDenseArray(v.dense, 'app hybrid response'),
     sparse: v.sparse && v.sparse.indices ? { indices: v.sparse.indices, values: v.sparse.values } : { indices: [], values: [] },
     backend: 'app',
   }))
@@ -85,7 +92,7 @@ async function llamaEmbed(queries) {
       if (!Array.isArray(items) || items.length !== queries.length) {
         throw new Error(`embedding count mismatch from ${pathname}`)
       }
-      return items.map((it) => ({ dense: it.embedding || it.embed || [], sparse: { indices: [], values: [] }, backend: 'llama' }))
+      return items.map((it) => ({ dense: assertDenseArray(it.embedding || it.embed, pathname), sparse: { indices: [], values: [] }, backend: 'llama' }))
     } catch (err) {
       lastErr = err
       console.warn(`[embeddings] llama endpoint ${pathname} failed: ${err.message}`)
