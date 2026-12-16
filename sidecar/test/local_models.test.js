@@ -1,8 +1,9 @@
 "use strict"
 /**
  * Pure/env logic of src/local_models.js: the Ollama loopback address
- * (ollamaBase), the RAM sizing override (ramGb), the model tier table
- * and recommendation (MODELS/recommend), and the size blurb (goodFor).
+ * (ollamaBase), the RAM sizing override (ramGb), the versioned model
+ * catalog + hardware/task-aware recommendation (681f), and the size
+ * blurb (goodFor).
  * Network/process paths (detect/pull/installed/use/remove) are covered
  * by model_picker.test.js e2e and are out of scope here. Offline: env
  * vars are saved/restored around every case.
@@ -93,37 +94,66 @@ test('ramGb: OPENLEX_RAM_GB positive override wins; zero/negative/garbage falls 
   withEnv({ OPENLEX_RAM_GB: ' 24 ' }, () => assert.equal(lm.ramGb(), 24))
 })
 
-test('MODELS: the tier table is exactly the four shipped sizes', () => {
-  assert.deepEqual(lm.MODELS, [
-    { minGb: 0, name: 'qwen3:4b', title: 'Qwen3 4B', sizeGb: 2.5, gguf: 'Qwen/Qwen3-4B-GGUF:Q4_K_M' },
-    { minGb: 12, name: 'qwen3:8b', title: 'Qwen3 8B', sizeGb: 5.2, gguf: 'Qwen/Qwen3-8B-GGUF:Q4_K_M' },
-    { minGb: 24, name: 'qwen3:14b', title: 'Qwen3 14B', sizeGb: 9.3, gguf: 'Qwen/Qwen3-14B-GGUF:Q4_K_M' },
-    { minGb: 48, name: 'qwen3:32b', title: 'Qwen3 32B', sizeGb: 20, gguf: 'Qwen/Qwen3-32B-GGUF:Q4_K_M' },
-  ])
+test('catalog: the shipped model_catalog.json loads and carries the expected entries', () => {
+  const cat = lm.loadCatalog()
+  assert.equal(cat.source, 'file')
+  assert.ok(cat.version >= 1)
+  const ids = cat.entries.map((e) => e.id)
+  assert.equal(new Set(ids).size, ids.length, 'ids unique')
+  for (const id of ['lotus-2', 'qwen3.5-9b', 'qwen3-14b', 'gpt-oss-20b', 'mistral-small-3.2', 'gemma3-27b', 'mistral-medium-3.5', 'qwen3-32b']) {
+    assert.ok(ids.includes(id), id)
+  }
+  const lotus = cat.entries.find((e) => e.id === 'lotus-2')
+  assert.equal(lotus.legal, true)
+  assert.equal(lotus.ollama, null, 'Lotus is a GGUF/distribution model, not an Ollama download')
 })
 
-test('recommend: picks the largest tier whose minGb the machine meets (boundaries inclusive)', () => {
-  const cases = [
-    [-1, 'qwen3:4b'], [0, 'qwen3:4b'], [1, 'qwen3:4b'], [11.9, 'qwen3:4b'],
-    [12, 'qwen3:8b'], [23.9, 'qwen3:8b'],
-    [24, 'qwen3:14b'], [47.9, 'qwen3:14b'],
-    [48, 'qwen3:32b'], [1000, 'qwen3:32b'],
-    [NaN, 'qwen3:4b'],
-  ]
-  for (const [gb, want] of cases) {
-    assert.equal(lm.recommend(gb).name, want, String(gb))
-  }
-  // The pick is a copy: mutating it must not corrupt the tier table.
-  const pick = lm.recommend(48)
+test('recommend: RAM-only picks the largest model inside the 80%-of-RAM fit rule', () => {
+  // 8 GB RAM -> downloads up to 6.4 GB fit; largest fitting is Qwen3.5 9B (5.4).
+  assert.equal(lm.recommend(8).name, 'qwen3.5:9b')
+  // 24 GB RAM, VRAM unknown -> up to 19.2 GB fit; 32B (20 GB) does not;
+  // the params tie-break picks GPT-OSS 20B over Qwen3 14B at the size cap.
+  assert.equal(lm.recommend(24).name, 'gpt-oss:20b')
+  // Tiny/degenerate RAM still yields a pick (smallest fallback).
+  assert.equal(lm.recommend(1).name, 'qwen3:4b')
+  assert.equal(lm.recommend(NaN).name, 'qwen3:4b')
+})
+
+test('recommend: 12 GB VRAM / 24 GB RAM (owner box) picks a fully-fitting 14B, never 32B', () => {
+  const pick = lm.recommend(24, 12)
+  assert.equal(pick.name, 'qwen3:14b')
+  assert.equal(pick.fitNote, 'gpu')
+  const ranked = lm.rankModels({ ram: 24, vram: 12 })
+  const b32 = ranked.options.find((o) => o.id === 'qwen3-32b')
+  assert.equal(b32.fitNote, 'too-slow')
+  assert.equal(b32.fits, false)
+  const gemma = ranked.options.find((o) => o.id === 'gemma3-27b')
+  assert.equal(gemma.fitNote, 'spill', '27B spills on a 12 GB card: fits RAM, warns')
+  assert.equal(gemma.spill, true)
+})
+
+test('recommend: installed beats downloadable; legal task prefers installed Lotus 2', () => {
+  const installedQwen = lm.recommend(24, 12, { ollama: [{ name: 'qwen3.5:9b', sizeGb: 5.4 }] })
+  assert.equal(installedQwen.name, 'qwen3.5:9b')
+  assert.equal(installedQwen.installed, true)
+  const legal = lm.recommend(24, 12, { gguf: [{ name: 'lotus-2-reasoning-q4_k_m', sizeGb: 5.2 }] }, 'legal')
+  assert.equal(legal.id, 'lotus-2')
+  assert.equal(legal.legal, true)
+  assert.match(legal.why.en, /legal model/)
+  const noLotus = lm.recommend(24, 12, {}, 'legal')
+  assert.notEqual(noLotus.id, 'lotus-2')
+  assert.match(noLotus.why.en, /not found on this computer/)
+})
+
+test('recommend: returns a copy; mutating the pick cannot corrupt the catalog', () => {
+  const pick = lm.recommend(24, 12)
   pick.name = 'mutated'
-  assert.equal(lm.MODELS[3].name, 'qwen3:32b')
+  assert.equal(lm.recommend(24, 12).name, 'qwen3:14b')
 })
 
 test('recommend: without an argument it sizes from ramGb() (env override path)', () => {
-  withEnv({ OPENLEX_RAM_GB: '8' }, () => assert.equal(lm.recommend().name, 'qwen3:4b'))
-  withEnv({ OPENLEX_RAM_GB: '16' }, () => assert.equal(lm.recommend().name, 'qwen3:8b'))
-  withEnv({ OPENLEX_RAM_GB: '32' }, () => assert.equal(lm.recommend().name, 'qwen3:14b'))
-  withEnv({ OPENLEX_RAM_GB: '64' }, () => assert.equal(lm.recommend().name, 'qwen3:32b'))
+  withEnv({ OPENLEX_RAM_GB: '8' }, () => assert.equal(lm.recommend().name, 'qwen3.5:9b'))
+  withEnv({ OPENLEX_RAM_GB: '32' }, () => assert.equal(lm.recommend().name, 'gpt-oss:20b'))
 })
 
 test('goodFor: size blurbs switch at 3.5 / 7 / 13 GB', () => {

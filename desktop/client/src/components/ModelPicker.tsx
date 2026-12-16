@@ -68,8 +68,11 @@ export interface Detect {
   gguf?: { name: string; title: string; sizeGb: number }[]
   llamacpp: { installed: boolean; running: boolean; command: string }
   ramGb: number
-  recommended: { name: string; title: string; sizeGb: number; installed: boolean }
-  options: { name: string; title: string; sizeGb: number; fits: boolean; installed: boolean }[]
+  vramGb?: number | null
+  task?: string
+  catalog?: { version: number; source: string }
+  recommended: { name: string; title: string; sizeGb: number | null; installed: boolean; gguf?: string | null; legal?: boolean; fitNote?: string; licence?: string; approx?: boolean; why?: { en: string; de: string } }
+  options: { name: string; title: string; sizeGb: number | null; fits: boolean; installed: boolean; downloadable?: boolean; legal?: boolean; fitNote?: string; licence?: string; approx?: boolean }[]
   install: { platform: string; ollama: string; llamacpp: string; brew: string | null }
 }
 
@@ -775,7 +778,9 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
       )}
       {confirmRemove && (
         <div role="alertdialog" className="rounded border border-red-500/40 bg-red-500/5 p-2 text-xs space-y-1">
-          <p className="text-parchment">{t('modelPicker.removeAsk', 'Remove {{name}} from this computer to free {{gb}} GB? You can download it again later.', { name: confirmRemove.title, gb: confirmRemove.sizeGb ?? '?' })}</p>
+          <p className="text-parchment">{confirmRemove.runtime === 'gguf'
+            ? t('modelPicker.removeAskFile', 'Remove {{name}} from this computer to free {{gb}} GB? This deletes the file on this computer.', { name: confirmRemove.title, gb: confirmRemove.sizeGb ?? '?' })
+            : t('modelPicker.removeAsk', 'Remove {{name}} from this computer to free {{gb}} GB? You can download it again later.', { name: confirmRemove.title, gb: confirmRemove.sizeGb ?? '?' })}</p>
           <div className="flex gap-2">
             <button type="button" className="btn-secondary !py-1 text-xs" onClick={() => remove(confirmRemove)}>{t('modelPicker.removeYes', 'Remove')}</button>
             <button type="button" className="text-antique underline" onClick={() => setConfirmRemove(null)}>{t('common.cancel', 'Cancel')}</button>
@@ -802,12 +807,15 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
 
 function LocalDownload({ det, onDownload, onRecheck, checking = false, hasInstalled = false }: { det: Detect; onDownload: (name: string) => void; onRecheck: () => void; checking?: boolean; hasInstalled?: boolean }) {
   const { t } = useTranslation()
+  const lang = useLang()
   const rec = det.recommended
-  const others = hasInstalled ? [] : det.options.filter((o) => o.name !== rec.name && o.fits && !o.installed)
+  const others = hasInstalled ? [] : det.options.filter((o) => o.name !== rec.name && o.fits && !o.installed && o.downloadable !== false)
   const hereName = det.openlexModel?.name || det.gguf?.[0]?.title || rec.title
   return (
     <div className="rounded border border-tobacco/70 bg-ink/20 p-3 text-xs space-y-2">
       <p className="text-parchment">{t('modelPicker.memory', 'This computer has {{gb}} GB of memory. Suggested: {{name}} ({{size}} GB download).', { gb: det.ramGb, name: rec.title, size: rec.sizeGb })}</p>
+      {rec.why && <p className="text-antique">{rec.why[lang] || rec.why.en}</p>}
+      {rec.licence && rec.licence !== 'Apache-2.0' && <p className="text-antique">{t('modelPicker.licenceCheck', 'Licence: {{licence}} — please check the terms before downloading.', { licence: rec.licence })}</p>}
       {det.ollama.owner === 'openlex' || det.port11434Owner === 'openlex' ? (
         <>
           <p className="text-forest">✓ {t('modelPicker.portOwnedByOpenLex', 'Port 11434 on this computer is held by OpenLex itself — its own local AI service, not Ollama. The model is already here; nothing needs to be downloaded.')}</p>
@@ -822,7 +830,7 @@ function LocalDownload({ det, onDownload, onRecheck, checking = false, hasInstal
           {others.length > 0 && (
             <p className="text-antique">
               {t('modelPicker.orSmaller', 'Or:')}{' '}
-              {others.map((o, i) => <span key={o.name}>{i ? ', ' : ''}<button type="button" className="underline hover:text-cream" onClick={() => onDownload(o.name)}>{o.title} ({o.sizeGb} GB)</button></span>)}
+              {others.map((o, i) => <span key={o.name}>{i ? ', ' : ''}<button type="button" className="underline hover:text-cream" onClick={() => onDownload(o.name)}>{o.title} ({o.approx ? '~' : ''}{o.sizeGb} GB)</button></span>)}
             </p>
           )}
         </>
@@ -831,8 +839,14 @@ function LocalDownload({ det, onDownload, onRecheck, checking = false, hasInstal
       ) : null}
       {det.llamacpp.installed && (
         <div className="space-y-1">
-          <p className="text-forest">✓ {t('modelPicker.llamaInstalled', 'llama.cpp is installed. Start it in a terminal with this line, then choose "Ollama or llama.cpp on this computer" above and its llama.cpp address:')}</p>
-          <pre className="whitespace-pre-wrap break-all rounded bg-ink/60 p-2 text-[11px] text-cream select-all">{det.llamacpp.command}</pre>
+          {det.llamacpp.command ? (
+            <>
+              <p className="text-forest">✓ {t('modelPicker.llamaInstalled', 'llama.cpp is installed. Start it in a terminal with this line, then choose "Ollama or llama.cpp on this computer" above and its llama.cpp address:')}</p>
+              <pre className="whitespace-pre-wrap break-all rounded bg-ink/60 p-2 text-[11px] text-cream select-all">{det.llamacpp.command}</pre>
+            </>
+          ) : (
+            <p className="text-forest">✓ {t('modelPicker.llamaInstalledNoCmd', 'llama.cpp is installed. Start it in a terminal with this model, then choose "Ollama or llama.cpp on this computer" above and its llama.cpp address.')}</p>
+          )}
         </div>
       )}
       {!det.ollama.installed && !det.llamacpp.installed && det.ollama.owner !== 'openlex' && det.port11434Owner !== 'openlex' && (

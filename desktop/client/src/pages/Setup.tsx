@@ -181,6 +181,8 @@ function LocalWay({ onDone }: { onDone: (text: string) => void }) {
     <div className="card !p-5 space-y-3" data-testid="setup-local-panel">
       <Recommended onDone={onDone} />
       <p className="text-parchment">{t('modelPicker.memory', 'This computer has {{gb}} GB of memory. Suggested: {{name}} ({{size}} GB download).', { gb: det.ramGb, name: rec.title, size: rec.sizeGb })}</p>
+      {rec.why && <p className="text-antique text-xs">{rec.why[lang] || rec.why.en}</p>}
+      {rec.licence && rec.licence !== 'Apache-2.0' && <p className="text-antique text-xs">{t('modelPicker.licenceCheck', 'Licence: {{licence}} — please check the terms before downloading.', { licence: rec.licence })}</p>}
       {det.ollama.owner === 'openlex' || det.port11434Owner === 'openlex' ? (
         <div className="space-y-2">
           <p className="text-forest">✓ {t('modelPicker.portOwnedByOpenLex', 'Port 11434 on this computer is held by OpenLex itself — its own local AI service, not Ollama. The model is already here; nothing needs to be downloaded.')}</p>

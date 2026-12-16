@@ -32,15 +32,38 @@ const OLLAMA_DOWNLOAD = 'https://ollama.com/download'
 const LLAMACPP_DOWNLOAD = 'https://github.com/ggml-org/llama.cpp/releases'
 const LLAMA_SERVER_URL = 'http://127.0.0.1:8080'
 
-// Sized to the computer's memory (the model needs about its download size
-// in RAM plus room for the document). Ollama names; the llama.cpp line
-// uses the same model from Qwen's own GGUF repository.
-const MODELS = [
-  { minGb: 0, name: 'qwen3:4b', title: 'Qwen3 4B', sizeGb: 2.5, gguf: 'Qwen/Qwen3-4B-GGUF:Q4_K_M' },
-  { minGb: 12, name: 'qwen3:8b', title: 'Qwen3 8B', sizeGb: 5.2, gguf: 'Qwen/Qwen3-8B-GGUF:Q4_K_M' },
-  { minGb: 24, name: 'qwen3:14b', title: 'Qwen3 14B', sizeGb: 9.3, gguf: 'Qwen/Qwen3-14B-GGUF:Q4_K_M' },
-  { minGb: 48, name: 'qwen3:32b', title: 'Qwen3 32B', sizeGb: 20, gguf: 'Qwen/Qwen3-32B-GGUF:Q4_K_M' },
+// ── model catalog (681f): versioned file + built-in fallback ─────────────
+// sidecar/src/model_catalog.json carries the current open-weight list
+// (size, licence, context, tool calling, languages, legal flag). It is
+// ranking data, not benchmarks: no quality claims anywhere. Installed
+// models are measured on disk at runtime and override catalog sizes. If
+// the file is unreadable the loader falls back to a mini-catalog and
+// says so (source 'builtin' in detect()); never a silent substitution.
+
+const CATALOG_PATH = path.join(__dirname, 'model_catalog.json')
+
+const FALLBACK_CATALOG = [
+  { id: 'lotus-2', title: 'Lotus 2 (legal model)', legal: true, paramsB: null, sizeGb: null, licence: 'LexVault distribution', context: null, toolCalling: 'json', languages: ['de', 'en'], ollama: null, gguf: null, match: ['lotus-2', 'lotus2'] },
+  { id: 'qwen3-14b', title: 'Qwen3 14B', paramsB: 14, sizeGb: 9.3, licence: 'Apache-2.0', context: 131072, toolCalling: 'native', languages: ['de', 'en'], ollama: 'qwen3:14b', gguf: 'Qwen/Qwen3-14B-GGUF:Q4_K_M', match: ['qwen3:14b', 'qwen3-14b'] },
+  { id: 'qwen3-8b', title: 'Qwen3 8B', paramsB: 8, sizeGb: 5.2, licence: 'Apache-2.0', context: 131072, toolCalling: 'native', languages: ['de', 'en'], ollama: 'qwen3:8b', gguf: 'Qwen/Qwen3-8B-GGUF:Q4_K_M', match: ['qwen3:8b', 'qwen3-8b'] },
+  { id: 'qwen3-4b', title: 'Qwen3 4B', paramsB: 4, sizeGb: 2.5, licence: 'Apache-2.0', context: 131072, toolCalling: 'native', languages: ['de', 'en'], ollama: 'qwen3:4b', gguf: 'Qwen/Qwen3-4B-GGUF:Q4_K_M', match: ['qwen3:4b', 'qwen3-4b'] },
 ]
+
+/** Load and minimally validate the catalog file; fall back loudly. */
+function loadCatalog(file = CATALOG_PATH) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const entries = (raw.models || []).filter((m) => m && m.id && m.title)
+    if (!entries.length) throw new Error('no models in catalog')
+    if (new Set(entries.map((e) => e.id)).size !== entries.length) throw new Error('duplicate model ids in catalog')
+    return { entries, version: raw.catalogVersion || 1, source: 'file' }
+  } catch (err) {
+    console.error(`[model-catalog] ${file} unreadable (${err.message}); using built-in mini-catalog`)
+    return { entries: FALLBACK_CATALOG, version: 0, source: 'builtin' }
+  }
+}
+
+const catalogState = loadCatalog()
 
 const MODEL_NAME = /^[a-z0-9][a-z0-9._/-]{0,80}(:[a-z0-9._-]{1,40})?$/i
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
@@ -51,11 +74,140 @@ function ramGb() {
   return Math.round(os.totalmem() / 1024 ** 3)
 }
 
-/** The model suggested for this much memory. */
-function recommend(gb = ramGb()) {
-  let pick = MODELS[0]
-  for (const m of MODELS) if (gb >= m.minGb) pick = m
-  return { ...pick }
+/** Parse nvidia-smi memory.total CSV output (MiB) to GB, or null. */
+function parseVramMiB(text) {
+  const n = parseFloat(String(text || '').split('\n').map((s) => s.trim()).find(Boolean) || '')
+  return Number.isFinite(n) && n > 0 ? Math.round((n / 1024) * 10) / 10 : null
+}
+
+let _vramCache
+/** GPU VRAM in GB: OPENLEX_VRAM_GB override, else nvidia-smi, else null (unknown). */
+function vramGb() {
+  const env = parseFloat(process.env.OPENLEX_VRAM_GB || '')
+  if (env > 0) return env
+  if (_vramCache !== undefined) return _vramCache
+  _vramCache = null
+  try {
+    const bin = which('nvidia-smi')
+    if (bin) {
+      const out = require('child_process').execFileSync(bin, ['--query-gpu=memory.total', '--format=csv,noheader,nounits'], { timeout: 2000, encoding: 'utf8' })
+      _vramCache = parseVramMiB(out)
+    }
+  } catch { /* no GPU probe available */ }
+  return _vramCache
+}
+
+/** How a catalog entry fits this machine. Heuristic, not a benchmark:
+ *  GPU fit needs weights x1.25 (KV/context headroom) within VRAM; CPU fit
+ *  needs the download within 80% of RAM; between them is spill (slower). */
+function fitFor(entry, sizeGb, ram, vram) {
+  const size = sizeGb ?? entry.sizeGb ?? null
+  if (size == null) return { fits: false, spill: false, tooSlow: false, fitNote: 'unknown-size' }
+  if (vram != null) {
+    if ((entry.paramsB || 0) >= 32 && vram <= 12) return { fits: false, spill: false, tooSlow: true, fitNote: 'too-slow' }
+    if (size * 1.25 <= vram) return { fits: true, spill: false, tooSlow: false, fitNote: 'gpu' }
+    if (size <= ram * 0.8) return { fits: true, spill: true, tooSlow: false, fitNote: 'spill' }
+    return { fits: false, spill: false, tooSlow: false, fitNote: 'too-big' }
+  }
+  if (size <= ram * 0.8) return { fits: true, spill: false, tooSlow: false, fitNote: 'cpu' }
+  return { fits: false, spill: false, tooSlow: false, fitNote: 'too-big' }
+}
+
+/** Boundary-aware token match: 'lotus-2' matches 'lotus-2-reasoning-q4-k-m' but not 'lotus-1-7b' or 'not-lotus-backup'. */
+function tokenIncludes(haystack, needle) {
+  const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  const h = norm(haystack)
+  const n = norm(needle)
+  if (!n) return false
+  const i = h.indexOf(n)
+  if (i < 0) return false
+  return (i === 0 || h[i - 1] === '-') && (i + n.length === h.length || h[i + n.length] === '-')
+}
+
+/** Which installed list a catalog entry matches (Ollama tag or GGUF file name), or null.
+ *  GGUF file names must also carry a quant/size token (or match exactly), so
+ *  lookalike files (lotus-1, mistral_small_7b) never crown the wrong model. */
+function catalogMatch(entry, ollamaNames, ggufNames) {
+  const wanted = [entry.id, entry.ollama, ...(entry.match || [])].filter(Boolean).map((s) => String(s).toLowerCase().replace(/:latest$/, ''))
+  for (const n of ollamaNames || []) {
+    if (wanted.includes(String(n).toLowerCase().replace(/:latest$/, ''))) return 'ollama'
+  }
+  for (const n of ggufNames || []) {
+    const ln = String(n).toLowerCase()
+    const exact = wanted.some((w) => ln.replace(/\.gguf$/i, '').replace(/[^a-z0-9]+/g, '-') === w.replace(/[^a-z0-9]+/g, '-'))
+    const quantised = /q\d|f16|f32|iq\d|mxfp\d/.test(ln)
+    if ((exact || quantised) && wanted.some((w) => tokenIncludes(ln, w))) return 'gguf'
+  }
+  return null
+}
+
+/**
+ * Rank the catalog for this machine and task ('general' | 'legal').
+ * Deterministic size arithmetic only — no quality claims. Installed
+ * models beat downloads, a full-GPU fit beats a spilling one, and for
+ * legal work an installed legal model (Lotus 2) always wins.
+ */
+function rankModels({ ram = ramGb(), vram = null, ollama = [], gguf = [], task = 'general', entries = catalogState.entries } = {}) {
+  const taskName = task === 'legal' ? 'legal' : 'general'
+  const options = entries.map((entry) => {
+    const via = catalogMatch(entry, ollama.map((m) => m.name), gguf.map((m) => m.name))
+    const measured = via === 'gguf'
+      ? (gguf.find((g) => catalogMatch(entry, [], [g.name]) === 'gguf') || {}).sizeGb
+      : via === 'ollama'
+        ? (ollama.find((o) => catalogMatch(entry, [o.name], []) === 'ollama') || {}).sizeGb
+        : null
+    const sizeGb = measured ?? entry.sizeGb ?? null
+    return {
+      ...entry,
+      name: entry.ollama || entry.id,
+      sizeGb,
+      downloadable: !!(entry.ollama || entry.gguf),
+      installed: !!via,
+      installedVia: via,
+      ...fitFor(entry, sizeGb, ram, vram),
+    }
+  })
+  const lotus = options.find((o) => o.legal)
+  // Size bonus capped so fit class dominates; params break cap ties so
+  // bigger machines can still reach 20B/27B/32B picks; with no known GPU,
+  // 24B+ models are penalised (CPU-only inference of that class is slow).
+  const score = (o) => (o.installed ? 100 : 0) + (o.fitNote === 'gpu' ? 30 : o.fitNote === 'cpu' ? 10 : o.fitNote === 'spill' ? 5 : 0) + Math.min(o.sizeGb || 0, 9) + (o.paramsB || 0) * 0.01 - (vram == null && (o.paramsB || 0) >= 24 ? 12 : 0)
+  const eligible = options.filter((o) => o.fits && (o.downloadable || o.installed))
+  let pick = null
+  if (taskName === 'legal' && lotus && lotus.installed) pick = lotus
+  if (!pick && eligible.length) pick = eligible.reduce((best, o) => (score(o) > score(best) ? o : best), eligible[0])
+  if (!pick) pick = options.find((o) => o.id === 'qwen3-4b') || options[0]
+  const gb = (n) => (n == null ? '?' : String(Math.round(n * 10) / 10))
+  let why
+  if (pick === lotus && lotus.installed && taskName === 'legal') {
+    why = { en: `${pick.title} is already on this computer — the legal model, ready with no download.`, de: `${pick.title} ist bereits auf diesem Computer — das Rechtsmodell, ohne Download bereit.` }
+  } else if (pick.installed) {
+    why = { en: `${pick.title} is already on this computer (about ${gb(pick.sizeGb)} GB) — no download needed.`, de: `${pick.title} ist bereits auf diesem Computer (ca. ${gb(pick.sizeGb)} GB) — kein Download nötig.` }
+  } else if (pick.fitNote === 'spill') {
+    why = { en: `${pick.title} fits in memory (${gb(ram)} GB) but not fully on the graphics card${vram != null ? ` (${gb(vram)} GB)` : ''} — expect slower answers.`, de: `${pick.title} passt in den Arbeitsspeicher (${gb(ram)} GB), aber nicht vollständig auf die Grafikkarte${vram != null ? ` (${gb(vram)} GB)` : ''} — langsamere Antworten möglich.` }
+  } else if (pick.fitNote === 'gpu') {
+    why = { en: `${pick.title} fits this graphics card (${gb(vram)} GB).`, de: `${pick.title} passt auf diese Grafikkarte (${gb(vram)} GB).` }
+  } else if (!pick.fits) {
+    why = { en: `${pick.title} is the smallest suggestion here, but it does not fit this computer's memory (${gb(ram)} GB) — a machine with more memory, or a cloud model (/model), is needed.`, de: `${pick.title} ist der kleinste Vorschlag hier, passt aber nicht in den Arbeitsspeicher dieses Computers (${gb(ram)} GB) — ein stärkerer Computer oder ein Cloud-Modell (/model) ist nötig.` }
+  } else {
+    why = { en: `${pick.title} fits this computer's memory (${gb(ram)} GB).`, de: `${pick.title} passt in den Arbeitsspeicher dieses Computers (${gb(ram)} GB).` }
+  }
+  if (taskName === 'legal' && lotus && !lotus.installed && pick !== lotus) {
+    const tail = pick.fits ? '' : `, but it does not fit this computer's memory (${gb(ram)} GB)`
+    const tailDe = pick.fits ? '' : `, aber ${pick.title} passt nicht in den Arbeitsspeicher dieses Computers (${gb(ram)} GB)`
+    why = {
+      en: `Lotus 2 (the legal model) was not found on this computer — suggesting ${pick.title} instead${tail}.`,
+      de: `Lotus 2 (das Rechtsmodell) wurde auf diesem Computer nicht gefunden — stattdessen ${pick.title}${tailDe}.`,
+    }
+  }
+  return { pick: { ...pick, why }, options, task: taskName }
+}
+
+/** Back-compat pick: recommend(ramGb [, vramGb [, installed [, task]]]). */
+function recommend(gb = ramGb(), vram = null, installed = null, task = 'general') {
+  const ollama = (installed && installed.ollama) || []
+  const gguf = (installed && installed.gguf) || []
+  return { ...rankModels({ ram: gb, vram, ollama, gguf, task }).pick }
 }
 
 /** Ollama's address (OLLAMA_HOST, loopback only), without a trailing slash. */
@@ -152,7 +304,7 @@ async function portOwner11434(base = ollamaBase()) {
 }
 
 /** What is installed and running, and the suggestion for this computer. */
-async function detect() {
+async function detect(task = null) {
   const base = ollamaBase()
   const ollamaBin = which('ollama')
   // Who holds 11434: OpenLex's own supervisor proxy also speaks the Ollama
@@ -182,16 +334,34 @@ async function detect() {
   let llamaRunning = false
   try { await getJson(`${LLAMA_SERVER_URL}/v1/models`, 1000); llamaRunning = true } catch { /* not running */ }
   const gb = ramGb()
-  const rec = recommend(gb)
+  const vram = vramGb()
+  const ggufRaw = ggufFiles()
+  const ggufList = ggufRaw.map((g) => ({ name: g.name, title: pretty(g.name), sizeGb: g.sizeGb }))
+  // The supervisor's running model counts as installed even when its file
+  // is not under a scanned folder: feed it to the ranker (minor 7).
+  if (openlexModel && !ggufList.some((g) => g.name === openlexModel.name)) {
+    ggufList.push({ name: openlexModel.name, title: pretty(openlexModel.name), sizeGb: openlexModel.sizeGb })
+  }
+  const ranked = rankModels({ ram: gb, vram, ollama: models, gguf: ggufList, task })
+  const rec = ranked.pick
+  const pickedFile = ggufRaw.find((g) => catalogMatch(rec, [], [g.name]) === 'gguf')
+  const llamaCmd = rec.gguf
+    ? `llama-server -hf ${rec.gguf} --jinja --port 8080`
+    : pickedFile
+      ? `llama-server -m "${pickedFile.file}" --jinja --port 8080`
+      : ''
   return {
     ollama: { installed: !!ollamaBin || owner === 'ollama', running, version, address: base, owner, models },
     port11434Owner: owner,
     openlexModel,
-    gguf: ggufFiles().map((g) => ({ name: g.name, title: pretty(g.name), sizeGb: g.sizeGb })),
-    llamacpp: { installed: !!llamaBin, running: llamaRunning, address: LLAMA_SERVER_URL, command: `llama-server -hf ${rec.gguf} --jinja --port 8080` },
+    gguf: ggufList,
+    llamacpp: { installed: !!llamaBin, running: llamaRunning, address: LLAMA_SERVER_URL, command: llamaCmd },
     ramGb: gb,
-    recommended: { ...rec, installed: models.some((m) => m.name === rec.name || m.name === `${rec.name}:latest`) },
-    options: MODELS.map((m) => ({ ...m, fits: gb >= m.minGb, installed: models.some((x) => x.name === m.name) })),
+    vramGb: vram,
+    task: ranked.task,
+    catalog: { version: catalogState.version, source: catalogState.source },
+    recommended: { ...rec, installed: rec.installed || models.some((m) => m.name === rec.name || m.name === `${rec.name}:latest`) },
+    options: ranked.options,
     install: {
       platform: process.platform,
       ollama: OLLAMA_DOWNLOAD,
@@ -263,14 +433,31 @@ function goodFor(sizeGb) {
   return { en: 'The most careful answers; needs a strong computer (48 GB of memory or more).', de: 'Die sorgfältigsten Antworten; braucht einen leistungsstarken Computer (48 GB Arbeitsspeicher oder mehr).' }
 }
 
-/** Folders that hold GGUF files: OpenLex's own, and the desktop App's (it announces it in run/app.json). */
-function modelDirs() {
+/** Legacy model folders from earlier installs (LexVault test box, AppData installs). */
+function legacyModelDirs(platform = process.platform, env = process.env, home = os.homedir()) {
+  const dirs = [path.join(home, '.lexvault', 'models')]
+  if (platform === 'win32') {
+    dirs.push('C:\\lexvault-test\\models')
+    const localAppData = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
+    dirs.push(path.join(localAppData, 'lexvault', 'models'))
+    dirs.push(path.join(localAppData, 'OpenLex', 'models'))
+  }
+  return dirs
+}
+
+/** Folders OpenLex itself manages (its data dir + the desktop App's announced modelsDir). */
+function primaryModelDirs() {
   const dirs = [path.join(DATA_DIR, 'models')]
   try {
     const reg = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'run', 'app.json'), 'utf8'))
     if (reg && typeof reg.modelsDir === 'string' && path.isAbsolute(reg.modelsDir)) dirs.push(reg.modelsDir)
   } catch { /* no App */ }
   return [...new Set(dirs.map((d) => path.resolve(d)))]
+}
+
+/** Every folder scanned for installed GGUFs: OpenLex's own plus legacy installs. */
+function modelDirs() {
+  return [...new Set([...primaryModelDirs(), ...legacyModelDirs().map((d) => path.resolve(d))])]
 }
 
 function ggufFiles() {
@@ -384,6 +571,10 @@ async function remove(id) {
     if (!res.ok) throw new Error(`Ollama could not remove ${m.name} (HTTP ${res.status})`)
   } else {
     const g = ggufFiles().find((x) => `gguf:${path.basename(x.file)}` === m.id)
+    if (!g) throw new Error(`there is no file for "${m.title}" on this computer anymore`)
+    if (!primaryModelDirs().includes(path.dirname(g.file))) {
+      throw new Error(`${m.title} lives in an older OpenLex folder (${path.dirname(g.file)}). Delete it there, so this copy is not lost by surprise.`)
+    }
     if (chosenGguf() === g.file) { try { fs.rmSync(CHOICE_PATH, { force: true }) } catch { /* ignore */ } }
     fs.rmSync(g.file)
   }
@@ -509,4 +700,4 @@ async function health(llm) {
   })
 }
 
-module.exports = { detect, pull, recommend, which, ollamaBase, ramGb, MODELS, installed, use, remove, chosenGguf, currentName, goodFor, modelDirs, CHOICE_PATH, buildHealth, health, singleActive, filterTagModels, portOwner11434 }
+module.exports = { detect, pull, recommend, which, ollamaBase, ramGb, installed, use, remove, chosenGguf, currentName, goodFor, modelDirs, CHOICE_PATH, buildHealth, health, singleActive, filterTagModels, portOwner11434, loadCatalog, rankModels, fitFor, vramGb, parseVramMiB, legacyModelDirs, catalogMatch, tokenIncludes }

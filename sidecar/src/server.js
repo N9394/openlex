@@ -1156,7 +1156,7 @@ async function handle(req, res) {
 
     // "Download a local model": Ollama / llama.cpp on this computer (local_models.js).
     if (req.method === 'GET' && p === '/api/local/detect') {
-      return sendJson(res, 200, await localModels.detect())
+      return sendJson(res, 200, await localModels.detect(new URL(req.url, 'http://127.0.0.1').searchParams.get('task')))
     }
     if (req.method === 'GET' && p === '/api/local/models') {
       return sendJson(res, 200, await localModels.installed())

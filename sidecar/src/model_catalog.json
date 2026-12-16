@@ -1,0 +1,204 @@
+{
+  "catalogVersion": 1,
+  "updatedAt": "2026-12-14",
+  "note": "Local model catalog for ranking only. Sizes are approximate Q4_K_M download sizes; licences/tool-calling are public product facts, NOT benchmark or quality claims. Models already installed on the machine are measured on disk (GGUF stat / Ollama tags) and override these numbers. Replace this file with a newer catalogVersion to update; the loader falls back to a built-in mini-catalog (and says so) if the file is unreadable. Restart the engine after replacing this file (the catalog is loaded at startup).",
+  "models": [
+    {
+      "id": "lotus-2",
+      "title": "Lotus 2 (legal model)",
+      "legal": true,
+      "paramsB": null,
+      "sizeGb": null,
+      "licence": "LexVault distribution",
+      "context": null,
+      "toolCalling": "json",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": null,
+      "gguf": null,
+      "match": [
+        "lotus-2",
+        "lotus2"
+      ]
+    },
+    {
+      "id": "qwen3.5-9b",
+      "title": "Qwen3.5 9B",
+      "paramsB": 9,
+      "sizeGb": 5.4,
+      "licence": "Apache-2.0",
+      "context": 262144,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "qwen3.5:9b",
+      "gguf": "Qwen/Qwen3.5-9B-GGUF:Q4_K_M",
+      "match": [
+        "qwen3.5:9b",
+        "qwen3.5-9b",
+        "qwen3.5_9b"
+      ]
+    },
+    {
+      "id": "qwen3-14b",
+      "title": "Qwen3 14B",
+      "paramsB": 14,
+      "sizeGb": 9.3,
+      "licence": "Apache-2.0",
+      "context": 131072,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "qwen3:14b",
+      "gguf": "Qwen/Qwen3-14B-GGUF:Q4_K_M",
+      "match": [
+        "qwen3:14b",
+        "qwen3-14b"
+      ]
+    },
+    {
+      "id": "gpt-oss-20b",
+      "title": "GPT-OSS 20B",
+      "paramsB": 20,
+      "sizeGb": 13,
+      "licence": "Apache-2.0",
+      "context": 131072,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "gpt-oss:20b",
+      "gguf": null,
+      "match": [
+        "gpt-oss:20b",
+        "gpt-oss-20b"
+      ],
+      "approx": true
+    },
+    {
+      "id": "qwen3-8b",
+      "title": "Qwen3 8B",
+      "paramsB": 8,
+      "sizeGb": 5.2,
+      "licence": "Apache-2.0",
+      "context": 131072,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "qwen3:8b",
+      "gguf": "Qwen/Qwen3-8B-GGUF:Q4_K_M",
+      "match": [
+        "qwen3:8b",
+        "qwen3-8b"
+      ]
+    },
+    {
+      "id": "mistral-small-3.2",
+      "title": "Mistral Small 3.2 24B",
+      "paramsB": 24,
+      "sizeGb": 14.5,
+      "licence": "Apache-2.0",
+      "context": 128000,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "mistral-small3.2",
+      "gguf": "mistralai/Mistral-Small-3.2-24B-Instruct-2506-GGUF:Q4_K_M",
+      "match": [
+        "mistral-small3.2",
+        "mistral-small-3.2"
+      ],
+      "approx": true
+    },
+    {
+      "id": "gemma3-27b",
+      "title": "Gemma 3 27B",
+      "paramsB": 27,
+      "sizeGb": 17,
+      "licence": "Gemma Terms of Use",
+      "context": 128000,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "gemma3:27b",
+      "gguf": null,
+      "match": [
+        "gemma3:27b",
+        "gemma-3-27b",
+        "gemma3-27b"
+      ],
+      "approx": true
+    },
+    {
+      "id": "qwen3-4b",
+      "title": "Qwen3 4B",
+      "paramsB": 4,
+      "sizeGb": 2.5,
+      "licence": "Apache-2.0",
+      "context": 131072,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "qwen3:4b",
+      "gguf": "Qwen/Qwen3-4B-GGUF:Q4_K_M",
+      "match": [
+        "qwen3:4b",
+        "qwen3-4b"
+      ]
+    },
+    {
+      "id": "mistral-medium-3.5",
+      "title": "Mistral Medium 3.5",
+      "paramsB": 41,
+      "sizeGb": 24,
+      "licence": "Mistral licence (check commercial terms)",
+      "context": 128000,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "mistral-medium3.5",
+      "gguf": null,
+      "match": [
+        "mistral-medium3.5",
+        "mistral-medium-3.5"
+      ],
+      "approx": true
+    },
+    {
+      "id": "qwen3-32b",
+      "title": "Qwen3 32B",
+      "paramsB": 32,
+      "sizeGb": 20,
+      "licence": "Apache-2.0",
+      "context": 131072,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "qwen3:32b",
+      "gguf": "Qwen/Qwen3-32B-GGUF:Q4_K_M",
+      "match": [
+        "qwen3:32b",
+        "qwen3-32b"
+      ]
+    }
+  ]
+}
