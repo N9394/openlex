@@ -65,7 +65,7 @@ test('sideloadTarget: mac uses Word WEF container path and defers when absent', 
   const home = tmpHome()
   const t = wa.sideloadTarget({ home, platform: 'darwin' })
   assert.equal(t.applicable, false)
-  assert.match(t.dir, /Library\/Containers\/com\.microsoft\.Word\/Data\/Documents\/wef/)
+  assert.equal(t.dir, path.join(home, 'Library', 'Containers', 'com.microsoft.Word', 'Data', 'Documents', 'wef'))
   assert.match(t.reason, /Word container not found/)
 })
 
