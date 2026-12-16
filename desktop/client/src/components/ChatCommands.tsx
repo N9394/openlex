@@ -477,7 +477,8 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
   useEffect(() => {
     (async () => {
       const m = all ? null : await activeMatter()
-      const q = new URLSearchParams({ limit: recent ? '20' : '100', ...(m ? { matterId: m.id } : {}), ...(recent ? { verify: '0' } : {}) })
+      const lang = /^de/i.test(String(i18n.resolvedLanguage || i18n.language || '')) ? 'de' : 'en'
+      const q = new URLSearchParams({ limit: recent ? '20' : '100', lang, ...(m ? { matterId: m.id } : {}), ...(recent ? { verify: '0' } : {}) })
       const r = await engine()!.call('GET', `/api/record?${q}`)
       setData({ line: r.line, entries: r.entries || [], matterId: m?.id || null })
     })().catch((err) => setError(friendly(err)))
@@ -487,7 +488,8 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
       // F-10/F-26: render only — the save dialog defaults to the records
       // folder (or the matter folder) and writes only on confirm. The
       // confirmation shows the exact path the write returned (F-12).
-      const r = await engine()!.call('POST', '/api/record/export', { matterId: data?.matterId || null, format, write: false })
+      const lang = /^de/i.test(String(i18n.resolvedLanguage || i18n.language || '')) ? 'de' : 'en'
+      const r = await engine()!.call('POST', '/api/record/export', { matterId: data?.matterId || null, format, lang, write: false })
       if (!r?.data || !r?.name) { say(t('export.noFile', 'The export produced no file. Nothing was saved.'), 'bad'); return }
       const d = await download(r.name, r.mime, r.data, r.file)
       if (d.cancelled) { say(t('export.cancelled', 'Not saved — you cancelled. Nothing was written.'), 'warn'); return }
@@ -507,7 +509,7 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
             <button type="button" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} className="w-full flex items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-leather/40 focus:bg-leather/40">
               <span className={x.outcome === 'failed' ? 'text-red-400' : x.left ? 'text-amber-400' : 'text-forest'}>{x.outcome === 'failed' ? '✗' : x.left ? '!' : '✓'}</span>
               <span className="text-antique tabular-nums shrink-0">{new Date(x.at).toLocaleString(i18n.language || undefined, { dateStyle: 'short', timeStyle: 'short' })}</span>
-              <span className="text-cream truncate">{x.title}{x.window ? <span className="text-antique"> ({x.window})</span> : null}</span>
+              <span className="text-cream truncate">{String(x.title || '').replace(/:\s*[“"].*[”"]$/, '')}{x.window ? <span className="text-antique"> ({x.window})</span> : null}</span>
             </button>
             {open === i && <div className="ml-8 mb-2 space-y-0.5 text-xs text-parchment">{(x.lines || []).map((l, j) => <div key={j}>{l}</div>)}</div>}
           </li>

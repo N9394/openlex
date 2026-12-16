@@ -203,6 +203,24 @@ export function endActivity(act: Activity, now = Date.now(), stopped = false): A
   return a
 }
 
+/**
+ * The one outcome definition for a run (F-11), mirrored by the engine's
+ * activity.outcomeOf: a failed run stays failed even when the lawyer then
+ * pressed Stop, so the chat line and the KI-Protokoll entry agree.
+ */
+export type RunOutcome = 'failed' | 'stopped' | 'done'
+export function runOutcome(act: Pick<Activity, 'failed' | 'stopped'>): RunOutcome {
+  return act.failed ? 'failed' : act.stopped ? 'stopped' : 'done'
+}
+
+/** A stream that was rejected before any event arrived still ends failed — the same outcome the record gets from finish({error}). */
+export function failActivity(act: Activity, now = Date.now()): Activity {
+  const a = clone(act)
+  a.failed = true
+  finish(a, now)
+  return a
+}
+
 export const mark = (status: Step['status']) => (status === 'done' ? '✓' : status === 'failed' ? '!' : '▸')
 
 /** Whether the second pass checked the answer, in words ('' when the engine did not say). */
@@ -220,8 +238,9 @@ export function judgeLine(act: Pick<Activity, 'judge'> | null | undefined) {
 export function summaryLine(act: Activity, findings?: number) {
   const took = duration((act.endedAt || act.startedAt) - act.startedAt)
   const j = judgeLine(act)
-  if (act.stopped) return `⏹ ${tr('stoppedAfter', 'Stopped after {{took}}', { took })}`
-  if (act.failed || findings === 0) return `! ${tr('endedEarly', 'Ended early after {{took}}', { took })}`
+  const outcome = runOutcome(act)
+  if (outcome === 'stopped') return `⏹ ${tr('stoppedAfter', 'Stopped after {{took}}', { took })}`
+  if (outcome === 'failed' || findings === 0) return `! ${tr('endedEarly', 'Ended early after {{took}}', { took })}`
   const found = findings !== undefined ? ` · ${tr('analysesCount', '{{count}} analyses', { count: findings })}` : ''
   return `✓ ${tr('doneIn', 'Done in {{took}}', { took })} · ${tr('steps', '{{count}} steps', { count: act.steps.length })}${found}${j ? ` · ${j}` : ''}`
 }

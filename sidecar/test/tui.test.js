@@ -1107,9 +1107,11 @@ test('recent activity: when, what was asked, what was looked at, where data went
   await press(r, '/activity', 'enter')
   let f = await waitFor(r, 'Looked at:')
   capture('recent activity', f)
-  assert.match(f, /▸ ?✓ Today 14:02 · Question: “Can the seller limit liability to the purchase/)
+  assert.match(f, /▸ ?✓ Today 14:02 · Question\b/)
+  assert.ok(!f.includes('limit liability to the purchase'))
   assert.match(f, /! Today 13:02 · Checklist review/)
-  assert.match(f, /✗ Yesterday 14:02 · Question: “Translate the term sheet”/)
+  assert.match(f, /✗ Yesterday 14:02 · Question\b/)
+  assert.ok(!f.includes('Translate the term sheet'))
   assert.match(f, /Took 34 s/)
   assert.match(flat(f), /Looked at: Reading clause 4 \(Liability\); Searching Austrian law: “Haftungsbeschränkung”/)
   assert.match(f, /Law used: ABGB § 1295, ABGB § 879/)
@@ -1806,7 +1808,7 @@ const RECORD = () => {
   return [
     { id: 'r1', type: 'request', kind: 'question', at: t.toISOString(), title: 'Question: “Can the seller limit liability?”', window: 'Word', left: true, outcome: 'done', calls: 3,
       lines: ['Asked in: Word', 'Matter: Alpine share deal', 'AI: Claude (Anthropic, EU) — sent outside this computer, names and numbers hidden (pseudonymised) · 3 calls', 'Looked up online: RIS (Austria\'s federal law database) — only search words or a web address were sent', 'Permission to save a file: denied — decided by you', 'Result: Answered, 1 proposed change', 'Took 34 s'] },
-    { id: 'r2', type: 'request', kind: 'review', at: new Date(t.getTime() - 3600000).toISOString(), title: 'Checklist review: “spa”', window: 'Terminal app', left: false, outcome: 'done', calls: 24,
+    { id: 'r2', type: 'request', kind: 'review', at: new Date(t.getTime() - 3600000).toISOString(), title: 'Checklist review', window: 'Terminal app', left: false, outcome: 'done', calls: 24,
       lines: ['Asked in: Terminal app', 'AI: on this computer · 24 calls', 'Result: Done, saved review.docx', 'Took 6 min'] },
   ]
 }
@@ -1822,8 +1824,8 @@ test('AI record (/record): summary line, entries with marks and details, only-se
   capture('AI record', f)
   assert.match(f, /OpenLex › AI record/)
   assert.match(flat(f), /2 requests · 1 sent to Claude \(Anthropic, EU\), names and numbers hidden · 1 online lookup · 1 permission denied · record intact ✓/)
-  assert.match(f, /▸ ! \d+ \w+ \d{4} 14:02 · Question: “Can the seller limit liability\?” \(Word\)/)
-  assert.match(f, /✓ \d+ \w+ \d{4} 13:02 · Checklist review: “spa” \(Terminal app\)/)
+  assert.match(f, /▸ ! \d+ \w+ \d{4} 14:02 · Question \(Word\)/)
+  assert.match(f, /✓ \d+ \w+ \d{4} 13:02 · Checklist review \(Terminal app\)/)
   assert.match(f, /! AI: Claude \(Anthropic, EU\) — sent outside this computer, names and numbers\s+hidden \(pseudonymised\)/, 'the meaning is in a mark and words, not only colour')
   assert.match(f, /Permission to save a file: denied — decided by you/)
   assert.match(f, /l only sent outside · p PDF · c CSV · v check · Esc back/)
@@ -1863,7 +1865,8 @@ test('AI record in plain ASCII, and the CLI: openlex record [--left] [--verify] 
     const text = cli.recordText({ matter: { id: 'm_1', title: 'Alpine share deal' }, total: 2, entries: RECORD(), summary: { text: '2 requests · 1 sent to Claude (Anthropic, EU), names and numbers hidden' }, verify: { ok: true } })
     assert.ok(/^[\x20-\x7E\n]*$/.test(text), `ASCII only:\n${text}`)
     assert.match(text, /record intact \+/)
-    assert.match(text, /^! \d+ \w+ \d{4} 14:02 \| Question: "Can the seller limit liability\?" \(Word\)$/m)
+    assert.match(text, /^! \d+ \w+ \d{4} 14:02 \| Question \(Word\)$/m)
+    assert.ok(!text.includes('limit liability'))
   } finally { theme.configure({}, { tty: false }) }
   const run = (...a) => new Promise((ok) => execFile(process.execPath, [path.join(__dirname, '..', 'bin', 'openlex.js'), ...a], { env: { ...process.env, OPENLEX_DATA_DIR: DATA } }, (err, out, errOut) => ok({ out, err: errOut, code: err?.code || 0 })))
   state.record = RECORD()

@@ -323,8 +323,8 @@ test('AI record view: menu entries once the engine has it, query and export from
     verify: { ok: true, text: 'Record intact: all 3 logs checked, no line changed, removed or moved.', fingerprint: '3f2a 9c1d' },
     entries: [
       { id: 'r1', at: '2026-10-29T13:02:00.000Z', title: 'Question: “Is the cap valid?”', window: 'Word', matter: 'Alpine share deal', left: true, outcome: 'done', lines: ['AI: Claude (Anthropic, EU) — sent outside this computer, names and numbers hidden (pseudonymised) · 3 calls'] },
-      { id: 'r2', at: '2026-10-29T12:02:00.000Z', title: 'Checklist review: “spa”', window: 'Terminal app', left: false, outcome: 'done', lines: [] },
-      { id: 'r3', at: '2026-10-29T11:02:00.000Z', title: 'Question: “Translate”', left: false, outcome: 'failed', lines: [] },
+      { id: 'r2', at: '2026-10-29T12:02:00.000Z', title: 'Checklist review', window: 'Terminal app', left: false, outcome: 'done', lines: [] },
+      { id: 'r3', at: '2026-10-29T11:02:00.000Z', title: 'Question', left: false, outcome: 'failed', lines: [] },
     ],
   }
   assert.strictEqual(record.summaryLine(r), '12 requests · 3 sent to Claude (Anthropic, EU), names and numbers hidden · 2 online lookups · 1 permission denied · record intact ✓')
@@ -333,6 +333,7 @@ test('AI record view: menu entries once the engine has it, query and export from
   const rows = r.entries.map(record.row)
   assert.deepStrictEqual(rows.map((x) => x.symbol), ['!', '✓', '✗'])
   assert.deepStrictEqual(rows.map((x) => x.mark), ['Something left this computer.', 'Stayed on this computer.', 'Did not finish.'])
+  assert.strictEqual(rows[0].head, 'Question', 'a legacy title’s quoted question is stripped')
   assert.match(rows[0].sub, /^29 Oct 2026 \d{2}:02 · Word · Alpine share deal$/)
   assert.deepStrictEqual(rows[0].lines, r.entries[0].lines)
   assert.deepStrictEqual(record.verifyLine({ ok: false, text: 'Record changed: line 7.', fingerprint: 'ab12' }), { ok: false, text: '✗ Record changed: line 7. Fingerprint: ab12' })

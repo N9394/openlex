@@ -24,7 +24,7 @@ import i18n from '../i18n'
 import { agentTitle, commandPrefill, engine, needsArgumentCommand } from '../lib/commands'
 import {
   Activity, Basis, LawSource, ModelUse, WINDOW_WORDS, applyEvent, basedOn, checkLine, basisText, clip, dataLine, duration,
-  endActivity, friendly, judgeLine, mark, permission, sourcesNote, startActivity, stopSentence, summaryLine,
+  endActivity, failActivity, friendly, judgeLine, mark, permission, sourcesNote, startActivity, stopSentence, summaryLine,
 } from '../lib/turn'
 import { healthFromStatus, type ModelHealth } from '../lib/modelHealth'
 import { Attachment, attachFile, attachPicked, chipDetail, refusal } from '../lib/attach'
@@ -478,7 +478,7 @@ export default function Research() {
       stopped = !!r?.stopped
     } catch (err) {
       failed = true
-      patch((a) => failLine(a, err))
+      patch((a) => { failLine(a, err); a.act = failActivity(a.act!) })
     }
     flush()
     patch((a) => {
@@ -638,7 +638,7 @@ export default function Research() {
       // A thrown stream error must fail the activity too — otherwise the
       // steps all read done and the summary claims "Done" (F-06).
       const rawMsg = err instanceof Error ? err.message : String(err)
-      patch((a) => { if (!a.error) a.act = applyEvent(a.act!, { type: 'error', message: rawMsg }, Date.now(), modelHealthRef.current); if (!a.error) failLine(a, err); else a.error = a.error || friendly(err, modelHealthRef.current) })
+      patch((a) => { if (!a.error) a.act = applyEvent(a.act!, { type: 'error', message: rawMsg }, Date.now(), modelHealthRef.current); if (!a.error) failLine(a, err); else a.error = a.error || friendly(err, modelHealthRef.current); a.act = failActivity(a.act!) })
     }
     patch((a) => {
       // No findings rendered and no error seen ⇒ the run failed quietly:

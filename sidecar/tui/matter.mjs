@@ -330,7 +330,7 @@ export function Matter({ matterId = null }) {
           return
         }
         flush()
-        if (ev.type === 'error') failed = true
+        if (ev.type === 'error' && !ev.recoverable) failed = true
         patch((a) => { a.act = applyEvent(a.act, ev, at) })
         if (ev.type === 'law') patch((a) => { for (const s of ev.sources || []) if (!a.sources.some((x) => (x.chunk_id && x.chunk_id === s.chunk_id) || (x.source_name === s.source_name && x.section === s.section))) a.sources = [...a.sources, s] })
         else if (ev.type === 'suggestion') patch((a) => { a.suggestions = [...a.suggestions, ev.suggestion] })
