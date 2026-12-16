@@ -79,6 +79,7 @@ let matterId, policy, settings
 test.before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
   settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test' } })
   settings.update({ active: 'openai' })
   policy = require('../src/policy')
