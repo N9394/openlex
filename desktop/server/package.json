@@ -44,7 +44,7 @@
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1",
     "tesseract.js": "^7.0.0",
-    "undici": "^7.16.0",
+    "undici": "^7.30.5",
     "zod": "^3.22.4"
   },
   "devDependencies": {
