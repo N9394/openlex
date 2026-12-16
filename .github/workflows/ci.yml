@@ -5,9 +5,15 @@
 #   - desktop client: build and layout check in headless Chromium
 #   - desktop client UI audit (quick) on macOS and Windows: 24 px targets,
 #     Escape/focus-visible, darwin/win32 platform branches, screenshots
-#   - packaging smoke test: build the CLI tarball and check it (Linux)
+#   - packaging smoke test: build the CLI tarball and check it (Linux, with
+#     the reproducible-build assertion; macOS and Windows build + check only)
 #   - desktop app: build the Linux AppImage (unsigned, not published) and
 #     start the packaged app under Xvfb: its engine and Qdrant must answer
+#   - desktop packaging on macOS and Windows: build the unsigned installer
+#     (dmg+zip / NSIS) and run the packaged-app smoke without a GUI launch
+#     (files, bundled Qdrant, engine /health, ONNX self-test). What CI
+#     cannot prove (signing, a launch on a real machine) is named in
+#     docs/RELEASE-CHECKLIST.md.
 #
 # Tests run offline: every model, API and website they need is faked on
 # 127.0.0.1. Tests that need the real network are skipped unless
@@ -97,6 +103,49 @@ jobs:
           second=$(cut -d' ' -f1 dist/*.tar.gz.sha256)
           echo "first $first"; echo "second $second"
           [ "$first" = "$second" ] || { echo "::error::the CLI tarball is not reproducible"; exit 1; }
+
+  # The same tarball, built and checked on macOS and Windows (bash on
+  # Windows is Git Bash): it must unpack without symlinks and ./openlex
+  # must run there, not only on Linux. No reproducibility assertion here:
+  # macOS ships BSD tar (no sorted entries or fixed mtimes) and Windows'
+  # tar is MSYS GNU tar, so byte equality stays the Ubuntu job's gate
+  # above (and release.yml's, which is what ships).
+  package-xplat:
+    name: package CLI tarball (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: sidecar/package-lock.json
+      - name: Build the tarball
+        shell: bash
+        run: bash scripts/package-cli.sh
+      - name: Check the tarball (unpack, no symlinks, all bin/*.js, ./openlex help)
+        shell: bash
+        run: bash scripts/check-cli-tarball.sh
+      - name: Size (step summary)
+        shell: bash
+        run: |
+          { echo "### CLI tarball (${{ matrix.os }})"; ls -la dist/*.tar.gz; cat dist/*.tar.gz.sha256; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cli-tarball-${{ runner.os }}
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+          if-no-files-found: warn
+          retention-days: 7
 
   # The desktop app's screens: TypeScript build, the client tests (answers
   # load nothing remote, the page's Content-Security-Policy), then a layout check in
@@ -231,6 +280,100 @@ jobs:
         run: xvfb-run -a node scripts/smoke-packaged.js --launch
       - name: Size
         run: ls -la dist/*.AppImage && du -sh dist/linux-unpacked/resources/*
+
+  # Desktop packaging on macOS and Windows, for the runner's own arch:
+  # stage resources, build the unsigned installer (--publish never; the
+  # dmg+zip on macOS, the NSIS setup on Windows), then the packaged-app
+  # smoke without --launch. These are the same commands release.yml runs
+  # on a tag (minus signing), so a green run here means the macOS arm64
+  # (Intel mac-x64 builds on tags only) and Windows installers build from
+  # this commit. Not proven here: a GUI launch on
+  # a real machine, first-open Gatekeeper/SmartScreen, and signed or
+  # notarized builds - see docs/RELEASE-CHECKLIST.md. The installer
+  # itself is not uploaded (the release workflow uploads it on tags);
+  # the evidence artifact is its listing, checksums and update metadata.
+  desktop-xplat:
+    name: package desktop app (${{ matrix.name }}, smoke test)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS arm64, os: macos-latest, target: mac, arch: arm64 }
+          - { name: Windows x64, os: windows-latest, target: win, arch: x64 }
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop/electron
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/electron/package-lock.json
+            desktop/client/package-lock.json
+            sidecar/package-lock.json
+      # Electron, electron-builder and the fetched sidecar binaries, per
+      # platform (each OS's own cache dirs only, so no absent-path
+      # warnings). Key includes fetch-sidecars.js, so new pins mean a
+      # fresh download, as in the Linux job above.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'macOS'
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            desktop/electron/resources/bin
+          key: desktop-${{ matrix.target }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/package-lock.json', 'desktop/electron/scripts/fetch-sidecars.js') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'Windows'
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+            desktop/electron/resources/bin
+          key: desktop-${{ matrix.target }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/package-lock.json', 'desktop/electron/scripts/fetch-sidecars.js') }}
+      - name: Install build tools
+        run: npm ci --no-audit --no-fund
+      - name: Stage UI, engine, Qdrant, llama-server
+        run: node scripts/prepare-resources.js --${{ matrix.target }} --${{ matrix.arch }}
+      - name: Build the installer (unsigned, not published)
+        run: npx electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
+      - name: Smoke test (packaged files, bundled engine, Qdrant, ONNX runtime; no GUI launch)
+        run: node scripts/smoke-packaged.js --arch=${{ matrix.arch }}
+      - name: Installer exists
+        run: |
+          case "${{ matrix.target }}" in
+            mac) ls dist/*.dmg dist/*.zip ;;
+            win) ls dist/*.exe ;;
+          esac
+      # Evidence even on failure (a failed build is when the listing
+      # matters most); every command here is guarded so this step cannot
+      # mask the original failure.
+      - name: Listing and checksums (step summary + evidence file)
+        if: always()
+        run: |
+          {
+            echo "### Desktop installer (${{ matrix.name }})"
+            ls -la dist 2>/dev/null || echo "(no dist/ - the build did not complete)"
+            if ls dist/OpenLex-* >/dev/null 2>&1; then
+              if command -v sha256sum >/dev/null 2>&1; then sha256sum dist/OpenLex-*; else shasum -a 256 dist/OpenLex-*; fi
+            fi
+          } | tee packaging-evidence.txt | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: desktop-smoke-${{ matrix.target }}-${{ matrix.arch }}
+          path: |
+            desktop/electron/packaging-evidence.txt
+            desktop/electron/dist/latest*.yml
+          if-no-files-found: warn
+          retention-days: 7
 
   # The install scripts against the latest published release (CLI) and a
   # fake local release (desktop app), on real Linux, macOS and Windows

@@ -37,7 +37,13 @@ for d in onnxruntime-node onnxruntime-common onnxruntime-web @huggingface/tokeni
   [ ! -e "$ROOT/sidecar/node_modules/$d" ] || fail "sidecar/node_modules/$d in the tarball (the ONNX runtime is for the desktop app only)"
 done
 echo "ok   no ONNX runtime, no tokenizer"
-st=$(cd "$TMP" && LEXVAULT_DATA_DIR="$TMP/data" HOME="$TMP/home" node -e "const s=require('$ROOT/sidecar/src/pii_ner').status(); console.log(JSON.stringify({ available: s.available, reason: s.runtime.reason }))")
+# Windows (Git Bash): the Node processes below are native Windows
+# programs; they need Windows paths (C:/...), not MSYS /tmp/... ones -
+# for the require() and for the env dirs they write to. On Linux/macOS
+# cygpath does not exist and both variables keep their shell values.
+ROOT_NODE="$ROOT"; TMP_NODE="$TMP"
+if command -v cygpath >/dev/null 2>&1; then ROOT_NODE=$(cygpath -m "$ROOT"); TMP_NODE=$(cygpath -m "$TMP"); fi
+st=$(cd "$TMP" && LEXVAULT_DATA_DIR="$TMP_NODE/data" HOME="$TMP_NODE/home" node -e "const s=require('$ROOT_NODE/sidecar/src/pii_ner').status(); console.log(JSON.stringify({ available: s.available, reason: s.runtime.reason }))")
 [ "$st" = '{"available":false,"reason":"not-bundled"}' ] || fail "name finder status in the tarball: $st (expected not available, not bundled)"
 echo "ok   name finder: not available here (needs the desktop app)"
 
@@ -53,7 +59,7 @@ done
 [ -x "$ROOT/openlex" ] || fail "openlex launcher is not executable"
 
 # Run with a throwaway data dir so the check never touches a real install.
-out=$(LEXVAULT_DATA_DIR="$TMP/data" HOME="$TMP/home" "$ROOT/openlex" help 2>&1) || { echo "$out" >&2; fail "./openlex help exited non-zero"; }
+out=$(LEXVAULT_DATA_DIR="$TMP_NODE/data" HOME="$TMP_NODE/home" "$ROOT/openlex" help 2>&1) || { echo "$out" >&2; fail "./openlex help exited non-zero"; }
 echo "$out" | grep -qi 'openlex' || { echo "$out" >&2; fail "./openlex help printed no usage"; }
 echo "ok   ./openlex help runs"
 echo "PASS $TARBALL"
