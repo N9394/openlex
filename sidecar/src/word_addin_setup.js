@@ -67,7 +67,26 @@ function certStatus(home = os.homedir()) {
 }
 
 /** Generate a self-signed localhost cert if absent. Never overwrites existing files. */
-function ensureCert({ home = os.homedir(), openssl = 'openssl' } = {}) {
+/** Find an OpenSSL executable: the passed path/name, else common Git-for-Windows bundled paths on Windows. */
+function resolveOpenssl(openssl = 'openssl', env = process.env, platform = process.platform) {
+  if (openssl && openssl !== 'openssl') return openssl
+  const candidates = [openssl || 'openssl']
+  if (platform === 'win32') {
+    for (const base of [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs')]) {
+      if (base) candidates.push(path.join(base, 'Git', 'usr', 'bin', 'openssl.exe'))
+    }
+  }
+  for (const c of candidates) {
+    try {
+      const r = spawnSync(c, ['version'], { encoding: 'utf8' })
+      if (!r.error && r.status === 0) return c
+    } catch { /* try next */ }
+  }
+  return openssl || 'openssl'
+}
+
+function ensureCert({ home = os.homedir(), openssl = 'openssl', env = process.env, platform = process.platform } = {}) {
+  openssl = resolveOpenssl(openssl, env, platform)
   const p = certPaths(home)
   const st = certStatus(home)
   if (st.present) {
@@ -211,6 +230,7 @@ module.exports = {
   certPaths,
   certStatus,
   ensureCert,
+  resolveOpenssl,
   trustCommand,
   trustCert,
   sideloadTarget,
