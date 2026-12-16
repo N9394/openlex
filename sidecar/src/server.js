@@ -230,6 +230,20 @@ function redactionGate(res, matterId, body) {
   return null
 }
 
+
+function safeSseErrorMessage(err, fallback = 'request failed') {
+  const msg = err && typeof err === 'object' && err.message ? String(err.message) : String(err || '')
+  const m = msg.match(/\bHTTP\s+(\d{3})\b/i)
+  if (m) return `HTTP ${m[1]}`
+  if (/timeout|timed out/i.test(msg)) return 'timeout'
+  if (/ECONNREFUSED/i.test(msg)) return 'connection refused'
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(msg)) return 'dns error'
+  if (/ECONNRESET|EPIPE|socket hang up/i.test(msg)) return 'connection reset'
+  if (/\bENOENT\b/i.test(msg)) return 'not found'
+  if (/\bEACCES\b|permission denied/i.test(msg)) return 'permission denied'
+  if (/^exited \(\d+\)$/.test(msg.trim())) return msg.trim()
+  return fallback
+}
 function sendSse(res, event) {
   // Client disconnected mid-stream (pane closed, Word reloaded): writes to
   // a destroyed socket can raise an 'error' on the response — one unhandled
@@ -287,7 +301,7 @@ async function runPanel(req, res) {
   const panel = require('./panel')
   const matterId = body.matterId || null
   let folderDir
-  try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+  try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
   const question = String(body.question || '').trim()
   // The documents the panel works on: attached (read on this computer) or given as text.
   let docText = typeof body.text === 'string' ? body.text : ''
@@ -297,11 +311,11 @@ async function runPanel(req, res) {
       const att = require('./attachments').combined(body.attachments.filter((x) => typeof x === 'string'))
       docText = att.text
       names = att.names
-    } catch (err) { sendSse(res, { type: 'error', message: `The attached document is no longer available (${err.message}); attach it again.` }); return res.end() }
+    } catch (err) { sendSse(res, { type: 'error', message: `The attached document is no longer available (${safeSseErrorMessage(err)}); attach it again.` }); return res.end() }
   }
   const spec = { mode: body.mode, agents: body.agents, rounds: body.rounds, moderator: body.moderator || null, matterId, docChars: docText.length }
   let est
-  try { est = policy.withMatter(matterId, () => panel.estimate(spec)) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+  try { est = policy.withMatter(matterId, () => panel.estimate(spec)) } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
   if (est.cloudCalls && est.capReached) { sendSse(res, { type: 'panel_estimate', estimate: est }); sendSse(res, { type: 'error', message: `This month's limit for online AI is reached (€${est.spending.total.toFixed(2)} of €${est.spending.cap.toFixed(2)}). Use agents on this computer, or raise the limit.` }); return res.end() }
   if (est.needsConfirm && body.confirmed !== true) { sendSse(res, { type: 'panel_estimate', estimate: est }); sendSse(res, { type: 'done', needsConfirm: true }); return res.end() }
   if (!question) { sendSse(res, { type: 'error', message: 'What should the panel answer? Type the question.' }); return res.end() }
@@ -339,7 +353,7 @@ async function runPanel(req, res) {
     const svc = (lane) => (r.usage[lane]?.services || [])
     rec.finish({ aborted: ac.signal.aborted, extra: { panel: { mode: r.mode, rounds: r.rounds, agents: r.members.map((m) => ({ name: m.name, title: m.title, ...(m.skipped ? { skipped: true } : {}), services: svc(m.lane) })), ...(r.moderator ? { moderator: { title: r.moderator.title, services: svc('moderator') } } : {}) } } })
   } catch (err) {
-    out({ type: 'error', message: err.message })
+    out({ type: 'error', message: safeSseErrorMessage(err) })
     rec.finish({ error: err.message })
   }
   return res.end()
@@ -561,7 +575,7 @@ async function handle(req, res) {
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       let folderDir
-      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
       const ready = await engineReady()
       if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
       const ac = new AbortController()
@@ -582,7 +596,7 @@ async function handle(req, res) {
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
         require('./hooks').run('after_workflow', { workflow: body.type, files: r.files, stats: r.stats, matterId }).catch(() => {})
       } catch (err) {
-        out({ type: 'error', message: err.message })
+        out({ type: 'error', message: safeSseErrorMessage(err) })
         rec.finish({ error: err.message })
       }
       return res.end()
@@ -811,7 +825,7 @@ async function handle(req, res) {
           const plan = planMod.get(body.id)
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
           let folderDir
-          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
           const ready = await engineReady()
           if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
           const ac = new AbortController()
@@ -824,14 +838,14 @@ async function handle(req, res) {
             rec.finish({ aborted: ac.signal.aborted, files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])] })
             if (r.status === 'done' || r.status === 'failed') require('./hooks').run('after_workflow', { workflow: 'plan', files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])].filter(Boolean), stats: { status: r.status, steps: r.steps.length }, matterId: plan.matterId }).catch(() => {})
           } catch (err) {
-            out({ type: 'error', message: err.message })
+            out({ type: 'error', message: safeSseErrorMessage(err) })
             rec.finish({ error: err.message })
           }
           return res.end()
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        if (res.headersSent) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+        if (res.headersSent) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
         return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message })
       }
     }
@@ -958,7 +972,7 @@ async function handle(req, res) {
           const g = grid.get(body.id)
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
           let folderDir
-          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
           const ready = await engineReady()
           if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
           const ac = new AbortController()
@@ -974,14 +988,14 @@ async function handle(req, res) {
             rec.finish({ aborted: ac.signal.aborted })
             require('./hooks').run('after_workflow', { workflow: 'grid', files: [], stats: r.stats, matterId: g.matterId }).catch(() => {})
           } catch (err) {
-            out({ type: 'error', message: err.message })
+            out({ type: 'error', message: safeSseErrorMessage(err) })
             rec.finish({ error: err.message })
           }
           return res.end()
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        if (res.headersSent) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+        if (res.headersSent) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
         return sendJson(res, 400, { error: err.message })
       }
     }
@@ -1182,7 +1196,7 @@ async function handle(req, res) {
         hub.publish('provider-changed', { provider: 'local-server' }, clientOf(req))
         sendSse(res, { type: 'done', model: r.model, active: body.use !== false ? 'local-server' : providerSettings.load().active })
       } catch (err) {
-        if (!ac.signal.aborted) sendSse(res, { type: 'error', message: err.message })
+        if (!ac.signal.aborted) sendSse(res, { type: 'error', message: safeSseErrorMessage(err) })
       }
       return res.end()
     }
@@ -1325,7 +1339,7 @@ async function handle(req, res) {
         llamaState = s
         sendSse(res, { type: 'done', model: variant, llama: s })
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeSseErrorMessage(err) })
       }
       return res.end()
     }
@@ -1346,7 +1360,7 @@ async function handle(req, res) {
         watchdog.check().catch(() => {})
         sendSse(res, { type: 'done', result })
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeSseErrorMessage(err) })
       }
       return res.end()
     }
@@ -1399,7 +1413,7 @@ async function handle(req, res) {
         const path = await updater.download()
         sendSse(res, { type: 'done', artifactPath: path, version: updater.pendingVersion })
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeSseErrorMessage(err) })
       }
       return res.end()
     }
@@ -1412,7 +1426,7 @@ async function handle(req, res) {
         sendSse(res, { type: 'done', version: updater.pendingVersion, backup })
         setTimeout(() => updater.restart(), 1500)
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeSseErrorMessage(err) })
       }
       return res.end()
     }
@@ -1464,7 +1478,7 @@ async function handle(req, res) {
         })
         sendSse(res, { type: 'done', result })
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeSseErrorMessage(err) })
       }
       return res.end()
     }
@@ -1537,7 +1551,7 @@ async function handle(req, res) {
             const r = await policy.withMatter(mid, () => runAction(context, review.clausePrompt({ section: s, position, total: sections.length, opts, checks }), (e) => { if (e.type !== 'done' && e.type !== 'text') sendSse(res, e) }, { signal: ac.signal }))
             for (const sug of r.suggestions) { comments++; sendSse(res, { type: 'suggestion', suggestion: { ...sug, clause: { index: s.index, heading: s.heading || '', position } } }) }
           } catch (err) {
-            sendSse(res, { type: 'error', message: `section ${s.index}: ${err.message}`, clause: { index: s.index, heading: s.heading || '' }, recoverable: true })
+            sendSse(res, { type: 'error', message: `section ${s.index}: ${safeSseErrorMessage(err)}`, clause: { index: s.index, heading: s.heading || '' }, recoverable: true })
             if (err.code === 'CHECK_NEEDED') break
           }
         }
@@ -1604,7 +1618,7 @@ async function handle(req, res) {
       const body = await readBody(req, 20)
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       let folderDir
-      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
       const ready = await engineReady()
       if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
       const ac = new AbortController()
@@ -1614,7 +1628,7 @@ async function handle(req, res) {
       const attachments = Array.isArray(body.attachments) ? body.attachments.filter((x) => typeof x === 'string').slice(0, 20) : []
       const files = Array.isArray(body.files) ? body.files : body.file ? [body.file] : []
       let names = []
-      try { names = [...attachments.map((id) => require('./attachments').meta(id).name), ...files.map((f) => path.basename(String(f)))] } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      try { names = [...attachments.map((id) => require('./attachments').meta(id).name), ...files.map((f) => path.basename(String(f)))] } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
       if (!names.length && !body.text) { sendSse(res, { type: 'error', message: 'Attach a document (or name one of the matter) to analyse.' }); return res.end() }
       const asked = String(body.message || `/analyse ${names.join(', ')}`).slice(0, 2000)
       const rgate = redactionGate(res, matterId, body)
@@ -1645,7 +1659,7 @@ async function handle(req, res) {
         out({ type: 'done', stopped: ac.signal.aborted, files: r.files, stats: r.stats })
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
       } catch (err) {
-        out({ type: 'error', message: err.message })
+        out({ type: 'error', message: safeSseErrorMessage(err) })
         rec.finish({ error: err.message })
       }
       return res.end()
@@ -1700,7 +1714,7 @@ async function handle(req, res) {
           body.files = [...new Set([...(Array.isArray(body.files) ? body.files : []), ...attached.names])]
         } catch (err) {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
-          sendSse(res, { type: 'error', message: `The attached document is no longer available (${err.message}); attach it again.` })
+          sendSse(res, { type: 'error', message: `The attached document is no longer available (${safeSseErrorMessage(err)}); attach it again.` })
           return res.end()
         }
       }
@@ -1711,7 +1725,7 @@ async function handle(req, res) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       // The working folder (folder.js): checked before anything runs.
       let folderDir
-      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
       // Llama may have died since startup (crash, model reload, tunnel
       // flap) — the chat path must recover instead of surfacing raw
       // ECONNREFUSED. ensureLlama probes (fast when a server is up) and
@@ -1749,7 +1763,7 @@ async function handle(req, res) {
           const inv = skillsMod.parseInvocation(body.message)
           if (inv) { skill = inv.skill; body.message = inv.message || `Apply the "${inv.skill.title}" skill to this document.` }
         }
-      } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      } catch (err) { sendSse(res, { type: 'error', message: safeSseErrorMessage(err) }); return res.end() }
       // The redaction check: before anything goes to an online AI, the lawyer saw what is hidden.
       const rgate = redactionGate(res, matterIdFor(body, entry), body)
       if (!rgate) return
@@ -1820,7 +1834,7 @@ async function handle(req, res) {
         rec.finish({ aborted: ac.signal.aborted })
       } catch (err) {
         if (ac.signal.aborted) keep(shown, true)
-        out({ type: 'error', message: err.message })
+        out({ type: 'error', message: safeSseErrorMessage(err) })
         rec.finish({ error: err.message })
       }
       return res.end()
