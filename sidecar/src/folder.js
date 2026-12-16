@@ -64,19 +64,41 @@ function expandHome(p) {
   return s
 }
 
-/** Real path of p even if it does not exist yet (nearest existing ancestor + the rest). */
+/**
+ * Real path of p even if it does not exist yet (nearest existing ancestor + the rest).
+ * Link components are resolved even when their target does not exist yet
+ * (existsSync follows links, so a dangling link would otherwise look like an
+ * ordinary in-folder path — and a write through it would create the target).
+ */
 function realOf(p) {
-  let cur = p
-  const rest = []
-  while (!fs.existsSync(cur)) {
+  let cur = path.resolve(p)
+  let rest = []
+  let hops = 0
+  for (;;) {
+    let st = null
+    try { st = fs.lstatSync(cur) } catch { /* missing: walk up below */ }
+    if (st && !st.isSymbolicLink()) {
+      try { cur = fs.realpathSync(cur) } catch { /* keep */ }
+      break
+    }
+    if (st) {
+      // A link: resolve it by hand and restart from its target, keeping the
+      // not-yet-existing rest below it. Link loops stop after 40 hops; the
+      // file operation itself then fails instead of reaching anywhere.
+      if (++hops > 40) break
+      let target = null
+      try { target = fs.readlinkSync(cur) } catch { /* keep */ }
+      if (target === null) break
+      cur = path.resolve(path.dirname(cur), target, ...rest)
+      rest = []
+      continue
+    }
     const parent = path.dirname(cur)
     if (parent === cur) break
     rest.unshift(path.basename(cur))
     cur = parent
   }
-  let real = cur
-  try { real = fs.realpathSync(cur) } catch { /* keep */ }
-  return path.join(real, ...rest)
+  return path.join(cur, ...rest)
 }
 
 /** "~/Clients/Alpine" (forward slashes: also the form permission rules use). */
@@ -99,6 +121,14 @@ function systemDirs() {
   const common = ['/bin', '/sbin', '/usr', '/etc', '/dev', '/opt', '/boot', '/proc', '/sys', '/lib', '/lib64', '/root', '/snap']
   if (process.platform === 'darwin') return [...common, '/System', '/Library', '/private', '/var', '/cores', '/Applications', path.join(home(), 'Library')]
   return [...common, '/var', '/run', '/srv']
+}
+
+/** systemDirs() with links resolved, cached per distinct list (OS folders do not move mid-process). */
+let sysRealCache = { key: '', dirs: [] }
+function realSystemDirs() {
+  const key = systemDirs().join('\n')
+  if (sysRealCache.key !== key) sysRealCache = { key, dirs: systemDirs().map((d) => realOf(d)) }
+  return sysRealCache.dirs
 }
 
 class FolderError extends Error {}
@@ -148,15 +178,30 @@ const below = (abs, dir, root) => within(abs, dir) && !within(root, dir)
 function protectedReason(abs, rel, { write = false, area, root }) {
   const segs = rel.split(/[\\/]+/).filter(Boolean)
   if (segs.some((s) => s.startsWith('.'))) return 'Hidden files and folders (such as .git) are protected'
-  if (below(abs, dataDir(), root) || below(realOf(abs), realOf(dataDir()), realOf(root))) return 'OpenLex\'s own data folder is protected'
-  for (const s of systemDirs()) if (below(abs, s, root)) return 'System folders are protected'
+  // The same checks on the real place, after resolving links: a link inside
+  // the folder must not smuggle in a hidden file, a system folder or the
+  // firm's configuration under an innocent name. Segments are relative to
+  // the real root, so a folder that itself sits in a hidden place stays usable.
+  const real = realOf(abs)
+  const realRoot = root ? realOf(root) : null
+  const realSegs = realRoot && within(real, realRoot) ? path.relative(realRoot, real).split(/[\\/]+/).filter(Boolean) : []
+  if (realSegs.some((s) => s.startsWith('.'))) return 'Hidden files and folders (such as .git) are protected'
+  if (below(abs, dataDir(), root) || (realRoot && below(real, realOf(dataDir()), realRoot))) return 'OpenLex\'s own data folder is protected'
+  const sysDirs = systemDirs()
+  const sysReals = realSystemDirs()
+  for (let i = 0; i < sysDirs.length; i++) if (below(abs, sysDirs[i], root) || (realRoot && below(real, sysReals[i], realRoot))) return 'System folders are protected'
   if (write) {
     const base = wsBase()
     if (within(abs, base)) {
       const wrel = path.relative(base, abs).replace(/\\/g, '/')
       if (/^(openlex\.json$|skills(\/|$)|playbooks(\/|$))/i.test(wrel)) return `${wrel} is the firm's configuration and is protected (it cannot be changed by OpenLex)`
     }
-    if (area === 'folder' && /^openlex\.json$/i.test(path.basename(abs))) return 'openlex.json is configuration: protected, OpenLex cannot change it'
+    const realBase = realOf(base)
+    if (realRoot && within(real, realBase)) {
+      const wrel = path.relative(realBase, real).replace(/\\/g, '/')
+      if (/^(openlex\.json$|skills(\/|$)|playbooks(\/|$))/i.test(wrel)) return `${wrel} is the firm's configuration and is protected (it cannot be changed by OpenLex)`
+    }
+    if (area === 'folder' && (/^openlex\.json$/i.test(path.basename(abs)) || /^openlex\.json$/i.test(path.basename(real)))) return 'openlex.json is configuration: protected, OpenLex cannot change it'
   }
   return null
 }
