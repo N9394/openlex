@@ -109,6 +109,9 @@ contextBridge.exposeInMainWorld('lexvault', {
   setNotificationsEnabled: (on) => ipcRenderer.invoke('lexvault:setNotificationsEnabled', !!on),
   getNotificationsEnabled: () => ipcRenderer.invoke('lexvault:getNotificationsEnabled'),
 
+  // Keep the Windows title-bar overlay in step with the active theme.
+  setTitleBarTheme: (opts) => ipcRenderer.invoke('lexvault:setTitleBarTheme', opts || {}),
+
   // Clipboard bridge — Electron's clipboard module works in all contexts
   // (including ones where navigator.clipboard.writeText fails). Used as a
   // fallback for the Copy button in Research / Investigate / Workshop.

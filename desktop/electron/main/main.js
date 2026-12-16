@@ -404,7 +404,7 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
-    minWidth: 900,
+    minWidth: 800,
     minHeight: 600,
     backgroundColor: '#0f0a07',
     title: 'OpenLex',
@@ -507,6 +507,18 @@ function registerIpc(license) {
     downloadsDir: () => app.getPath('downloads'),
     getWindow: () => mainWindow || BrowserWindow.getFocusedWindow(),
   }))
+
+  // Keep the Windows title-bar overlay legible when the user switches theme.
+  ipcMain.handle('lexvault:setTitleBarTheme', (_e, opts = {}) => {
+    if (process.platform === 'darwin' || !mainWindow) return { ok: false }
+    try {
+      const dark = !!opts.dark
+      mainWindow.setTitleBarOverlay(dark
+        ? { color: '#0f0a07', symbolColor: '#d4a574', height: 32 }
+        : { color: '#f5f0e8', symbolColor: '#5c3a1e', height: 32 })
+      return { ok: true }
+    } catch (err) { return { ok: false, error: err.message } }
+  })
 
   // Clipboard via Electron's clipboard module — works regardless of
   // secure-context state or contextIsolation. The Research / Investigate /
