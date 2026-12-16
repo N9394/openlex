@@ -398,10 +398,11 @@ async function handle(req, res) {
   // Changing anything needs the hub token (~/.lexvault/run/hub.token, 0600,
   // same OS user) unless the request comes from a pane in the browser.
   // Reads (GET) stay open to local programs; the panes and the desktop app
-  // (hub-client.js sends the token) are unaffected. The two GETs that do
-  // work instead of only reading — a recall summary (runs the model) and
-  // the decide-config keychain lookup (spawns a helper) — gate themselves
-  // the same way at their routes below.
+  // (hub-client.js sends the token) are unaffected. The GETs that do
+  // work instead of only reading — a recall summary (runs the model), the
+  // decide-config keychain lookup (spawns a helper) and /api/status
+  // (keychain spawn + network probes) — gate themselves the same way at
+  // their routes below.
   if (req.method === 'POST' && p.startsWith('/api/') && !isPaneRequest(req) && !hub.tokenOk(req)) {
     return sendJson(res, 401, { error: 'hub token required' })
   }
@@ -432,9 +433,15 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/api/status') {
-      const llm = await llmPing()
-      const qd = await qdrantPing()
-      const embHealth = await embeddings.appHealth()
+      // Item133: an open read must not fan out work for unauthenticated
+      // callers — no keychain spawn behind the key-presence check and no
+      // live qdrant/embeddings probes; env/cache and last-known answers
+      // instead (llamaState/qdrantState). Pane and hub-token requests get
+      // the live probes, like the decide-config self-gate. Reads stay open.
+      const authed = isPaneRequest(req) || hub.tokenOk(req)
+      const llm = authed ? await llmPing() : await llmPing({ noSpawn: true, localOk: llamaState.ok })
+      const qd = authed ? await qdrantPing() : qdrantState.ok
+      const embHealth = authed ? await embeddings.appHealth() : { ok: false }
       return sendJson(res, 200, {
         model: { loaded: llm.ok, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: activeProvider().id, local: !!activeProvider().local, region: activeProvider().region || null, display: describeProvider.label({ ...activeProvider(), model: activeProvider().model || activeProvider().defaultModel || null }, { localModel: localModels.currentName() }) },
         llamaState,
