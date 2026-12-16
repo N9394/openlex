@@ -32,17 +32,22 @@ function tighten(file) {
   } catch { /* raced away; the next write recreates it 0600 */ }
 }
 
+/** fs options with the owner-only mode added (a bare encoding string is allowed). */
+function privateOptions(options, mode) {
+  return typeof options === 'string' ? { encoding: options, mode } : { ...options, mode }
+}
+
 /** writeFileSync for a client-bearing file: parent 0700, file 0600. */
 function writeFileSync(file, data, options = {}) {
   mkdirSync(path.dirname(file))
-  fs.writeFileSync(file, data, { ...options, mode: FILE_MODE })
+  fs.writeFileSync(file, data, privateOptions(options, FILE_MODE))
   tighten(file)
 }
 
 /** appendFileSync for a client-bearing log: parent 0700, file 0600. */
 function appendFileSync(file, data, options = {}) {
   mkdirSync(path.dirname(file))
-  fs.appendFileSync(file, data, { ...options, mode: FILE_MODE })
+  fs.appendFileSync(file, data, privateOptions(options, FILE_MODE))
   tighten(file)
 }
 

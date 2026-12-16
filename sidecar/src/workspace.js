@@ -9,6 +9,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const os = require('os')
 const path = require('path')
 
@@ -89,13 +90,14 @@ function keepVersion(p) {
     const rel = path.relative(baseDir, p)
     if (rel.startsWith('.openlex')) return null
     const dir = historyDirFor(p)
-    fs.mkdirSync(dir, { recursive: true })
+    pf.mkdirSync(dir)
     // Two saves within the same millisecond must not overwrite each other's
     // copy: add -001, -002 … (sorts after the plain name, so order is kept).
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     let copy = path.join(dir, stamp)
     for (let n = 1; fs.existsSync(copy); n++) copy = path.join(dir, `${stamp}-${String(n).padStart(3, '0')}`)
     fs.copyFileSync(p, copy, fs.constants.COPYFILE_EXCL)
+    fs.chmodSync(copy, 0o600) // the kept version holds the same client text
     const versions = fs.readdirSync(dir).sort()
     for (const old of versions.slice(0, Math.max(0, versions.length - HISTORY_KEEP))) fs.unlinkSync(path.join(dir, old))
     return copy
@@ -127,25 +129,22 @@ function matterFolder(matter) {
 
 function writeFile(relPath, content) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
-  keepVersion(p)
-  fs.writeFileSync(p, String(content ?? ''), 'utf8')
+  keepVersion(p) // before the directory is tightened: it reads the old file
+  pf.writeFileSync(p, String(content ?? ''), 'utf8')
   return p
 }
 
 function writeFileBinary(relPath, buffer) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
   keepVersion(p)
-  fs.writeFileSync(p, Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'latin1'))
+  pf.writeFileSync(p, Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'latin1'))
   return p
 }
 
 function appendFile(relPath, content) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
   keepVersion(p)
-  fs.appendFileSync(p, String(content ?? ''), 'utf8')
+  pf.appendFileSync(p, String(content ?? ''), 'utf8')
   return p
 }
 
