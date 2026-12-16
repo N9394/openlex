@@ -527,6 +527,10 @@ async function processDocumentAsync(documentId, filepath, uploadJurisdictions = 
             errorMessage = 'Document analysis failed after multiple attempts. Please try again later.';
             errorCode = 'LLM_RETRY_EXHAUSTED';
         }
+        else if (error && docParser_1.PARSE_CODES && docParser_1.PARSE_CODES.includes(error.code)) {
+            errorMessage = error.message;
+            errorCode = error.code;
+        }
         else if (error instanceof llmAdapter_1.LLMError) {
             errorMessage = `AI analysis error: ${error.message}`;
             errorCode = error.code;
@@ -734,6 +738,10 @@ async function* streamDocumentAnalysis(documentId, filepath, userId) {
         else if (error instanceof llmAdapter_1.LLMRetryExhaustedError) {
             errorMessage = 'Document analysis failed after multiple attempts. Please try again later.';
             errorCode = 'LLM_RETRY_EXHAUSTED';
+        }
+        else if (error && docParser_1.PARSE_CODES && docParser_1.PARSE_CODES.includes(error.code)) {
+            errorMessage = error.message;
+            errorCode = error.code;
         }
         else if (error instanceof llmAdapter_1.LLMError) {
             errorMessage = `AI analysis error: ${error.message}`;
