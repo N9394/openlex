@@ -185,9 +185,8 @@ function parseCsv(text) {
  */
 function seedFromFile(id, csvPath, opts = {}, by) {
   const ws = require('./workspace')
-  const abs = path.isAbsolute(csvPath) ? csvPath : ws.resolve(csvPath)
-  const base = ws.resolve('')
-  if (abs !== base && !abs.startsWith(base + path.sep)) throw new Error('the file must be inside the OpenLex workspace')
+  let abs
+  try { abs = ws.resolve(String(csvPath)) } catch { throw new Error('the file must be inside the OpenLex workspace') }
   const [header, ...rows] = parseCsv(fs.readFileSync(abs, 'utf8'))
   const h = (header || []).map((x) => x.trim().toLowerCase())
   const col = (r, name) => r[h.indexOf(name)] ?? ''
