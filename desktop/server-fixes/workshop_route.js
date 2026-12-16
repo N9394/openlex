@@ -10,7 +10,7 @@ const promises_1 = __importDefault(require("fs/promises"));
 const crypto_1 = __importDefault(require("crypto"));
 const docx = require("docx");
 const PDFDocument = require("pdfkit");
-const { parseDocument } = require("../services/docParser");
+const { parseDocument, PARSE_CODES } = require("../services/docParser");
 const auth_1 = require("../middleware/auth");
 const { undici } = (() => { try { return { undici: require("undici") }; } catch { return { undici: null }; } })();
 
@@ -188,6 +188,11 @@ router.post('/upload', auth_1.authenticateToken, upload.single('file'), async (r
         res.json({ sessionId: session.id, filename: session.filename, text: session.text, charCount: text.length });
     } catch (err) {
         console.error('[WORKSHOP] Upload error:', err);
+        if (req.file) promises_1.default.unlink(req.file.path).catch(() => {});
+        const code = err && err.code;
+        if (code && PARSE_CODES && PARSE_CODES.includes(code)) {
+            return res.status(400).json({ error: 'Document parse failed', code, message: err.message });
+        }
         res.status(500).json({ error: 'Failed to parse document' });
     }
 });

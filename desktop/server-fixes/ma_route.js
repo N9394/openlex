@@ -465,7 +465,8 @@ router.post('/deals/:id/documents', auth_1.authenticateToken, (req, res, next) =
                 results.push({
                     filename: file.originalname,
                     status: 'failed',
-                    error: error.message
+                    error: error.message,
+                    ...(error && typeof error.code === 'string' ? { code: error.code } : {}),
                 });
             }
         }
