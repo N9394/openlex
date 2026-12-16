@@ -50,7 +50,7 @@ after(() => {
 })
 
 describe('connectors/http request', () => {
-  it('sends UA + caller headers, default redirect follow, and an abort signal', async () => {
+  it('sends UA + caller headers, follows redirects by hand (fetch sees manual), and an abort signal', async () => {
     installFetch(async () => fakeRes({ body: 'ok' }))
     const res = await request('https://example.test/x', { method: 'POST', body: 'B', headers: { Authorization: 'Bearer T' } })
     assert.equal(res.ok, true)
@@ -60,7 +60,7 @@ describe('connectors/http request', () => {
     assert.equal(opts.body, 'B')
     assert.equal(opts.headers['User-Agent'], UA)
     assert.equal(opts.headers.Authorization, 'Bearer T')
-    assert.equal(opts.redirect, 'follow')
+    assert.equal(opts.redirect, 'manual')
     assert.ok(opts.signal instanceof AbortSignal)
   })
 
@@ -104,7 +104,7 @@ describe('connectors/http request', () => {
   })
 
   it('getJson sends Accept: application/json, keeps caller headers, and rejects non-JSON as bad', async () => {
-    installFetch(async () => fakeRes({ jsonVal: { a: 1 } }))
+    installFetch(async () => fakeRes({ body: JSON.stringify({ a: 1 }) }))
     const v = await getJson('https://example.test/j', { headers: { Authorization: 'Bearer T' }, label: 'The register' })
     assert.deepEqual(v, { a: 1 })
     assert.equal(calls[0].opts.headers.Accept, 'application/json')
@@ -265,5 +265,157 @@ describe('mcp_http McpSession', () => {
     installFetch(rpcFetch({ ping: { ok: true } }, { contentType: 'text/event-stream' }))
     const s = new McpSession({ url: 'https://example.test/mcp', label: 'The source' })
     assert.deepEqual(await s.send('ping', {}), { ok: true })
+  })
+})
+
+describe('item 229: connector fetch guard (redirect revalidation, max-bytes, MCP URL)', () => {
+  const redirectTo = (location, status = 302) => async () => fakeRes({ ok: false, status, headers: { location } })
+
+  it('refuses a redirect to a loopback/private/metadata host and never fetches it', async () => {
+    for (const target of ['http://127.0.0.1:9999/secret', 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.5/x', 'http://[::1]/x', 'http://metadata.google.com/computeMetadata/v1/', 'http://llm.local/x', 'ftp://example.test/x']) {
+      installFetch(redirectTo(target))
+      await assert.rejects(
+        getText('https://example.test/start', { label: 'The register' }),
+        (e) => e instanceof SourceError && e.code === 'bad' && /will not follow|inside this computer/.test(e.message),
+        target,
+      )
+      assert.equal(calls.length, 1, `${target} must not be fetched`)
+    }
+  })
+
+  it('refuses a private literal initial URL before any fetch', async () => {
+    for (const url of ['http://127.0.0.1:9999/v1', 'http://169.254.169.254/', 'http://[::ffff:127.0.0.1]/', 'http://192.168.1.1/', 'http://localhost:11434/', 'https://user:pass@8.8.8.8/v1', 'file:///etc/passwd']) {
+      installFetch(async () => fakeRes({ body: 'must not be read' }))
+      await assert.rejects(request(url, { label: 'The register' }), (e) => e instanceof SourceError && e.code === 'bad', url)
+      assert.equal(calls.length, 0, `${url} must not be fetched`)
+    }
+  })
+
+  it('follows a same-origin redirect and strips credentials on a cross-origin hop', async () => {
+    installFetch(async (url) => (String(url).endsWith('/start')
+      ? fakeRes({ ok: false, status: 302, headers: { location: '/next' } })
+      : fakeRes({ body: 'landed' })))
+    assert.equal(await getText('https://example.test/start', { headers: { Authorization: 'Bearer T' } }), 'landed')
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].opts.headers.Authorization, 'Bearer T', 'same-origin keeps the header')
+
+    installFetch(async (url) => (String(url).includes('example.test')
+      ? fakeRes({ ok: false, status: 302, headers: { location: 'https://other.test/final' } })
+      : fakeRes({ body: 'elsewhere' })))
+    assert.equal(await getText('https://example.test/start', { headers: { Authorization: 'Bearer T', 'X-Api-Key': 'k' } }), 'elsewhere')
+    assert.equal(calls[1].opts.headers.Authorization, undefined, 'cross-origin strips Authorization')
+    assert.equal(calls[1].opts.headers['X-Api-Key'], undefined, 'cross-origin strips X-Api-Key')
+  })
+
+  it('303 turns POST into a bodyless GET; 307 preserves method and body; loops stop at 5', async () => {
+    installFetch(async (url) => (String(url).endsWith('/start')
+      ? fakeRes({ ok: false, status: 303, headers: { location: '/final' } })
+      : fakeRes({ body: 'done' })))
+    await request('https://example.test/start', { method: 'POST', body: 'B' })
+    assert.equal(calls.at(-1).opts.method, 'GET')
+    assert.equal(calls.at(-1).opts.body, undefined)
+
+    installFetch(async (url) => (String(url).endsWith('/start')
+      ? fakeRes({ ok: false, status: 307, headers: { location: '/final' } })
+      : fakeRes({ body: 'done' })))
+    await request('https://example.test/start', { method: 'POST', body: 'B' })
+    assert.equal(calls.at(-1).opts.method, 'POST')
+    assert.equal(calls.at(-1).opts.body, 'B')
+
+    installFetch(redirectTo('https://example.test/loop'))
+    await assert.rejects(getText('https://example.test/loop', { label: 'The register' }), (e) => e.code === 'bad' && /too many redirects/.test(e.message))
+    assert.equal(calls.length, 6, 'initial fetch plus 5 follows, then refusal')
+  })
+
+  it('enforces maxBytes: content-length, streamed bodies, stub text bodies, and getJson', async () => {
+    installFetch(async () => fakeRes({ body: 'x'.repeat(3000), headers: { 'content-length': '3000' } }))
+    await assert.rejects(getText('https://example.test/big', { label: 'The register', maxBytes: 1024 }), (e) => e.code === 'bad' && /too large/.test(e.message))
+
+    installFetch(async () => new Response('x'.repeat(3000)))
+    await assert.rejects(getText('https://example.test/big', { label: 'The register', maxBytes: 1024 }), (e) => e.code === 'bad' && /too large/.test(e.message))
+
+    installFetch(async () => fakeRes({ body: 'x'.repeat(3000) }))
+    await assert.rejects(getJson('https://example.test/big', { label: 'The register', maxBytes: 1024 }), (e) => e.code === 'bad' && /too large/.test(e.message))
+
+    installFetch(async () => new Response('small'))
+    assert.equal(await getText('https://example.test/small', { maxBytes: 1024 }), 'small')
+    assert.equal(http.DEFAULT_MAX_BYTES, 10 * 1024 * 1024)
+  })
+
+  it('the test seam relaxes only the literal-private rule, never scheme/userinfo', async () => {
+    try {
+      http._setAllowPrivateForTest(true)
+      installFetch(async () => fakeRes({ body: 'fake' }))
+      assert.equal(await getText('http://127.0.0.1:9999/fake'), 'fake')
+      await assert.rejects(request('https://user@8.8.8.8/v1'), (e) => e.code === 'bad' && /user name/.test(e.message))
+      await assert.rejects(request('ftp://8.8.8.8/v1'), (e) => e.code === 'bad')
+    } finally { http._setAllowPrivateForTest(false) }
+    installFetch(async () => fakeRes({ body: 'fake' }))
+    await assert.rejects(getText('http://127.0.0.1:9999/fake'), (e) => e.code === 'bad')
+  })
+
+  it('McpSession refuses a bad URL at construction and at send, before any Bearer is sent', async () => {
+    installFetch(rpcFetch({ ping: {} }))
+    for (const url of ['http://127.0.0.1:9999/mcp', 'http://169.254.169.254/mcp', 'ftp://example.test/mcp', 'https://user@example.test/mcp', 'not a url']) {
+      assert.throws(() => new McpSession({ url, label: 'The source', token: 'sekret' }), (e) => e instanceof SourceError && e.code === 'bad', url)
+    }
+    assert.equal(calls.length, 0, 'no fetch (and no Bearer) for a refused URL')
+    const s = new McpSession({ url: 'https://example.test/mcp', label: 'The source', token: 'sekret' })
+    s.url = 'http://127.0.0.1:9999/mcp'
+    await assert.rejects(s.send('ping', {}), (e) => e.code === 'bad')
+    assert.equal(calls.length, 0, 'mutated URL is refused at send time, before the token header')
+  })
+})
+
+describe('item 229 review fixes: arrayBuffer cap, loopback aliases, redirect edges', () => {
+  it('caps arrayBuffer() readers (the PDF/ZIP callers) and lets BINARY_MAX_BYTES through', async () => {
+    installFetch(async () => new Response('x'.repeat(3000)))
+    const res = await request('https://example.test/pdf', { label: 'The register', maxBytes: 1024 })
+    await assert.rejects(res.arrayBuffer(), (e) => e.code === 'bad' && /too large/.test(e.message))
+
+    installFetch(async () => new Response('x'.repeat(3000)))
+    const big = await request('https://example.test/pdf', { maxBytes: http.BINARY_MAX_BYTES })
+    assert.equal((await big.arrayBuffer()).byteLength, 3000)
+    assert.equal(http.BINARY_MAX_BYTES, 100 * 1024 * 1024)
+
+    installFetch(async () => fakeRes({ body: 'x'.repeat(3000) }))
+    const stub = await request('https://example.test/pdf', { label: 'The register', maxBytes: 1024 })
+    await assert.rejects(stub.arrayBuffer(), (e) => e.code === 'bad' && /too large/.test(e.message))
+  })
+
+  it('refuses stock loopback host aliases and empty userinfo before any fetch', async () => {
+    for (const url of ['http://ip6-loopback:9999/admin', 'http://ip6-localhost:9999/', 'http://localhost.localdomain:9999/', 'http://broadcasthost/', 'https://@8.8.8.8/v1', 'https://:@8.8.8.8/v1']) {
+      installFetch(async () => fakeRes({ body: 'must not be read' }))
+      await assert.rejects(request(url, { label: 'The register' }), (e) => e.code === 'bad', url)
+      assert.equal(calls.length, 0, `${url} must not be fetched`)
+    }
+  })
+
+  it('does not follow non-redirect 3xx, keeps HEAD on 303, and never echoes a bad Location', async () => {
+    installFetch(async () => fakeRes({ ok: false, status: 304, headers: { location: 'http://127.0.0.1:9999/x' } }))
+    await assert.rejects(request('https://example.test/x', { label: 'The register' }), (e) => e.code === 'bad' && /HTTP 304/.test(e.message))
+    assert.equal(calls.length, 1)
+
+    installFetch(async (url) => (String(url).endsWith('/start')
+      ? fakeRes({ ok: false, status: 303, headers: { location: '/final' } })
+      : fakeRes({ body: '' })))
+    await request('https://example.test/start', { method: 'HEAD' })
+    assert.equal(calls.at(-1).opts.method, 'HEAD')
+
+    installFetch(async () => fakeRes({ ok: false, status: 302, headers: { location: 'http://user:hunter2@[::1/bad' } }))
+    await assert.rejects(request('https://example.test/x', { label: 'The register' }), (e) => e.code === 'bad' && !e.message.includes('hunter2'))
+  })
+
+  it('strips session/api-access headers cross-origin; an invalid maxBytes falls back to the default cap', async () => {
+    installFetch(async (url) => (String(url).includes('example.test')
+      ? fakeRes({ ok: false, status: 302, headers: { location: 'https://other.test/final' } })
+      : fakeRes({ body: 'elsewhere' })))
+    await getText('https://example.test/start', { headers: { 'Mcp-Session-Id': 'sid', 'esel-api-access-key': 'CZKEY', 'X-Other': 'kept' } })
+    assert.equal(calls[1].opts.headers['Mcp-Session-Id'], undefined)
+    assert.equal(calls[1].opts.headers['esel-api-access-key'], undefined)
+    assert.equal(calls[1].opts.headers['X-Other'], 'kept')
+
+    installFetch(async () => fakeRes({ body: 'small', headers: { 'content-length': String(11 * 1024 * 1024) } }))
+    await assert.rejects(request('https://example.test/x', { label: 'The register', maxBytes: 0 }), (e) => e.code === 'bad' && /too large/.test(e.message))
   })
 })

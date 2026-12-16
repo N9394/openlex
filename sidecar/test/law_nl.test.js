@@ -15,6 +15,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const http = require('http')
+require('../src/connectors/http')._setAllowPrivateForTest(true) // fake law source on 127.0.0.1 (item 229 seam)
 
 const NET = process.env.OPENLEX_TEST_NETWORK === '1'
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-law-nl-'))

@@ -16,7 +16,7 @@
  * a third of a second apart.
  */
 
-const { getJson, request, htmlToText, strip, SourceError } = require('./http')
+const { getJson, request, htmlToText, strip, SourceError, BINARY_MAX_BYTES } = require('./http')
 const { sliceSection } = require('./text')
 const { paced } = require('./pace')
 
@@ -89,7 +89,7 @@ function rank(items, limit) {
 
 /** A consolidated or published PDF as plain text, without the page furniture. */
 async function pdfToText(url) {
-  const res = await fetchRaw(url, { headers: { Accept: '*/*' } })
+  const res = await fetchRaw(url, { headers: { Accept: '*/*' }, maxBytes: BINARY_MAX_BYTES })
   const buf = Buffer.from(await res.arrayBuffer())
   let text
   try { text = await require('../pdf_text').pdfText(buf, { ocr: false }) } catch (err) {

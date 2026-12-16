@@ -11,7 +11,7 @@
  *   const text = resultText(await s.call('search_decisions', { query }))
  */
 
-const { request, SourceError } = require('./http')
+const { request, SourceError, assertConnectorUrl } = require('./http')
 
 const PROTOCOL = '2025-06-18'
 
@@ -48,18 +48,26 @@ const defaultError = (label) => (e) => {
 
 class McpSession {
   /**
-   * @param {{ url: string, label: string, token?: string, headers?: object, timeoutMs?: number, onError?: (rpcError) => Error }} o
+   * @param {{ url: string, label: string, token?: string, headers?: object, timeoutMs?: number, maxBytes?: number, onError?: (rpcError) => Error }} o
    */
-  constructor({ url, label, token = null, headers = {}, timeoutMs = 45000, onError = null }) {
-    Object.assign(this, { url, label, token, headers, timeoutMs, sid: null, next: 1, onError: onError || defaultError(label) })
+  constructor({ url, label, token = null, headers = {}, timeoutMs = 45000, maxBytes = undefined, onError = null }) {
+    // The URL is checked before any token can be attached to a call
+    // (item 168 G2): http(s) public host, no userinfo — the same rules
+    // connectors/http applies to every fetch, stated here so a bad
+    // address fails at construction, not after a credential is sent.
+    assertConnectorUrl(url, label)
+    Object.assign(this, { url, label, token, headers, timeoutMs, maxBytes, sid: null, next: 1, onError: onError || defaultError(label) })
   }
 
   async send(method, params, notify = false) {
+    // Re-checked at send time (the URL may have been reassigned) and
+    // always before the Bearer header below is built.
+    assertConnectorUrl(this.url, this.label)
     const id = notify ? undefined : this.next++
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': PROTOCOL, ...this.headers }
     if (this.token) headers.Authorization = `Bearer ${this.token}`
     if (this.sid) headers['Mcp-Session-Id'] = this.sid
-    const res = await request(this.url, { label: this.label, method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...(notify ? {} : { id }), method, ...(params ? { params } : {}) }), timeoutMs: this.timeoutMs })
+    const res = await request(this.url, { label: this.label, method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...(notify ? {} : { id }), method, ...(params ? { params } : {}) }), timeoutMs: this.timeoutMs, maxBytes: this.maxBytes })
     const sid = res.headers.get('mcp-session-id')
     if (sid) this.sid = sid
     if (notify) return null
