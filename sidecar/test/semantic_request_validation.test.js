@@ -87,9 +87,16 @@ test.before(async () => {
   }
 })
 
-test.after(() => {
-  if (child) child.kill('SIGTERM')
-  fs.rmSync(DATA, { recursive: true, force: true })
+test.after(async () => {
+  if (child && child.exitCode === null) {
+    const exited = new Promise((resolve) => child.once('exit', resolve))
+    child.kill('SIGTERM')
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10000))])
+    if (child.exitCode === null) child.kill('SIGKILL')
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000))])
+  }
+  // Windows keeps the SQLite handles briefly after the process exits: retry.
+  fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 
 function assertRefusedBeforeDispatch(r, field, label) {
