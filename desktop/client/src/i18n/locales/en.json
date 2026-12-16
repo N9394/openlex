@@ -1808,7 +1808,9 @@
     "diagnostics": "Diagnostics",
     "diagIntro": "The technical state of this computer's OpenLex parts. Support may ask you for it.",
     "troubleshooting": "Troubleshooting guide",
-    "diagAppOnly": "Diagnostics are part of the desktop app."
+    "diagAppOnly": "Diagnostics are part of the desktop app.",
+    "cli": "Command line",
+    "cliText": "On Windows the installer adds openlex to your PATH (open a new terminal window after installing). Type openlex status to see whether your AI model is ready, openlex test to check it, and openlex ask \"...\" to ask a question. No separate Node.js installation is needed."
   },
   "diag": {
     "title": "Dependencies",
