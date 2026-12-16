@@ -50,7 +50,7 @@ router.post('/signup', async (req, res, next) => {
     }
     catch (error) {
         if (error instanceof zod_1.z.ZodError) {
-            return res.status(400).json({ error: error.errors[0].message });
+            return res.status(400).json({ error: error.issues?.[0]?.message ?? 'Invalid request' });
         }
         next(error);
     }
