@@ -208,7 +208,10 @@ async function callTool(qualified, args) {
     return { output: r.isError ? `MCP TOOL ERROR: ${out}` : out }
   } catch (err) {
     policy.audit({ provider: descriptor.id, model: t.name, matter, call: 'mcp', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
-    return { output: `MCP ERROR (${t.server}): ${err.message}` }
+    const msg = String(err && err.message || '')
+    const label = (/ECONNREFUSED|ENOTFOUND|fetch failed|EAI_AGAIN|ETIMEDOUT|ECONNRESET|socket hang up/i.test(msg)) ? 'network unavailable'
+      : (Number.isFinite(err && err.status) ? `HTTP ${err.status}` : ((err && typeof err.code === 'string' && /^[A-Z0-9_]{2,32}$/.test(err.code)) ? err.code : ((err && err.name && err.name !== 'Error') ? String(err.name) : 'request failed')))
+    return { output: `MCP ERROR (${t.server}): ${label}` }
   }
 }
 
