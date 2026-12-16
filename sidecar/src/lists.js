@@ -17,6 +17,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
@@ -31,9 +32,9 @@ const newId = () => crypto.randomBytes(5).toString('hex')
 const whoami = () => { try { return os.userInfo().username } catch { return 'user' } }
 
 function save(list) {
-  fs.mkdirSync(LIST_DIR, { recursive: true, mode: 0o700 })
+  pf.mkdirSync(LIST_DIR)
   list.updatedAt = new Date().toISOString()
-  fs.writeFileSync(file(list.id) + '.tmp', JSON.stringify(list, null, 1), { mode: 0o600 })
+  pf.writeFileSync(file(list.id) + '.tmp', JSON.stringify(list, null, 1))
   fs.renameSync(file(list.id) + '.tmp', file(list.id))
   return list
 }

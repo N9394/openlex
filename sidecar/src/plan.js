@@ -27,6 +27,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -39,9 +40,9 @@ const MAX_STEPS = 12
 // ── storage ──────────────────────────────────────────────────────────────
 const file = (id) => path.join(PLAN_DIR, `${String(id).replace(/[^\w-]/g, '')}.json`)
 function save(plan) {
-  fs.mkdirSync(PLAN_DIR, { recursive: true, mode: 0o700 })
+  pf.mkdirSync(PLAN_DIR)
   plan.updatedAt = new Date().toISOString()
-  fs.writeFileSync(file(plan.id) + '.tmp', JSON.stringify(plan, null, 1), { mode: 0o600 })
+  pf.writeFileSync(file(plan.id) + '.tmp', JSON.stringify(plan, null, 1))
   fs.renameSync(file(plan.id) + '.tmp', file(plan.id))
   return plan
 }

@@ -25,6 +25,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const { DATA_DIR } = require('./config')
 
@@ -92,7 +93,7 @@ class Session {
    */
   append(userMessage, assistantText, meta = {}) {
     try {
-      fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 })
+      pf.mkdirSync(path.dirname(this.path))
       const base = { at: new Date().toISOString(), ...(meta.client ? { client: str(meta.client, 20) } : {}), ...(meta.matterId ? { matterId: str(meta.matterId, 80) } : {}) }
       const sources = compactSources(meta.sources)
       const data = compactData(meta.data)
@@ -114,7 +115,7 @@ class Session {
           ...(Array.isArray(meta.results) && meta.results.length ? { results: meta.results.slice(0, 20).map((r) => ({ kind: str(r.kind, 20), id: str(r.id, 60), name: str(r.name, 200) })) } : {}),
         },
       ]
-      fs.appendFileSync(this.path, entry.map((m) => JSON.stringify(m)).join('\n') + '\n', { encoding: 'utf8', mode: 0o600 })
+      pf.appendFileSync(this.path, entry.map((m) => JSON.stringify(m)).join('\n') + '\n', { encoding: 'utf8' })
       this.trim()
     } catch { /* persistence is best-effort */ }
   }
@@ -125,7 +126,7 @@ class Session {
       const all = this.history()
       const keep = all.slice(-MAX_KEEP * 2)
       if (keep.length === all.length) return
-      fs.writeFileSync(this.path, keep.map((m) => JSON.stringify(m)).join('\n') + '\n', { encoding: 'utf8', mode: 0o600 })
+      pf.writeFileSync(this.path, keep.map((m) => JSON.stringify(m)).join('\n') + '\n', { encoding: 'utf8' })
     } catch { /* best-effort */ }
   }
 

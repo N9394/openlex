@@ -31,6 +31,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -72,7 +73,7 @@ const DEAL_WORDS = { share: 'share_purchase', shares: 'share_purchase', spa: 'sh
 
 const str = (v, max = 600) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : typeof v === 'number' ? String(v) : '')
 const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [])
-const save = (dir, id, obj) => { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj), { mode: 0o600 }) }
+const save = (dir, id, obj) => { pf.mkdirSync(dir); pf.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj)) }
 
 /** "/diligence buyer share" → options. */
 function optionsFor(text = '') {

@@ -33,6 +33,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -187,7 +188,7 @@ function kindOf(name) {
 }
 
 const jobFile = (id) => path.join(DIR, `${id}.json`)
-function save(job) { fs.mkdirSync(DIR, { recursive: true, mode: 0o700 }); job.updatedAt = new Date().toISOString(); fs.writeFileSync(jobFile(job.id), JSON.stringify(job, null, 2), { mode: 0o600 }) }
+function save(job) { pf.mkdirSync(DIR); job.updatedAt = new Date().toISOString(); pf.writeFileSync(jobFile(job.id), JSON.stringify(job, null, 2)) }
 function load(id) {
   if (!ID_RE.test(String(id || ''))) throw new Error('unknown batch')
   const job = JSON.parse(fs.readFileSync(jobFile(id), 'utf8'))
