@@ -93,6 +93,12 @@ function listTools() {
 
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], isError })
 
+/** The same web gate the agent's EUR-Lex tools use, before any MCP egress. */
+async function euLawBlocked(call) {
+  const guard = require('../web/guard')
+  return guard.checkWeb('publications.europa.eu', call) || await guard.webHook('publications.europa.eu', call)
+}
+
 async function callTool(name, args = {}) {
   policy.audit({ provider: 'mcp-server', model: name, matter: null, call: 'mcp-serve', decision: 'allowed' })
   switch (name) {
@@ -119,6 +125,8 @@ async function callTool(name, args = {}) {
     case 'openlex_search_eu_law': {
       const query = String(args.query || '').trim()
       if (!query) return text('query is required', true)
+      const blocked = await euLawBlocked('search_eurlex')
+      if (blocked) return text(blocked, true)
       try {
         const r = await require('../web/eurlex').search(query, { lang: String(args.language || 'en').slice(0, 2).toLowerCase(), limit: 8 })
         if (!r.results.length) return text(`No EU acts found for "${query}".`)
@@ -126,6 +134,8 @@ async function callTool(name, args = {}) {
       } catch (err) { return text(`EUR-Lex error: ${err.message}`, true) }
     }
     case 'openlex_get_eu_law': {
+      const blocked = await euLawBlocked('get_eu_law')
+      if (blocked) return text(blocked, true)
       try {
         const r = await require('../web/eurlex').text(String(args.celex || ''), { lang: String(args.language || 'en').slice(0, 2).toLowerCase(), article: args.article ? String(args.article) : null })
         return text(`${r.celex}${r.article ? `, Article ${r.article}` : ''} (${r.lang}) — ${r.url}\n\n${r.text.slice(0, 30000)}`)

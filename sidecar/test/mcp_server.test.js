@@ -121,3 +121,64 @@ describe('handle JSON-RPC', () => {
     assert.ok(r && !r.error, 'result is an MCP result, not a JSON-RPC error')
   })
 })
+
+describe('EU-law egress gate', () => {
+  const Module = require('module')
+  const eurlexPath = require.resolve('../src/web/eurlex.js')
+  let calls = []
+
+  function installFake() {
+    calls = []
+    const fake = {
+      search: async (q) => {
+        calls.push(['search', q])
+        return { results: [{ celex: '32016R0679', title: 'GDPR', inForce: true, consolidated: null, url: 'https://eur-lex.europa.eu/eli/reg/2016/679/oj' }], mode: 'reference' }
+      },
+      text: async (celex) => {
+        calls.push(['text', celex])
+        return { celex, article: null, lang: 'en', url: `https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:${celex}`, text: 'Article 1 This Regulation lays down rules.' }
+      },
+    }
+    const m = new Module(eurlexPath)
+    m.filename = eurlexPath
+    m.loaded = true
+    m.exports = fake
+    require.cache[eurlexPath] = m
+  }
+
+  after(() => {
+    delete require.cache[eurlexPath]
+    policy.setRule(null, { mode: 'local-only' })
+  })
+
+  it('openlex_search_eu_law does not egress when the data policy blocks web', async () => {
+    installFake()
+    policy.setRule(null, { mode: 'local-only' })
+    const r = await handle({ id: 20, method: 'tools/call', params: { name: 'openlex_search_eu_law', arguments: { query: 'GDPR' } } })
+    assert.equal(r.isError, true)
+    assert.match(r.content[0].text, /BLOCKED by data policy/)
+    assert.deepEqual(calls, [], 'eurlex.search was not called')
+    assert.ok(auditLines().some((l) => l.provider === 'web' && l.call === 'search_eurlex' && l.decision === 'blocked'))
+  })
+
+  it('openlex_get_eu_law does not egress when the data policy blocks web', async () => {
+    installFake()
+    policy.setRule(null, { mode: 'local-only' })
+    const r = await handle({ id: 21, method: 'tools/call', params: { name: 'openlex_get_eu_law', arguments: { celex: '32016R0679' } } })
+    assert.equal(r.isError, true)
+    assert.match(r.content[0].text, /BLOCKED by data policy/)
+    assert.deepEqual(calls, [], 'eurlex.text was not called')
+  })
+
+  it('both handlers still work when web is allow-listed', async () => {
+    installFake()
+    policy.setRule(null, { mode: 'allow-list', providers: ['web'] })
+    const s = await handle({ id: 22, method: 'tools/call', params: { name: 'openlex_search_eu_law', arguments: { query: 'GDPR' } } })
+    assert.ok(!s.isError)
+    assert.match(s.content[0].text, /CELEX 32016R0679/)
+    const g = await handle({ id: 23, method: 'tools/call', params: { name: 'openlex_get_eu_law', arguments: { celex: '32016R0679' } } })
+    assert.ok(!g.isError)
+    assert.match(g.content[0].text, /Article 1 This Regulation lays down rules/)
+    assert.deepEqual(calls, [['search', 'GDPR'], ['text', '32016R0679']])
+  })
+})
