@@ -47,6 +47,16 @@ for f in sidecar/bin/*.js; do
 done
 [ "$missing" = 0 ] || fail "sidecar/bin files missing from the tarball"
 echo "ok   all sidecar/bin/*.js present ($(ls sidecar/bin/*.js | wc -l | tr -d ' '))"
+# The terminal app ships with the CLI tarball (audit F-34): without tui/ the
+# installed `openlex tui` can never start and the plain commands that borrow
+# its printers crash on the missing module. Every tui/*.mjs of this checkout
+# must be inside, like bin/*.js above.
+tui_missing=0
+for f in sidecar/tui/*.mjs; do
+  if [ ! -f "$ROOT/$f" ]; then echo "missing: $f" >&2; tui_missing=1; fi
+done
+[ "$tui_missing" = 0 ] || fail "sidecar/tui files missing from the tarball"
+echo "ok   all sidecar/tui/*.mjs present ($(ls sidecar/tui/*.mjs | wc -l | tr -d ' '))"
 for f in openlex openlex.cmd LICENSE README.md sidecar/package.json add-in/manifest.xml; do
   [ -e "$ROOT/$f" ] || fail "$f missing"
 done
