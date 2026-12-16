@@ -48,6 +48,9 @@ router.get('/', auth_1.authenticateToken, async (req, res, next) => {
     try {
         const userId = req.user.userId;
         const { type, category, search } = req.query;
+        // Bounded lists (item 284): vault items carry full content, so the
+        // default bound is tighter than the documents list; ?limit= clamped.
+        const listLimit = Math.min(Math.max(parseInt(req.query.limit) || 200, 1), 1000);
         const where = { userId };
         if (type && typeof type === 'string' && type !== 'document') {
             where.type = type;
@@ -66,6 +69,7 @@ router.get('/', auth_1.authenticateToken, async (req, res, next) => {
         if (!type || type !== 'document') {
             vaultItems = await prisma.vaultItem.findMany({
                 where,
+                take: listLimit,
                 orderBy: [
                     { isFavorite: 'desc' },
                     { createdAt: 'desc' },
@@ -97,6 +101,7 @@ router.get('/', auth_1.authenticateToken, async (req, res, next) => {
             }
             documents = await prisma.document.findMany({
                 where: docWhere,
+                take: listLimit,
                 orderBy: { createdAt: 'desc' },
                 select: {
                     id: true,
@@ -426,17 +431,25 @@ router.get('/stats/summary', auth_1.authenticateToken, async (req, res, next) =>
             prisma.vaultItem.count({ where: { userId, type: 'draft' } }),
             prisma.vaultItem.count({ where: { userId, isFavorite: true } }),
         ]);
+        // Distinct filenames only (item 284): the statistic below is the
+        // distinct-filename count, so fetch one row per filename instead
+        // of every document row.
         const allDocuments = await prisma.document.findMany({
             where: {
                 userId,
                 status: { in: ['completed', 'processing'] },
             },
-            orderBy: { createdAt: 'desc' },
+            distinct: ['filename'],
             select: { filename: true },
         });
         const seenFilenames = new Set();
         allDocuments.forEach(doc => seenFilenames.add(doc.filename));
         const documents = seenFilenames.size;
+        // Deliberately unbounded (item 284 disposition): the study-set
+        // statistic needs the complete set of studied card ids — capping
+        // it would silently corrupt the count. The payload is ids only
+        // (select cardId), and the studyCard query below is bounded by
+        // this list via its id-in filter.
         const userStudyProgress = await prisma.studyProgress.findMany({
             where: { userId },
             select: { cardId: true },
