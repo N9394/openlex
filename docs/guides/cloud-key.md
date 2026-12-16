@@ -67,7 +67,7 @@ This tells AWS not to keep your requests after the answer.
 
 ```bash
 curl -X PUT https://bedrock.eu-central-1.amazonaws.com/data-retention \
-  -H "Authorization: Bearer ADMIN_BEDROCK_API_KEY" \
+  -H "Authorization: Bearer YOUR_ADMIN_BEDROCK_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"mode":"none"}'
 ```

@@ -58,7 +58,7 @@ async function check(p, key) {
 function manualStep(p) {
   const url = urlFor({ ...p, controlUrl: null })
   return {
-    command: `curl -X PUT ${url} -H "Authorization: Bearer ADMIN_BEDROCK_API_KEY" -H "Content-Type: application/json" -d '{"mode":"none"}'`,
+    command: `curl -X PUT ${url} -H "Authorization: Bearer YOUR_ADMIN_BEDROCK_API_KEY" -H "Content-Type: application/json" -d '{"mode":"none"}'`,
     en: `Your key may not change this setting (it needs the AWS permission bedrock:PutAccountDataRetention). Ask whoever manages your firm's AWS account to run this once, with an administrator's Bedrock key for ${p.region || 'eu-central-1'}, then click "Check again":`,
     de: `Ihr Schlüssel darf diese Einstellung nicht ändern (er braucht die AWS-Berechtigung bedrock:PutAccountDataRetention). Bitten Sie die Person, die das AWS-Konto Ihrer Kanzlei verwaltet, dies einmal mit dem Bedrock-Schlüssel eines Administrators für ${p.region || 'eu-central-1'} auszuführen, und klicken Sie dann auf „Erneut prüfen“:`,
   }
