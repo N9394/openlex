@@ -79,6 +79,8 @@ async function stageLegacyServer({ RES, target, step, copyDir }) {
         'groundedSchema.js': 'dist/services/groundedSchema.js',
         'vault.js': 'dist/routes/vault.js',
         'directoryValidator.js': 'dist/services/rag/directoryValidator.js',
+        'csv_safe.js': 'dist/services/csv_safe.js',
+        'auditDashboardService.js': 'dist/services/auditDashboardService.js',
         'schema.prisma': 'prisma/schema.prisma',
       }
       for (const [src, dst] of Object.entries(fixMap)) {

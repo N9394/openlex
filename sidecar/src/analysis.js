@@ -1,4 +1,5 @@
 "use strict"
+const { csvSafe } = require('./csv_safe')
 /**
  * Document analysis — one document, read the way a lawyer reads it first:
  *
@@ -854,12 +855,7 @@ function rows(a) {
 
 /** CSV for Excel: UTF-8 with BOM, comma-separated, quoted where needed; formulas neutralised. */
 function toCsv(a) {
-  const cellCsv = (v) => {
-    let t = String(v ?? '').replace(/\r?\n/g, ' ')
-    if (/^[=+\-@]/.test(t)) t = `'${t}` // a cell starting with = must not run as a formula in Excel
-    return /[",;\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
-  }
-  return '\uFEFF' + rows(a).map((r) => r.map(cellCsv).join(',')).join('\r\n') + '\r\n'
+  return '\uFEFF' + rows(a).map((r) => r.map((v) => csvSafe(String(v ?? '').replace(/\r?\n/g, ' '))).join(',')).join('\r\n') + '\r\n'
 }
 
 /** PDF report (pdf.js, no dependencies): the same sections as the Word report. */

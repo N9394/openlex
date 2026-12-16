@@ -14,7 +14,7 @@
  * Formats: csv | xml | json | md | dat (Relativity-style load file) | ics
  */
 
-const { csvCellText, icsOneLine } = require('./csv_safe')
+const { csvSafe, icsOneLine } = require('./csv_safe')
 
 const DATE_RE = /\b(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\s+(?:jan(?:uar)?|feb(?:ruar)?|mär|mar|apr|mai|jun|jul|aug|sep|okt|oct|nov|dez|dec)[a-z]*\.?\s+\d{4})\b/gi
 const DUR_RE = /\b(?:within|no later than|nach|binnen|upon|bei|frist von)\s+(\d{1,3})\s+(?:kalender|kalendertage|business\s+)?(days?|tage?|weeks?|wochen?|months?|monate?|monaten?|years?|jahren?|jahren)\b/gi
@@ -81,7 +81,7 @@ function buildModel(doc, matter) {
 }
 
 function escXml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') }
-function csvEscape(s) { const t = csvCellText(s); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
+function csvEscape(s) { return csvSafe(s) }
 
 function toCSV(rows, cols) {
   const head = cols.join(',')
