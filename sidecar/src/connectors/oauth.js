@@ -47,18 +47,51 @@ async function getJsonOrNull(url, label) {
 
 /** POST a form (or JSON) and return { status, json } without throwing on OAuth errors (400/401). */
 async function post(url, body, { json = false, headers = {}, label = 'The source' } = {}) {
+  // Guard (item 232): token endpoints are validated by safeUrl() at discovery;
+  // never follow redirects (a redirect could move the token/code to another host)
+  // and cap the response body.
+  const MAX_OAUTH_BYTES = 256 * 1024
   let res
   try {
     res = await fetch(url, {
       method: 'POST',
       headers: { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': json ? 'application/json' : 'application/x-www-form-urlencoded', ...headers },
       body: json ? JSON.stringify(body) : new URLSearchParams(Object.entries(body).filter(([, v]) => v != null && v !== '')).toString(),
+      redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
   } catch (err) {
     throw new SourceError(`${label} could not be reached (no internet connection, or the service is down)`, 'offline', String(err?.cause?.code || err?.message || err))
   }
-  const text = await res.text()
+  if ([301, 302, 303, 307, 308].includes(res.status)) {
+    try { res.body?.cancel?.().catch?.(() => {}) } catch { /* no body */ }
+    throw new SourceError(`${label} sent a redirect OpenLex will not follow`, 'bad', `HTTP ${res.status}`)
+  }
+  const declared = Number(res.headers?.get?.('content-length'))
+  if (Number.isFinite(declared) && declared > MAX_OAUTH_BYTES) {
+    try { res.body?.cancel?.().catch?.(() => {}) } catch { /* no body */ }
+    throw new SourceError(`${label} sent an answer that is too large to read`, 'bad', `over ${MAX_OAUTH_BYTES} bytes`)
+  }
+  let text
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader()
+    const chunks = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_OAUTH_BYTES) {
+        try { await reader.cancel() } catch { /* already gone */ }
+        throw new SourceError(`${label} sent an answer that is too large to read`, 'bad', `over ${MAX_OAUTH_BYTES} bytes`)
+      }
+      chunks.push(Buffer.from(value))
+    }
+    text = Buffer.concat(chunks).toString('utf8')
+  } else {
+    text = await res.text()
+    if (Buffer.byteLength(text) > MAX_OAUTH_BYTES) throw new SourceError(`${label} sent an answer that is too large to read`, 'bad', `over ${MAX_OAUTH_BYTES} bytes`)
+  }
   let j = {}
   try { j = text ? JSON.parse(text) : {} } catch { j = {} }
   if (res.status >= 500) throw new SourceError(`${label} is not answering right now; try again later`, 'down', `HTTP ${res.status}`)
