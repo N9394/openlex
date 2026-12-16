@@ -520,6 +520,40 @@ function registerIpc(license) {
     } catch (err) { return { ok: false, error: err.message } }
   })
 
+  // Native open-file dialog for document attachments. The HTML <input type="file">
+  // defaults to the app's install folder on Windows (the process cwd) and shows a
+  // generic filter. This opens at the user's Documents folder (or the last folder
+  // they picked) and labels the accepted types. Returns the picked files as base64
+  // so the renderer can hand them to the engine without a File object.
+  let lastPickDir = null
+  ipcMain.handle('lexvault:pickFiles', async (_e, opts = {}) => {
+    try {
+      const { dialog } = require('electron')
+      const allowMultiple = opts.multiple !== false
+      const dir = lastPickDir || app.getPath('documents')
+      const filters = [
+        { name: 'Documents (Word, PDF, Excel, e-mail, text)', extensions: ['docx', 'pdf', 'xlsx', 'eml', 'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'html', 'htm', 'rtf', 'log'] },
+        { name: 'All files', extensions: ['*'] },
+      ]
+      const res = await dialog.showOpenDialog(mainWindow || BrowserWindow.getFocusedWindow(), {
+        defaultPath: dir,
+        properties: allowMultiple ? ['openFile', 'multiSelections'] : ['openFile'],
+        filters,
+      })
+      if (res.canceled || !res.filePaths?.length) return { ok: false, cancelled: true }
+      lastPickDir = path.dirname(res.filePaths[0])
+      const files = []
+      for (const p of res.filePaths) {
+        const buf = fs.readFileSync(p)
+        files.push({ name: path.basename(p), data: buf.toString('base64'), size: buf.length, path: p })
+      }
+      return { ok: true, files }
+    } catch (err) {
+      console.warn('[pickFiles] failed:', err.message)
+      return { ok: false, error: err.message }
+    }
+  })
+
   // Clipboard via Electron's clipboard module — works regardless of
   // secure-context state or contextIsolation. The Research / Investigate /
   // Workshop pages use navigator.clipboard.writeText first; if that throws

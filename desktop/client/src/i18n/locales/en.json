@@ -211,7 +211,9 @@
     "multiJurisdictionDb": "Multi-jurisdiction database",
     "saveDescription": "Save the latest research response to your vault for future reference.",
     "sendToWord": "Send to Word (insert at cursor)",
-    "attachFolder": "Attach a folder (every document in it)"
+    "attachFolder": "Attach a folder (every document in it)",
+    "emptyQuickHelp": "Nothing here is tied to a matter. Choose a matter in the sidebar to keep the conversation with it.",
+    "emptyMatterHelp": "Its documents, the law, a draft. This conversation is the same in Word."
   },
   "navigator": {
     "title": "Smart Legal Navigator",
@@ -1578,7 +1580,8 @@
       "analysis": "Analysis",
       "investigation": "Investigation",
       "diligence": "Due diligence"
-    }
+    },
+    "needsTitleAndText": "Fill in a title and the text."
   },
   "record": {
     "needsApp": "The AI record is available in the desktop app.",

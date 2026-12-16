@@ -64,6 +64,15 @@ export async function attachFile(file: File, ctx: { matterId?: string | null; se
   return r.attachment as Attachment
 }
 
+/** Attach a file already read as base64 (from the native file picker). */
+export async function attachPicked(file: { name: string; data: string; size: number }, ctx: { matterId?: string | null; sessionId?: string | null }): Promise<Attachment> {
+  const e = engine()
+  if (!e) throw new Error('engine is not running')
+  const r = await e.call('POST', '/api/document/read', { name: file.name, data: file.data, matterId: ctx.matterId || undefined, sessionId: ctx.sessionId || undefined })
+  if (!r?.attachment) throw new Error(r?.error || 'the file could not be read')
+  return r.attachment as Attachment
+}
+
 /** One line under the chip: "34 pages · read in full by Claude (EU)". */
 export function chipDetail(a: Attachment) {
   const parts = [a.pages ? `${a.pages} page${a.pages === 1 ? '' : 's'}` : '', a.ocrPages ? `${a.ocrPages} scanned (text recognised on this computer)` : '']

@@ -2,7 +2,7 @@
 // questions, every cell an answer with a verbatim quote from its document.
 // Runs in the shared OpenLex engine (sidecar/src/grid.js) under the
 // matter's data policy; the same grids are reachable from the CLI and API.
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useCallback, useEffect, useState } from 'react'
 import { Table2, Play, RotateCcw, Download, Plus, Trash2, Lock, Unlock, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -45,6 +45,7 @@ const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\w]+/g,
 export default function Grid() {
   const { t } = useTranslation()
   const e = engine()
+  const navigate = useNavigate()
   const statusLabel = (status: string) => {
     const k = STATUS_KEY[status]
     if (!k) return status === 'not_found' ? '—' : ''
@@ -252,12 +253,18 @@ export default function Grid() {
           <>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="font-serif text-xl text-parchment mr-auto">{view.title}</h2>
-              <button className={btn} disabled={busy} onClick={() => run(false)}><Play size={14} /> {t('grid.run')}</button>
-              <button className={ghost} disabled={busy} onClick={() => run(true)} title={t('grid.rerunAllTitle')}><RotateCcw size={14} /> {t('grid.rerunAll')}</button>
+              <button className={btn} disabled={busy || !view.rows.length} onClick={() => run(false)}><Play size={14} /> {t('grid.run')}</button>
+              <button className={ghost} disabled={busy || !view.rows.length} onClick={() => run(true)} title={t('grid.rerunAllTitle')}><RotateCcw size={14} /> {t('grid.rerunAll')}</button>
               <button className={ghost} disabled={busy} onClick={editColumns}>{t('grid.columns')}</button>
               <button className={ghost} disabled={busy} onClick={exportGrid}><Download size={14} /> {t('grid.excel')}</button>
               <button className={ghost} disabled={busy} onClick={remove}><Trash2 size={14} /></button>
             </div>
+            {!view.rows.length && (
+              <div className="rounded-card border border-tobacco bg-deep-brown/40 p-4 text-sm text-antique flex items-center justify-between gap-3">
+                <span>Keine Dokumente – fügen Sie welche hinzu.</span>
+                <button type="button" className={ghost} onClick={() => navigate('/saved')}>Dokument hinzufügen</button>
+              </div>
+            )}
             <div className="overflow-auto border border-tobacco rounded-card max-h-[70vh]">
               <table className="text-sm border-collapse min-w-full">
                 <thead className="sticky top-0 bg-leather">
