@@ -1494,6 +1494,10 @@ async function handle(req, res) {
       // total), `model`, `suggestion` (with its clause), `done`
       // ({ comments, stopped, total }).
       const body = await readBody(req, 20)
+      // Semantic validation (item 146): Document coerces any text via
+      // String(text || ''), so a non-string would be silently accepted and
+      // dispatched to the model. Refuse it before the stream opens.
+      if (typeof body?.text !== 'string') return sendJson(res, 400, { error: 'text must be a string' })
       const entry = getDoc(body)
       entry.doc = new Document(body.text, body.docId, body.styles)
       const { DocMemory } = require('./memory')
@@ -1688,6 +1692,10 @@ async function handle(req, res) {
 
     if (req.method === 'POST' && p === '/api/chat') {
       const body = await readBody(req, 20)
+      // Semantic validation (item 146, probe 6): a non-string or empty
+      // message used to be accepted and dispatched to the model path.
+      // Refuse it before any state is touched or the stream opens.
+      if (typeof body?.message !== 'string' || !body.message.trim()) return sendJson(res, 400, { error: 'message must be a non-empty string' })
       const entry = getDoc(body)
       // Attached documents (POST /api/document/read): their text becomes the
       // conversation's document; how it is read follows the model (strategy.js).
