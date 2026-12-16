@@ -86,6 +86,7 @@ const firmFile = () => path.join(DATA, 'workspace', 'openlex.json')
 test.before(async () => {
   for (const s of [cloud, onprem]) await new Promise((r) => s.listen(0, '127.0.0.1', r))
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${cloud.address().port}/v1`, model: 'gpt-x', nativeTools: false } })
   settings.update({ provider: 'custom', overrides: { baseUrl: `http://127.0.0.1:${onprem.address().port}/v1`, model: 'firm-llm', local: true, nativeTools: false } })
   settings.update({ active: 'openai' })

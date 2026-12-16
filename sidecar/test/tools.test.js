@@ -121,6 +121,7 @@ let dir
 test.before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test' } })
   settings.update({ active: 'openai' })
   require('../src/policy').setRule(null, { mode: 'allow-list', providers: ['openai'] })
@@ -229,6 +230,7 @@ test('investigate: per document on the batch machinery, quotes checked, law look
 test('investigate: a long document is scanned first — only the sections that matter are read', async () => {
   const batch = require('../src/batch')
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   // A small model window: the document is longer than one part.
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test', ctx: 4096 } })
   const filler = Array.from({ length: 40 }, (_, i) => `§ ${i + 10} Boilerplate ${i}\nThis clause is about notices and general matters number ${i}. `.repeat(4)).join('\n\n')

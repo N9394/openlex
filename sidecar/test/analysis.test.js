@@ -122,6 +122,7 @@ let an, ws, matterId, policy
 test.before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test' } })
   settings.update({ active: 'openai' })
   policy = require('../src/policy')
@@ -248,6 +249,7 @@ test('a privileged matter never reaches a cloud model', async () => {
 
 test('small context: the document is split into parts; one model call per part', async () => {
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test', ctx: 4500 } })
   try {
     assert.strictEqual(an.partChars(matterId), 3000)
