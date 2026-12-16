@@ -2124,7 +2124,7 @@ if (certSt.readable) {
     }, handle)
     httpsActive = true
   } catch (err) {
-    console.error(`[sidecar] localhost cert present but unreadable/invalid (${config.HTTPS_CERT}): ${err.message}`)
+    console.error(`[sidecar] localhost cert present but unreadable/invalid (${config.HTTPS_CERT}): ${safeErrMessage(err)}`)
     console.error('[sidecar] Word add-in will NOT load. Fix or regenerate the cert (openlex word setup), then restart. Serving plain HTTP for CLI/desktop only — NOT Word-ready.')
   }
 } else {
