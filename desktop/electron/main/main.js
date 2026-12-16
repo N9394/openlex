@@ -29,6 +29,7 @@ const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const Supervisor = require('../sidecars/supervisor')
+const { qdrantFailureReasons, portConflict } = require('../sidecars/qdrant-ports')
 const { detect: detectHardware } = require('./hardware-detect')
 const { fetchModel } = require('./model-fetcher')
 const { settleLocalModel, localModelSuggestion, downloadSuggestedModel } = require('./model-setup')
@@ -1124,27 +1125,15 @@ async function boot() {
     // diagnosis when we can (port in use / binary missing / AV-quarantined /
     // storage write fail / process crashed).
     let actionable = ''
+    let portConflictDiagnosis = false
     if (/qdrant|16333/i.test(err.message) && supervisor?.diagnoseQdrant) {
       try {
         const d = await supervisor.diagnoseQdrant()
-        const reasons = []
-        if (!d.exists) {
-          reasons.push(`• The Qdrant binary is missing at:\n    ${d.binary}\n  This usually means the install is incomplete. Reinstall from the link below.`)
-        } else if (d.exit && d.exit.code !== null) {
-          reasons.push(`• The Qdrant process started and then exited with code ${d.exit.code}${d.exit.signal ? ` (signal ${d.exit.signal})` : ''}.`)
-          if (process.platform === 'win32' && (d.exit.code === 1 || d.exit.code === 3221225794)) {
-            reasons.push(`• On Windows this often means antivirus / SmartScreen quarantined the binary.\n  Add an exception for:\n    ${d.binary}\n  and the folder ${path.dirname(d.binary)}, then relaunch.`)
-          }
-        } else if (d.portInUse && d.processAlive === false) {
-          reasons.push(`• Port 16333 is being held by another program (not OpenLex).\n  This can be another OpenLex running in the background, or an unrelated tool.\n  Close the other program or restart your machine and try again.`)
-        } else if (d.portInUse && d.processAlive === true) {
-          reasons.push(`• Qdrant is running but didn't answer /healthz in 30 seconds.\n  This usually means your machine is under heavy load. Wait 30 seconds and relaunch.`)
-        } else if (!d.storageWritable) {
-          reasons.push(`• OpenLex can't write to its data folder:\n    ${supervisor.paths?.qdrantData}\n  Error: ${d.storageError}\n  This usually means the folder is on a read-only volume or your user account doesn't have write permission.`)
-        } else {
-          reasons.push(`• Qdrant did not start. Last log lines:\n${(d.logTail || []).slice(-8).map(l => '    ' + l).join('\n') || '    (no output captured)'}`)
-        }
+        // Leads with the real ERROR line and the port's owner when known;
+        // a port conflict never gets reinstall advice (see below).
+        const reasons = qdrantFailureReasons(d, { platform: process.platform, binary: d.binary })
         actionable = '\n\nWhat went wrong:\n' + reasons.join('\n\n') + '\n'
+        if (portConflict(d)) { portConflictDiagnosis = true; actionable += '\nNote: Reinstalling will not fix a port conflict — free the port described above, then relaunch.\n' }
       } catch (diagErr) {
         actionable = `\n\n(Diagnostic probe failed: ${diagErr.message})\n`
       }
@@ -1154,7 +1143,9 @@ async function boot() {
       `Could not start local services.${actionable}\n` +
       (actionable ? '' : `${err.message}\n\n`) +
       (tail && !actionable ? `Last backend log lines:\n${tail}\n\n` : '') +
-      `If this keeps happening, reinstall OpenLex${DISTRIBUTION.downloadUrl ? ` from ${DISTRIBUTION.downloadUrl}` : ''} — your subscription, license, and downloaded models will all survive a reinstall.`)
+      (portConflictDiagnosis
+        ? 'Once the other program is closed, relaunch OpenLex — your subscription, license, and downloaded models are untouched.'
+        : `If this keeps happening, reinstall OpenLex${DISTRIBUTION.downloadUrl ? ` from ${DISTRIBUTION.downloadUrl}` : ''} — your subscription, license, and downloaded models will all survive a reinstall.`))
     app.quit()
     return
   }
