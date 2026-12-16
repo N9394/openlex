@@ -494,9 +494,12 @@ function registerIpc(license) {
   // renderer's `URL.createObjectURL + a.click()` pattern silently fails on
   // contextIsolation=true Electron — no save dialog appears, no file
   // lands. This IPC: renderer hands over the bytes + a suggested
-  // filename, main shows showSaveDialog, writes the bytes, returns
-  // the path saved (or null if user cancelled). The suggested name is
-  // basename-sanitised and the bytes size-capped before the dialog.
+  // filename (and, for engine exports, the suggested absolute path:
+  // the matter folder, or the records folder for the AI record),
+  // main shows showSaveDialog defaulting there, writes ONLY on
+  // confirm (Cancel = no file anywhere), and returns the exact path
+  // written. The suggested name is basename-sanitised and the bytes
+  // size-capped before the dialog. See save-file.js (F-10/F-26/F-12).
   ipcMain.handle('lexvault:saveFile', createSaveFileHandler({
     dialog,
     // Getter, not a captured value: the Downloads folder can be relocated

@@ -15,6 +15,13 @@
  * be a memory/disk DoS from a compromised renderer). A name or payload
  * that fails either check never reaches the dialog.
  *
+ * When the renderer passes an absolute `defaultPath` (the engine-suggested
+ * target: the matter folder, or the records folder for the AI record), the
+ * dialog defaults THERE instead of Downloads (F-10/F-26), and nothing is
+ * written unless the user confirms with "Speichern" — Cancel creates no
+ * file anywhere. The returned `path` is exactly the path that was written
+ * (F-12), so the confirmation line shows it verbatim.
+ *
  * Electron pieces (dialog, downloads dir, target window, fs write) are
  * injected, so the handler is unit-tested with fakes that count dialog
  * shows and writes (desktop/electron/test/ipc-boundary.test.js).
@@ -84,41 +91,76 @@ function toSaveBuffer(bytes) {
   return buf
 }
 
+
+const FILTERS = {
+  docx: { name: 'Word Document', extensions: ['docx'] },
+  pdf: { name: 'PDF Document', extensions: ['pdf'] },
+  csv: { name: 'CSV', extensions: ['csv'] },
+  md: { name: 'Markdown', extensions: ['md'] },
+  txt: { name: 'Text', extensions: ['txt'] },
+  json: { name: 'JSON', extensions: ['json'] },
+}
+
+/** Dialog filters for a suggested filename's extension. */
+function filtersFor(fname) {
+  const ext = fname.includes('.') ? fname.split('.').pop().toLowerCase() : 'bin'
+  return FILTERS[ext] ? [FILTERS[ext], { name: 'All', extensions: ['*'] }] : [{ name: 'All', extensions: ['*'] }]
+}
+
+/** Create `dir` when it is a real (absolute) path; relative fake paths in tests stay untouched. */
+function ensureDir(dir) {
+  if (path.isAbsolute(dir)) fs.mkdirSync(dir, { recursive: true })
+}
+
+/**
+ * The shared save flow: cap + sanitise first (never a dialog for a bad
+ * payload), dialog defaulting to the engine-suggested absolute path when
+ * given (else Downloads + sanitised name), write ONLY on confirm.
+ * → { ok: true, path } | { ok: false, cancelled: true } | { ok: false, error }
+ */
+async function runSaveDialog({ dialog, window: win, downloadsDir, writeFileSync, log }, payload = {}) {
+  try {
+    const buf = toSaveBuffer(payload.bytes)
+    const fname = sanitizeSuggestedName(payload.suggestedName)
+    const downloads = typeof downloadsDir === 'function' ? downloadsDir() : downloadsDir
+    const suggested = typeof payload.defaultPath === 'string' && path.isAbsolute(payload.defaultPath)
+      ? payload.defaultPath
+      : path.join(downloads, fname)
+    // Best effort only: the dialog usually needs the folder to exist
+    // (matter/records folders are created on first confirmed export, not
+    // on render). If it cannot be created, still show the dialog so the
+    // user can pick another location; the post-confirm ensureDir below is
+    // the one that must succeed. On Cancel no file appears anywhere.
+    try { ensureDir(path.dirname(suggested)) } catch { /* the dialog decides */ }
+    const res = await dialog.showSaveDialog(win, { defaultPath: suggested, filters: filtersFor(fname) })
+    if (!res || res.canceled || !res.filePath) return { ok: false, cancelled: true }
+    ensureDir(path.dirname(res.filePath))
+    writeFileSync(res.filePath, buf)
+    return { ok: true, path: res.filePath }
+  } catch (err) {
+    if (log) log.warn('[saveFile] failed:', err.message)
+    return { ok: false, error: err.message }
+  }
+}
+
 /**
  * Build the save-file IPC handler from its Electron dependencies.
  * downloadsDir may be a string or a getter (the OS Downloads folder can
  * be relocated while the app runs; main.js passes a getter).
  */
 function createSaveFileHandler({ dialog, downloadsDir, getWindow, writeFileSync = fs.writeFileSync, log = console }) {
-  const downloads = () => (typeof downloadsDir === 'function' ? downloadsDir() : downloadsDir)
-  return async (_e, { suggestedName, bytes } = {}) => {
-    try {
-      // Cap first: an oversize (or missing) payload never shows a dialog.
-      const buf = toSaveBuffer(bytes)
-      const fname = sanitizeSuggestedName(suggestedName)
-      const ext = fname.includes('.') ? fname.split('.').pop().toLowerCase() : 'bin'
-      const filterMap = {
-        docx: { name: 'Word Document', extensions: ['docx'] },
-        pdf: { name: 'PDF Document', extensions: ['pdf'] },
-        csv: { name: 'CSV', extensions: ['csv'] },
-        md: { name: 'Markdown', extensions: ['md'] },
-        txt: { name: 'Text', extensions: ['txt'] },
-        json: { name: 'JSON', extensions: ['json'] },
-      }
-      const filters = filterMap[ext] ? [filterMap[ext], { name: 'All', extensions: ['*'] }]
-        : [{ name: 'All', extensions: ['*'] }]
-      const res = await dialog.showSaveDialog(getWindow(), {
-        defaultPath: path.join(downloads(), fname),
-        filters,
-      })
-      if (res.canceled || !res.filePath) return { ok: false, cancelled: true }
-      writeFileSync(res.filePath, buf)
-      return { ok: true, path: res.filePath }
-    } catch (err) {
-      log.warn('[saveFile] failed:', err.message)
-      return { ok: false, error: err.message }
-    }
-  }
+  return async (_e, payload = {}) => runSaveDialog(
+    { dialog, window: getWindow(), downloadsDir, writeFileSync, log }, payload)
 }
 
-module.exports = { createSaveFileHandler, sanitizeSuggestedName, toSaveBuffer, MAX_SAVE_BYTES }
+/**
+ * Direct form (PR #170's callers/tests): deps { dialog, window, downloadsDir, writeFileSync? },
+ * payload { suggestedName, bytes, defaultPath? }.
+ */
+async function saveFileWithDialog(deps, payload = {}) {
+  return runSaveDialog(
+    { dialog: deps.dialog, window: deps.window, downloadsDir: deps.downloadsDir, writeFileSync: deps.writeFileSync || fs.writeFileSync },
+    payload)
+}
+
+module.exports = { createSaveFileHandler, saveFileWithDialog, filtersFor, sanitizeSuggestedName, toSaveBuffer, MAX_SAVE_BYTES }

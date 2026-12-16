@@ -869,10 +869,12 @@ const EXPORTS = {
 }
 
 /**
- * Export a stored analysis as Word, PDF or CSV into its matter folder.
+ * Export a stored analysis as Word, PDF or CSV. With opts.write === false
+ * nothing is written: `file` is the suggested path (matter folder) for the
+ * save dialog, which writes only on confirm (F-10/F-26 contract).
  * @returns {{ file, name, mime, bytes, data }} data = base64 (the window offers it to save)
  */
-function exportAnalysis(id, format) {
+function exportAnalysis(id, format, opts = {}) {
   const fmt = EXPORTS[String(format || '').toLowerCase()]
   if (!fmt) throw new Error('format must be docx, pdf, csv or md')
   const a = get(id)
@@ -880,6 +882,7 @@ function exportAnalysis(id, format) {
   const ws = require('./workspace')
   const folder = ws.matterFolder(wf.matterLabel(a.matterId))
   const name = `analysis-${safeBase(a.document.name)}.${fmt.ext}`
+  if (opts && opts.write === false) return { file: ws.resolve(`${folder}/${name}`), name, mime: fmt.mime, bytes: buf.length, data: buf.toString('base64'), written: false }
   const file = ws.writeFileBinary(`${folder}/${name}`, buf)
   return { file, name, mime: fmt.mime, bytes: buf.length, data: buf.toString('base64') }
 }

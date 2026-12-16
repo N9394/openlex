@@ -267,9 +267,9 @@ function reportOf(dd) {
   }
 }
 
-function exportDiligence(id, format) {
+function exportDiligence(id, format, opts = {}) {
   const dd = get(id)
-  return require('./report').save({ report: reportOf(dd), format, matterId: dd.matterId, base: `due-diligence-${dd.createdAt.slice(0, 10)}` })
+  return require('./report').save({ report: reportOf(dd), format, matterId: dd.matterId, base: `due-diligence-${dd.createdAt.slice(0, 10)}`, write: !opts || opts.write !== false })
 }
 
 function brief(dd) {
@@ -293,7 +293,7 @@ function handle(method, p, params, body = {}) {
   const q = (k) => (params && typeof params.get === 'function' ? params.get(k) : params?.[k]) || null
   try {
     if (method === 'GET' && p === '/api/diligence') return { status: 200, json: { diligence: get(q('id')) } }
-    if (method === 'POST' && p === '/api/diligence/export') return { status: 200, json: exportDiligence(body.id, body.format) }
+    if (method === 'POST' && p === '/api/diligence/export') return { status: 200, json: exportDiligence(body.id, body.format, { write: body.write !== false }) }
     return null
   } catch (err) { return { status: 400, json: { error: err.message } } }
 }

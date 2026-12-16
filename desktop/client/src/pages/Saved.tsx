@@ -220,21 +220,28 @@ function ItemView({ item, onChanged, onDeleted, openChat }: { item: Item; onChan
   )
 }
 
-/** The whole list as CSV (Excel) or one Word document. */
+/** The whole list as CSV (Excel) or one Word document. Writes only on confirm (F-10/F-26). */
 function ExportList({ matterId, q, kind }: { matterId: string | null; q: string; kind: string }) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null)
   const run = async (format: string) => {
     setBusy(true)
+    setMsg(null)
     try {
-      const r = await engine()!.call('POST', '/api/saved/export', { matterId, q, kind: kind || null, format })
-      await download(r.name, r.mime, r.data)
-    } catch { /* shown by the save dialog */ } finally { setBusy(false) }
+      const r = await engine()!.call('POST', '/api/saved/export', { matterId, q, kind: kind || null, format, write: false })
+      if (!r?.data || !r?.name) { setMsg({ text: t('export.noFile', 'The export produced no file. Nothing was saved.'), ok: false }); return }
+      const d = await download(r.name, r.mime, r.data, r.file)
+      if (d.cancelled) setMsg({ text: t('export.cancelled', 'Not saved — you cancelled. Nothing was written.'), ok: false })
+      else if (d.error) setMsg({ text: t('export.failed', 'Export failed: {{error}}', { error: d.error }), ok: false })
+      else setMsg({ text: `${t('analysis.savedAt', 'Saved')}: ${d.saved || r.name}`, ok: true })
+    } catch (err) { setMsg({ text: String((err as Error)?.message || err), ok: false }) } finally { setBusy(false) }
   }
   return (
-    <span className="flex gap-1 text-xs">
+    <span className="flex flex-wrap items-center gap-1 text-xs">
       <button type="button" disabled={busy} onClick={() => run('csv')} className="btn-secondary !px-2.5 !py-1.5 text-xs">{t('saved.listCsv', 'List as CSV')}</button>
       <button type="button" disabled={busy} onClick={() => run('docx')} className="btn-secondary !px-2.5 !py-1.5 text-xs">{t('saved.listWord', 'All as Word')}</button>
+      {msg && <span role="status" className={msg.ok ? 'text-forest' : 'text-red-400'}>{msg.ok ? '✓' : '✗'} {msg.text}</span>}
     </span>
   )
 }

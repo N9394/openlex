@@ -47,6 +47,7 @@ export default function AnalysisCard({ id, analysis: given }: { id?: string; ana
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [saved, setSaved] = useState<{ name: string; file: string; copy?: string | null } | null>(null)
+  const [exportNote, setExportNote] = useState<string | null>(null)
   const [reading, setReading] = useState(false)
 
   useEffect(() => {
@@ -63,12 +64,16 @@ export default function AnalysisCard({ id, analysis: given }: { id?: string; ana
 
   const exportAs = async (format: 'docx' | 'pdf' | 'csv') => {
     setBusy(format)
-    setError(null)
+    setExportNote(null)
+    setSaved(null)
     try {
-      const r = await engine()!.call('POST', '/api/analysis/export', { id: a.id, format })
-      const d = await download(r.name, r.mime, r.data)
-      setSaved({ name: r.name, file: r.file, copy: d.saved })
-    } catch (err) { setError(friendly(err)) } finally { setBusy(null) }
+      const r = await engine()!.call('POST', '/api/analysis/export', { id: a.id, format, write: false })
+      if (!r?.data || !r?.name) { setExportNote(t('export.noFile', 'The export produced no file. Nothing was saved.')); return }
+      const d = await download(r.name, r.mime, r.data, r.file)
+      if (d.cancelled) { setExportNote(t('export.cancelled', 'Not saved — you cancelled. Nothing was written.')); return }
+      if (d.error) { setExportNote(t('export.failed', 'Export failed: {{error}}', { error: d.error })); return }
+      setSaved({ name: r.name, file: d.saved || '', copy: d.saved })
+    } catch (err) { setExportNote(friendly(err)) } finally { setBusy(null) }
   }
   const reveal = () => { if (saved) engine()?.call('POST', '/api/workspace/reveal', { path: saved.file }).catch(() => {}) }
 
@@ -179,9 +184,10 @@ export default function AnalysisCard({ id, analysis: given }: { id?: string; ana
       </div>
       {saved && (
         <div className="text-xs text-forest" role="status">
-          ✓ {saved.copy ? `${t('analysis.savedAt', 'Saved')}: ${saved.copy} · ` : ''}{t('analysis.savedIn', 'Also saved in the matter folder')}: {saved.name} <button type="button" onClick={reveal} className="underline text-antique hover:text-cream inline-flex items-center gap-1"><FolderOpen size={11} />{t('analysis.show', 'show')}</button>
+          ✓ {saved.copy ? `${t('analysis.savedAt', 'Saved')}: ${saved.copy}` : `${t('analysis.savedAt', 'Saved')}: ${saved.name}`} {saved.file && <button type="button" onClick={reveal} className="underline text-antique hover:text-cream inline-flex items-center gap-1"><FolderOpen size={11} />{t('analysis.show', 'show')}</button>}
         </div>
       )}
+      {exportNote && <div className="text-xs text-red-400" role="status">✗ {exportNote}</div>}
       {reading && a.document?.attachmentId && <DocumentReader attachmentId={a.document.attachmentId} analysis={a} onClose={() => setReading(false)} />}
     </div>
   )

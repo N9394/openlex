@@ -72,17 +72,24 @@ export function chipDetail(a: Attachment) {
 
 /**
  * Offer bytes from the engine as a file to save: the App's native save
- * dialog (preload saveFile), else the browser's download.
- * → { saved: path | null, cancelled }
+ * dialog (preload saveFile), else the browser's download. `defaultPath`
+ * is the engine-suggested absolute path (matter/records folder): the
+ * dialog defaults there and the file is written only on confirm —
+ * Cancel writes nothing (F-10/F-26). Result: `saved` is the exact path
+ * the write returned (F-12); `error` carries a failed write so callers
+ * explain it instead of claiming success.
+ * → { saved: path | null, cancelled, error?: string }
  */
-export async function download(name: string, mime: string, base64: string): Promise<{ saved: string | null; cancelled: boolean }> {
+export async function download(name: string, mime: string, base64: string, defaultPath?: string): Promise<{ saved: string | null; cancelled: boolean; error?: string }> {
   const bin = atob(base64)
   const bytes = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   const native = typeof window !== 'undefined' ? (window as any).lexvault?.saveFile : null
   if (native) {
-    const r = await native({ suggestedName: name, bytes: bytes.buffer })
-    return { saved: r?.ok ? r.path : null, cancelled: !!r?.cancelled }
+    const r = await native({ suggestedName: name, bytes: bytes.buffer, defaultPath })
+    if (r?.cancelled) return { saved: null, cancelled: true }
+    if (!r?.ok) return { saved: null, cancelled: false, error: r?.error || 'save failed' }
+    return { saved: r.path, cancelled: false }
   }
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }))
   const a = document.createElement('a')
