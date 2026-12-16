@@ -116,7 +116,16 @@ test.before(async () => {
   harness = require('../src/harness')
   policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
 })
-test.after(() => { model.close(); engine.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(async () => {
+  model.close(); engine.close()
+  try { require('../src/memory').closeAll() } catch {}
+  for (let i = 0; i < 5; i++) {
+    try { fs.rmSync(DATA, { recursive: true, force: true }); break } catch (err) {
+      if (i === 4) throw err
+      await new Promise((r) => setTimeout(r, 100 * (i + 1)))
+    }
+  }
+})
 test.beforeEach(() => { setUser({}); try { fs.unlinkSync(path.join(WS, 'openlex.json')) } catch { /* none */ } replies.length = 0; requests.length = 0 })
 
 test('built-in defaults: read-only tools allowed, side effects and unknown tools asked; every tool is classified', () => {
