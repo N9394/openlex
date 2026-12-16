@@ -29,6 +29,7 @@ const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
 const policy = require('./policy')
+const { withLock } = require('./store_lock')
 
 const STORE = path.join(DATA_DIR, 'monitors.json')
 const ALERTS = path.join(DATA_DIR, 'monitor-alerts.jsonl')
@@ -41,10 +42,37 @@ const UA = 'OpenLex monitor (+https://openlex.dev)'
 function load() {
   try { return JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch { return { monitors: [] } }
 }
-function store(db) {
+function storeRaw(db) {
   fs.mkdirSync(path.dirname(STORE), { recursive: true })
-  fs.writeFileSync(STORE + '.tmp', JSON.stringify(db, null, 1))
-  fs.renameSync(STORE + '.tmp', STORE)
+  const tmp = `${STORE}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 1))
+  fs.renameSync(tmp, STORE)
+}
+
+/**
+ * Read-modify-write of monitors.json under its cross-process lock. fn gets the
+ * parsed store and returns the result; a throw writes nothing.
+ */
+function mutateStore(fn) {
+  return withLock(STORE, () => {
+    const db = load()
+    const out = fn(db)
+    storeRaw(db)
+    return out
+  })
+}
+
+// What check() may change on a monitor; everything else comes from the fresh store.
+const CHECK_FIELDS = ['lastRun', 'lastError', 'seen', 'pageHash', 'pageText']
+
+/** Persist what check() changed, re-read under the lock so a concurrent write is not lost. */
+function patchStored(id, m) {
+  return mutateStore((db) => {
+    const cur = db.monitors.find((x) => x.id === id)
+    if (!cur) return null
+    for (const k of CHECK_FIELDS) if (m[k] !== undefined) cur[k] = m[k]
+    return publicView(cur)
+  })
 }
 const publicView = ({ seen, pageHash, pageText, ...m }) => ({ ...m, seenCount: (seen || []).length })
 
@@ -78,31 +106,31 @@ function clean(input, prev = {}) {
 }
 
 function create(input) {
-  const db = load()
-  const m = { id: crypto.randomBytes(5).toString('hex'), ...clean(input), seen: [], since: new Date().toISOString().slice(0, 10), createdAt: new Date().toISOString(), lastRun: null, lastError: null }
-  db.monitors.push(m)
-  store(db)
-  return publicView(m)
+  return mutateStore((db) => {
+    const m = { id: crypto.randomBytes(5).toString('hex'), ...clean(input), seen: [], since: new Date().toISOString().slice(0, 10), createdAt: new Date().toISOString(), lastRun: null, lastError: null }
+    db.monitors.push(m)
+    return publicView(m)
+  })
 }
 
 function update(id, patch) {
-  const db = load()
-  const m = db.monitors.find((x) => x.id === id)
-  if (!m) throw new Error(`no monitor "${id}"`)
-  const next = clean({ ...patch }, m)
-  // A new source is a new watch: reset the baseline.
-  if (JSON.stringify(next.source) !== JSON.stringify(m.source)) Object.assign(m, { seen: [], pageHash: null, pageText: null, since: new Date().toISOString().slice(0, 10) })
-  Object.assign(m, next)
-  store(db)
-  return publicView(m)
+  return mutateStore((db) => {
+    const m = db.monitors.find((x) => x.id === id)
+    if (!m) throw new Error(`no monitor "${id}"`)
+    const next = clean({ ...patch }, m)
+    // A new source is a new watch: reset the baseline.
+    if (JSON.stringify(next.source) !== JSON.stringify(m.source)) Object.assign(m, { seen: [], pageHash: null, pageText: null, since: new Date().toISOString().slice(0, 10) })
+    Object.assign(m, next)
+    return publicView(m)
+  })
 }
 
 function remove(id) {
-  const db = load()
-  const n = db.monitors.length
-  db.monitors = db.monitors.filter((x) => x.id !== id)
-  if (db.monitors.length === n) throw new Error(`no monitor "${id}"`)
-  store(db)
+  mutateStore((db) => {
+    const n = db.monitors.length
+    db.monitors = db.monitors.filter((x) => x.id !== id)
+    if (db.monitors.length === n) throw new Error(`no monitor "${id}"`)
+  })
 }
 
 // ── sources ──────────────────────────────────────────────────────────────
@@ -215,8 +243,10 @@ async function summarize(items) {
 // ── check ────────────────────────────────────────────────────────────────
 function appendAlerts(alerts) {
   if (!alerts.length) return
-  fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
-  fs.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
+  withLock(ALERTS, () => {
+    fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
+    fs.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
+  })
 }
 
 /** Check one monitor now. Returns { alerts, checked, error? }. */
@@ -232,12 +262,12 @@ async function check(id) {
     const hookBlock = decision.allowed ? await require('./web/guard').webHook(hostOf, 'monitor', m.source.url || null) : null
     if (hookBlock) {
       m.lastError = hookBlock
-      store(db)
+      patchStored(id, m)
       return { alerts: [], checked: 0, error: m.lastError }
     }
     if (!decision.allowed) {
       m.lastError = `blocked by data policy: ${decision.reason}`
-      store(db)
+      patchStored(id, m)
       return { alerts: [], checked: 0, error: m.lastError }
     }
     try {
@@ -251,12 +281,13 @@ async function check(id) {
       const alerts = hits.map((it) => ({ id: crypto.randomBytes(6).toString('hex'), monitorId: m.id, monitor: m.title, matterId: m.matterId, title: it.title, url: it.url, date: it.date, text: it.text || '', summary: it.summary || null, relevance: it.relevance, at: new Date().toISOString(), read: false }))
       appendAlerts(alerts)
       m.lastError = null
-      store(db)
+      m.lastError = null
+      patchStored(id, m)
       if (alerts.length) { try { require('./hub').publish('monitor-alert', { monitorId: m.id, count: alerts.length, title: m.title }, 'engine') } catch { /* hub optional */ } }
       return { alerts, checked: items.length }
     } catch (err) {
       m.lastError = String(err.message || err).slice(0, 300)
-      store(db)
+      patchStored(id, m)
       return { alerts: [], checked: 0, error: m.lastError }
     }
   })
@@ -284,11 +315,16 @@ function alerts({ matterId, unread = false, limit = 100 } = {}) {
 }
 
 function markRead(ids) {
-  const want = new Set(ids === 'all' ? readAlerts().map((a) => a.id) : ids || [])
-  const all = readAlerts().map((a) => (want.has(a.id) ? { ...a, read: true } : a))
-  fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
-  fs.writeFileSync(ALERTS, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
-  return all.filter((a) => !a.read).length
+  return withLock(ALERTS, () => {
+    const want = new Set(ids === 'all' ? readAlerts().map((a) => a.id) : ids || [])
+    const all = readAlerts().map((a) => (want.has(a.id) ? { ...a, read: true } : a))
+    fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
+    // Unique temp name + rename: a reader never sees a half-written file.
+    const tmp = `${ALERTS}.${process.pid}.${Date.now()}.tmp`
+    fs.writeFileSync(tmp, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
+    fs.renameSync(tmp, ALERTS)
+    return all.filter((a) => !a.read).length
+  })
 }
 
 /** File an alert into its matter's folder as a short note (provenance kept). */
