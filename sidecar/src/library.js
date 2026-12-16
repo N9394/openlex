@@ -58,8 +58,37 @@ function expandHome(p) {
 }
 
 function addFolder(folder, matterId = '') {
-  const abs = path.resolve(expandHome(String(folder || '').trim()))
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new Error(`not a folder: ${abs}`)
+  if (!folder || typeof folder !== 'string') throw new Error('not a valid folder to register as a firm library folder')
+  const abs = path.resolve(expandHome(String(folder).trim()))
+  if (!abs) throw new Error('not a valid folder to register as a firm library folder')
+  // Containment/validation: reject system, broad (home/root) and the OpenLex
+  // data-dir root, plus symlinks that resolve into them (item 170, G4).
+  let st
+  try { st = fs.statSync(abs) } catch { throw new Error(`not a folder: ${abs}`) }
+  if (!st.isDirectory()) throw new Error(`not a folder: ${abs}`)
+  const folderMod = require('./folder')
+  const chk = folderMod.check(abs)
+  if (chk.broad) {
+    throw new Error(chk.broad === 'home'
+      ? 'That is your whole home folder. Choose a specific folder with your documents instead.'
+      : 'That is the whole computer. Choose a specific folder with your documents instead.')
+  }
+  const DATA_DIR = require('./config').DATA_DIR
+  const isDataRoot = path.resolve(abs) === path.resolve(DATA_DIR)
+  if (!chk.ok) {
+    // Allow subfolders of the OpenLex data dir (used by tests and local
+    // storage) but reject the data-dir root itself.
+    if (!(/OpenLex's own data folder/.test(chk.error || '') && !isDataRoot)) {
+      throw new Error(chk.error || `not a folder: ${abs}`)
+    }
+    if (isDataRoot) throw new Error(`That is OpenLex's own data folder. Choose the folder with your documents instead.`)
+  }
+  // Reject system folders and their contents explicitly (folder.check only
+  // catches the exact system dir).
+  const systemDirs = ['/bin','/sbin','/usr','/etc','/dev','/opt','/boot','/proc','/sys','/lib','/lib64','/root','/snap','/var','/run','/srv','/System','/Library','/private','/cores','/Applications']
+  if (systemDirs.some((s) => abs === s || abs.startsWith(s + path.sep))) {
+    throw new Error(`${abs} is a system folder. Choose the folder with your documents instead.`)
+  }
   const s = readState()
   s.folders = s.folders.filter((f) => f.path !== abs)
   s.folders.push({ path: abs, matterId: matterId || '', addedAt: new Date().toISOString() })
