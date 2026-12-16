@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node dist/server.js",
     "build": "node -e \"console.log('openlex-server ships as compiled JavaScript (dist/); no build step')\"",
+    "test": "node --test test/*.test.js",
     "db:generate": "prisma generate",
     "db:push": "prisma db push"
   },
