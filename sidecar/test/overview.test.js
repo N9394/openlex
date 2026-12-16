@@ -117,7 +117,16 @@ test.before(async () => {
   policy.audit({ provider: 'web', model: 'data.bka.gv.at', matter: m.id, call: 'search_ris', decision: 'blocked', reason: 'not allowed' })
   policy.audit({ provider: 'openai', model: 'gpt-test', matter: 'm_other', call: 'chat', decision: 'allowed' })
 })
-test.after(() => { fake.close(); engine?.close(); require('../src/analysis').setLawSources({}); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(async () => {
+  fake.close(); engine?.close(); require('../src/analysis').setLawSources({})
+  try { require('../src/memory').closeAll() } catch {}
+  for (let i = 0; i < 5; i++) {
+    try { fs.rmSync(DATA, { recursive: true, force: true }); break } catch (err) {
+      if (i === 4) throw err
+      await new Promise((r) => setTimeout(r, 100 * (i + 1)))
+    }
+  }
+})
 
 const titles = (card) => card.items.map((x) => x.title)
 
