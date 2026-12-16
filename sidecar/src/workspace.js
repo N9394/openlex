@@ -110,6 +110,40 @@ function versions(relPath) {
   try { return fs.readdirSync(dir).sort().reverse().map((v) => ({ version: v, path: path.join(dir, v) })) } catch { return [] }
 }
 
+/** Remove a history directory and its now-empty parents; returns how many kept versions went. */
+function purgeHistoryDir(dir) {
+  let n = 0
+  try { n = fs.existsSync(dir) ? fs.readdirSync(dir).length : 0 } catch { /* unreadable */ }
+  fs.rmSync(dir, { recursive: true, force: true })
+  const root = path.join(baseDir, HISTORY_DIR)
+  for (let d = path.dirname(dir); d.startsWith(root + path.sep); d = path.dirname(d)) {
+    try { if (fs.readdirSync(d).length) break; fs.rmdirSync(d) } catch { break }
+  }
+  return n
+}
+
+/**
+ * Delete the versions kept for a workspace file. Returns how many were removed.
+ * Use it after a delete when the user did not opt in to keeping them.
+ */
+function purgeHistory(relPath) {
+  const p = path.isAbsolute(String(relPath)) ? String(relPath) : resolve(relPath)
+  return purgeHistoryDir(historyDirFor(p))
+}
+
+/**
+ * Delete a workspace file. By default its kept versions go too - a delete is a
+ * delete; { keepVersions: true } is the explicit opt-in for restoreVersion.
+ * Returns { path, removed, kept_versions, purged }.
+ */
+function remove(relPath, { keepVersions = false } = {}) {
+  const p = resolve(relPath)
+  let removed = false
+  try { fs.unlinkSync(p); removed = true } catch (err) { if (err.code !== 'ENOENT') throw err }
+  const purged = keepVersions ? 0 : purgeHistoryDir(historyDirFor(p))
+  return { path: p, removed, kept_versions: !!keepVersions, purged }
+}
+
 /** Put an earlier version back (the current one is kept as a version first); also brings back a deleted file. */
 function restoreVersion(relPath, version) {
   const p = path.isAbsolute(String(relPath)) ? require('./folder').locate(relPath, { write: true }).abs : resolve(relPath)
@@ -360,4 +394,4 @@ function runBash(command, maxChars = 8000, timeoutMs = 10000) {
   })
 }
 
-module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, DEFAULT_BASE }
+module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, remove, purgeHistory, DEFAULT_BASE }
