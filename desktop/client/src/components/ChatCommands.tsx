@@ -19,7 +19,7 @@ import EmptyState from './EmptyState'
 import { ModelPicker, PickerProvider } from './ModelPicker'
 import AgentEditor from './AgentEditor'
 import { useWordLink } from '../lib/hub'
-import { ChatCommand, PROVIDER_WORDS, agentDescription, agentTitle, didYouMean, engine, filterCommands, loadCommands, matterFolderName, menuQuery, parseCommand } from '../lib/commands'
+import { ChatCommand, PROVIDER_WORDS, agentDescription, agentTitle, effectiveCommands, engine, filterCommands, loadCommands, matterFolderName, menuQuery, resolveIntercept } from '../lib/commands'
 import { Basis, friendly, patternWords, sourcesNote } from '../lib/turn'
 import { download } from '../lib/attach'
 import LawSources from './LawSources'
@@ -101,8 +101,11 @@ export function useChatCommands(opts: {
   }, [])
   useEffect(() => () => clearTimeout(noticeTimer.current), [])
 
-  const query = commands.length && input !== dismissed ? menuQuery(input) : null
-  const shown = useMemo(() => (query === null ? [] : filterCommands(commands, query)), [commands, query])
+  // The fallback list until the engine's arrives: the "/" menu and typed
+  // commands work from the first keystroke, never gated on the load (F-02).
+  const allCommands = useMemo(() => effectiveCommands(commands, lang), [commands, lang])
+  const query = input !== dismissed ? menuQuery(input) : null
+  const shown = useMemo(() => (query === null ? [] : filterCommands(allCommands, query)), [allCommands, query])
   const menuOpen = query !== null && shown.length > 0
   useEffect(() => { setPick(0) }, [query])
 
@@ -261,24 +264,24 @@ export function useChatCommands(opts: {
     }
   }, [keep, lastAnswer, lastBasis, navigate, newConversation, running, say, setInput, setQuickAgent, t, word])
 
-  /** In handleSubmit: true when the text was a command (then it is not sent as a question). */
+  /** In handleSubmit: true when the text was a command (then it is not sent as a question).
+   *  A bare "/" opens the menu; an unknown /word is corrected here — neither ever reaches the chat. */
   const intercept = useCallback((text: string) => {
-    const c = parseCommand(text)
-    if (!c || !commands.length) return false
-    if (commands.some((x) => x.name === c.name)) { run(c.name, c.arg); return true }
-    const guess = didYouMean(c.name, commands.map((x) => x.name))
-    if (guess) setInput(`/${guess}${c.arg ? ` ${c.arg}` : ''}`)
-    say(guess
-      ? t('commands.didYouMean', 'There is no command /{{name}}. Did you mean /{{guess}}? Press Enter to use it.', { name: c.name, guess })
-      : t('commands.unknown', 'There is no command /{{name}}. Type /help to see the commands.', { name: c.name }), 'warn')
+    const r = resolveIntercept(text, commands, lang)
+    if (r.kind === 'chat') return false
+    if (r.kind === 'menu') { setDismissed(null); setInput('/'); focusInput(); return true }
+    if (r.kind === 'command') { run(r.name, r.arg); return true }
+    if (r.guess) setInput(`/${r.guess}${r.arg ? ` ${r.arg}` : ''}`)
+    say(r.guess
+      ? t('commands.didYouMean', 'There is no command /{{name}}. Did you mean /{{guess}}? Press Enter to use it.', { name: r.name, guess: r.guess })
+      : t('commands.unknown', 'There is no command /{{name}}. Type /help to see the commands.', { name: r.name }), 'warn')
     return true
-  }, [commands, run, say, setInput, t])
+  }, [commands, focusInput, lang, run, say, setInput, t])
 
   const openMenu = useCallback(() => {
-    if (!commands.length) return
     if (!input || menuQuery(input) !== null) { setDismissed(null); setInput('/') } else setDialog({ kind: 'help' })
     focusInput()
-  }, [commands.length, focusInput, input, setInput])
+  }, [focusInput, input, setInput])
 
   // Ctrl+K / ⌘K is the App's one search palette everywhere (it lists the commands too); "/" opens this menu.
 
@@ -323,7 +326,7 @@ export function useChatCommands(opts: {
     </div>
   ) : null
 
-  const hint = commands.length && !input ? (
+  const hint = !input ? (
     <div className="mt-1.5 text-[11px] text-antique/60" aria-hidden="true">
       {t('commands.hint', 'Type / for commands · {{key}} · /help', { key: isMac ? '⌘K' : 'Ctrl+K' })}
     </div>
@@ -337,7 +340,7 @@ export function useChatCommands(opts: {
   const overlay = dialog ? (
     <CommandDialog
       dialog={dialog}
-      commands={commands}
+      commands={allCommands}
       onClose={close}
       onRun={(n) => { setDialog(null); run(n); focusInput() }}
       onSaveOnce={(body) => { setDialog(null); save('', 'once', body) }}

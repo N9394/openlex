@@ -14,7 +14,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Markdown from '../components/Markdown'
 import { BookOpen, Check, ChevronDown, ChevronUp, Clock, Copy, FileSearch, FileText, FolderOpen, Lock, MessageSquare, Paperclip, Plus, Send, Sparkles, Square, Trash2, Users, X } from 'lucide-react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { isModelDownError } from '../lib/modelHealth'
 import { useWindowWidth, NARROW_CHAT } from '../lib/viewport'
 import { useWordLink, hubBridge } from '../lib/hub'
 import { useChatCommands } from '../components/ChatCommands'
@@ -52,6 +53,7 @@ interface Message {
   suggestions?: any[]
   notes?: string[]
   error?: string
+  modelDown?: boolean // the error is "no model answered": show the setup diagnosis + button (F-01)
   stopNote?: string
   tip?: string
   analyses?: any[] // full document analyses (POST /api/analyse), shown as cards
@@ -393,6 +395,16 @@ export default function Research() {
     }
   }
   const closeCheck = (id: string | null) => { setCheck((c) => { c?.resolve(id); return null }); if (!id) sys(t('redaction.cancelled', 'Nothing was sent.'), 'info') }
+  const navigate = useNavigate()
+  /** A failed send/analysis: the plain-words error, plus — when no model answered — the setup
+   *  diagnosis on the answer itself and a health re-check so the chip stops claiming ready (F-01). */
+  const failLine = (a: Message, raw: unknown) => {
+    a.error = friendly(raw, modelHealthRef.current)
+    if (isModelDownError(raw)) {
+      a.modelDown = true
+      window.dispatchEvent(new CustomEvent('openlex:model-health'))
+    }
+  }
 
   // ── asking ──
   const send = async (raw: string) => {
@@ -456,8 +468,8 @@ export default function Research() {
         else if (ev.type === 'warning') patch((a) => { a.notes = [...(a.notes || []), String(ev.message || '')] })
         else if (ev.type === 'strategy') patch((a) => { a.reading = String(ev.text || '') })
         else if (ev.type === 'withheld') patch((a) => { a.notes = [...(a.notes || []), t('chat.withheld', 'Your firm\'s rules held this answer back{{why}}. Do not rely on the text above.', { why: ev.message ? `: ${ev.message}` : '' })] })
-        else if (ev.type === 'skill_suggestion' && ev.name) patch((a) => { a.tip = t('chat.skillTip', 'Your firm\'s instructions “{{title}}” may fit — type /{{name}} followed by your question to use them.', { title: ev.title || ev.name, name: ev.name }) })
-        else if (ev.type === 'error' && !ev.recoverable) { failed = true; patch((a) => { a.error = friendly(ev.message, modelHealthRef.current) }) }
+        else if (ev.type === 'skill_suggestion' && ev.name) patch((a) => { a.tip = t('chat.skillTip', 'Your firm\'s instructions “{{title}}” may fit this matter. In the terminal app, type /{{name}} followed by your question to use them.', { title: ev.title || ev.name, name: ev.name }) })
+        else if (ev.type === 'error' && !ev.recoverable) { failed = true; patch((a) => failLine(a, ev.message)) }
         else if (ev.type === 'permission') setPerm(ev)
         else if (ev.type === 'permission_result' && ev.by !== 'lawyer') {
           setPerm((p: any) => { if (p?.id === ev.id) sys(`${permission.settled(ev)}: ${p.summary}`, 'warn'); return p?.id === ev.id ? null : p })
@@ -466,7 +478,7 @@ export default function Research() {
       stopped = !!r?.stopped
     } catch (err) {
       failed = true
-      patch((a) => { a.error = friendly(err, modelHealthRef.current) })
+      patch((a) => failLine(a, err))
     }
     flush()
     patch((a) => {
@@ -594,12 +606,12 @@ export default function Research() {
         patch((a) => { a.act = applyEvent(a.act!, ev, at, modelHealthRef.current) })
         if (ev.type === 'analysis') patch((a) => { a.analyses = [...(a.analyses || []), ev.analysis] })
         else if (ev.type === 'step' && ev.step === 'plan') patch((a) => { a.reading = ev.plain })
-        else if (ev.type === 'error' && !ev.recoverable) patch((a) => { a.error = friendly(ev.message, modelHealthRef.current) })
+        else if (ev.type === 'error' && !ev.recoverable) patch((a) => failLine(a, ev.message))
         else if (ev.type === 'permission') setPerm(ev)
       }, streamId)
       stopped = !!r?.stopped
     } catch (err) {
-      patch((a) => { a.error = friendly(err, modelHealthRef.current) })
+      patch((a) => failLine(a, err))
     }
     patch((a) => {
       a.act = endActivity(a.act!, Date.now(), stopped)
@@ -770,7 +782,7 @@ export default function Research() {
               )
             }
             return <Answer key={m.id} onPermission={setPerm} m={m} now={now} live={!!running && m === messages[messages.length - 1]} openSteps={!!openSteps[m.id]} toggleSteps={() => setOpenSteps((s) => ({ ...s, [m.id]: !s[m.id] }))}
-              onCopy={() => copy(m)} copied={copied === m.id} onWord={wordLink.connected && m.content ? () => toWord(m) : null} sentToWord={sentToWord === m.id} onStop={stop} matterId={matterId} />
+              onCopy={() => copy(m)} copied={copied === m.id} onWord={wordLink.connected && m.content ? () => toWord(m) : null} sentToWord={sentToWord === m.id} onStop={stop} matterId={matterId} onSetup={() => navigate('/setup')} />
           })}
           </div>
         </div>
@@ -882,9 +894,9 @@ export default function Research() {
 
 // ── one answer ─────────────────────────────────────────────────────────────
 
-function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, sentToWord, onStop, matterId = null, onPermission }: {
+function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, sentToWord, onStop, matterId = null, onPermission, onSetup }: {
   m: Message; now: number; live: boolean; matterId?: string | null; openSteps: boolean; toggleSteps: () => void; onPermission?: (ev: any) => void
-  onCopy: () => void; copied: boolean; onWord: (() => void) | null; sentToWord: boolean; onStop: () => void
+  onCopy: () => void; copied: boolean; onWord: (() => void) | null; sentToWord: boolean; onStop: () => void; onSetup?: () => void
 }) {
   const { t } = useTranslation()
   const act = m.act
@@ -999,7 +1011,17 @@ function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, 
               {(act.judge.notes || []).map((n, i) => <div key={i}>! {t('chat.judgeNote', 'Second pass')}: {n}</div>)}
             </div>
           )}
-          {m.error && <div className="text-sm text-red-400">✗ {m.error}</div>}
+          {m.error && (
+            <div className="text-sm text-red-400">
+              ✗ {m.error}
+              {m.modelDown && onSetup && (
+                <span className="block mt-1 text-parchment">
+                  {t('chat.modelDownWhy', 'The AI is not ready: no model on this computer answered, and no other service is set up to answer instead. Set the AI up now, then try again.')}{' '}
+                  <button type="button" className="btn-primary !py-1 text-sm" onClick={onSetup}>{t('chat.setupNow', 'Set it up now')}</button>
+                </span>
+              )}
+            </div>
+          )}
           {m.stopNote ? <div className="text-xs text-antique">{m.stopNote}</div> : m.stored && act?.stopped ? <div className="text-xs text-antique">{t('chat.wasStopped', '(stopped)')}</div> : null}
           {m.tip && <div className="text-xs text-antique">{m.tip}</div>}
         </div>

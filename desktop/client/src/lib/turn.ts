@@ -8,6 +8,7 @@
 // windows say the same thing.
 
 import i18n from '../i18n'
+import { isModelDownError, isNoLocalModelError } from './modelHealth'
 
 // ── words ──────────────────────────────────────────────────────────────
 
@@ -394,9 +395,10 @@ export function friendly(err: unknown, health?: FriendlyHealth | null) {
     if (health.state === 'not-installed') return tr('err.noLocal', 'No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.')
     return tr('err.modelDown', '{{name}} is installed but is not answering right now ({{reason}}). Open the model menu (/model) to check it or choose another model.', { name: health.modelTitle || health.modelId || (de ? 'Das lokale Modell' : 'The local model'), reason: health.reason?.[de ? 'de' : 'en'] || health.reason?.en || '' })
   }
+  // Model-down before network: same shared patterns as the setup diagnosis.
+  if (isNoLocalModelError(m)) return tr('err.noLocal', 'No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.')
+  if (isModelDownError(m)) return tr('err.notReady', 'The AI is not ready: no model answered.')
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|timed? ?out|network|socket hang up/i.test(m)) return tr('err.network', 'The AI service could not be reached. Check the internet connection (or that the firm server is running) and try again.')
-  if (/model not installed|local engine unavailable/i.test(m)) return tr('err.noLocal', 'No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.')
-  if (/model unavailable|not loaded|no model|llama/i.test(m)) return tr('err.notReady', 'The AI is not ready. Check it with /model.')
   if (/privileged/i.test(m)) return tr('err.privileged', 'This matter is privileged, so its documents stay on this computer. Type /privileged off first if that is really intended.')
   if (/Say what to draft/i.test(m)) return tr('err.draftNeed', 'Say what to draft — for example: /draft a non-disclosure agreement between two companies, Austrian law — or attach a document to work on.')
   const first = m.split('\n')[0].replace(/^Error:\s*/, '')

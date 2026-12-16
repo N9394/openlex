@@ -50,3 +50,15 @@ export function healthDetail(h: ModelHealth, lang: 'en' | 'de'): string {
   const reason = h.reason?.[lang] || h.reason?.en || h.state
   return [head, reason, owner].filter(Boolean).join(' — ')
 }
+
+/** A send fault that means "no AI model is installed on this computer (yet)" — shared with turn.ts friendly(). */
+export function isNoLocalModelError(err: unknown): boolean {
+  const m = String((err as any)?.message || err || '')
+  return /model not installed|no local model installed|local engine unavailable|no AI model is installed/i.test(m)
+}
+
+/** A send fault that means "no model answered", as opposed to a key/network/policy fault. */
+export function isModelDownError(err: unknown): boolean {
+  const m = String((err as any)?.message || err || '')
+  return isNoLocalModelError(m) || /model unavailable|not loaded|no model|llama|llm spawn/i.test(m)
+}
