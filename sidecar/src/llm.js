@@ -130,6 +130,12 @@ async function prepare(p, kind, estimateOpts = {}) {
 
 const chars = (messages) => messages.reduce((n, m) => n + String(m.content || '').length, 0)
 
+/** Remove the exact provider key value from an error string before it is audited (item 267). */
+function scrubKey(text, key) {
+  const s = String(text)
+  return key ? s.split(key).join('[redacted]') : s
+}
+
 /** Run one cloud call with compaction, policy, and audit around it. */
 async function cloudCall(kind, messages, opts, run, provider, routeReason) {
   const p = provider || active()
@@ -202,7 +208,7 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
     // Only a call that was actually sent gets a failure outcome line; a
     // pre-send audit failure blocked the send, so there is no failed call
     // to record (and the audit log is the thing that just failed).
-    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: String(err.message).slice(0, 200) })
+    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: scrubKey(String(err.message), key).slice(0, 200) })
     throw err
   }
   } finally {
@@ -297,7 +303,7 @@ async function testProvider(id) {
     policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: true })
     return r
   } catch (err) {
-    policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: false, error: String(err.message).slice(0, 200) })
+    policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: false, error: scrubKey(String(err.message), key).slice(0, 200) })
     throw err
   }
 }
@@ -307,4 +313,4 @@ function providerFor(role) {
   return routing.primary({ role, matterId: policy.currentMatter() })
 }
 
-module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable }
+module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable, _scrubKey: scrubKey }
