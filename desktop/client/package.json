@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --test test/markdown.test.mjs test/palette.test.mjs",
+    "test": "node --test test/markdown.test.mjs test/palette.test.mjs test/model-health.test.mjs",
     "lint": "eslint . --ext ts,tsx"
   },
   "dependencies": {

@@ -133,7 +133,7 @@ function finish(a: Activity, now: number) {
 const sameSource = (x: LawSource, s: LawSource) => (x.chunk_id && x.chunk_id === s.chunk_id) || (x.source_name === s.source_name && x.section === s.section)
 
 /** Fold one engine event into the activity (returns a new object). `done` events only mark a stop: the stream's end finishes it. */
-export function applyEvent(act: Activity, ev: any, now = Date.now()): Activity {
+export function applyEvent(act: Activity, ev: any, now = Date.now(), health?: FriendlyHealth | null): Activity {
   if (!ev || !ev.type) return act
   const a = clone(act)
   switch (ev.type) {
@@ -187,7 +187,7 @@ export function applyEvent(act: Activity, ev: any, now = Date.now()): Activity {
     case 'withheld': push(a, tr('heldBack', 'Your firm\'s rules held this answer back'), now, { failed: true }); finish(a, now); return a
     case 'error':
       if (ev.recoverable) { push(a, tr('partFailed', 'One part could not be finished; going on with the rest'), now, { failed: true }); return a }
-      a.failed = true; push(a, tr('stoppedWhy', 'Stopped: {{why}}', { why: friendly(ev.message) }), now, { failed: true }); finish(a, now); return a
+      a.failed = true; push(a, tr('stoppedWhy', 'Stopped: {{why}}', { why: friendly(ev.message, health) }), now, { failed: true }); finish(a, now); return a
     case 'judge': a.judge = { ran: !!ev.ran, ok: ev.ok, reason: ev.reason, notes: Array.isArray(ev.notes) ? ev.notes : [], unavailable: !!ev.unavailable }; return a
     case 'done': if (ev.stopped) a.stopped = true; return a
     default: return act
@@ -370,7 +370,10 @@ export function patternWords(pattern: unknown) {
 
 // ── errors in one line a lawyer can act on (sidecar/src/explain.js friendly) ──
 
-export function friendly(err: unknown) {
+/** The one model-health object (lib/modelHealth.ts), as friendly() needs it. */
+export type FriendlyHealth = { reachable: boolean; state?: string; providerId?: string | null; modelTitle?: string | null; modelId?: string | null; reason?: { en: string; de: string } }
+
+export function friendly(err: unknown, health?: FriendlyHealth | null) {
   const m = String((err as any)?.message || err || '')
   if (/limit for online AI|SPEND_CAP/i.test(m)) return tr('err.cap', 'This month\'s limit for online AI is reached. Use the AI on this computer (/model local), or raise the limit next to the model name.')
   if (/Claude Fable 5/i.test(m)) return tr('err.fable', 'Claude Fable 5 and 5.1 keep what you send for up to 30 days, so OpenLex does not send client data to them. Choose Claude Sonnet 5.5 or Opus 5.5 (/model).')
@@ -382,6 +385,14 @@ export function friendly(err: unknown) {
   if (/\b401\b|\b403\b|invalid.*key|unauthori[sz]ed|authentication|permission denied/i.test(m)) return tr('err.badKey', 'The AI service did not accept your key. Check the key with /model (the gear next to the service).')
   if (/\b429\b|rate limit|quota|insufficient/i.test(m)) return tr('err.rate', 'The AI service says the account has reached its limit. Try again in a minute, or check your plan.')
   if (/engine path not allowed|engine is not running|Word plugin engine is not running|cannot reach the engine/i.test(m)) return tr('err.engine', 'OpenLex is not running in the background. Restart this app; if it keeps happening, see the log file.')
+  // F-04/F-23: the one health object outranks generic network advice when it
+  // says the selected local model is not answering — name that model (and
+  // its reason) instead of blaming the internet connection.
+  if (health && !health.reachable && (health.providerId === 'local' || health.providerId === 'local-server') && /model|llama|engine unavailable|fetch|econn|network|not loaded|unavailable/i.test(m)) {
+    const de = /^de/i.test(i18n.resolvedLanguage || i18n.language || '')
+    if (health.state === 'not-installed') return tr('err.noLocal', 'No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.')
+    return tr('err.modelDown', '{{name}} is installed but is not answering right now ({{reason}}). Open the model menu (/model) to check it or choose another model.', { name: health.modelTitle || health.modelId || (de ? 'Das lokale Modell' : 'The local model'), reason: health.reason?.[de ? 'de' : 'en'] || health.reason?.en || '' })
+  }
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|timed? ?out|network|socket hang up/i.test(m)) return tr('err.network', 'The AI service could not be reached. Check the internet connection (or that the firm server is running) and try again.')
   if (/model not installed|local engine unavailable/i.test(m)) return tr('err.noLocal', 'No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.')
   if (/model unavailable|not loaded|no model|llama/i.test(m)) return tr('err.notReady', 'The AI is not ready. Check it with /model.')

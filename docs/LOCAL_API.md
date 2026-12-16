@@ -38,7 +38,7 @@ Long-running routes answer with Server-Sent Events: `Content-Type: text/event-st
 | Method | Path | What |
 |---|---|---|
 | GET | `/health` | Liveness. |
-| GET | `/api/status` | Model/provider state: `{ model: { name, provider, local, loaded, error } }`. |
+| GET | `/api/status` | Model/provider state: `{ model: { name, provider, local, loaded, error, health } }`. `health` is the one model-health object (F-04/F-05/F-23) the chip, chat errors, model dialog and Diagnose all read: `{ state: ready\|installed-not-running\|not-installed\|remote, reachable, providerId, modelId, modelTitle, sizeGb, owner: openlex\|ollama\|remote, port11434Owner, reasonCode, reason: {en, de}, llmError, checkedAt }`. `owner` names who holds port 11434 (our supervisor proxy is `openlex`, never Ollama). |
 | GET | `/api/features` | The feature switches from `openlex.json` (`{ features: { grid: true, plans: true, translate: false, … } }`). Front ends hide what a firm turned off: the desktop app hides the Review grid (`grid`) and Plans (`plans`) under "More tools", the Word pane its menu entries (see [HARNESS.md](HARNESS.md#features)). |
 | GET | `/api/setup/status`, `/api/license/status` | First-run and licence state. |
 
