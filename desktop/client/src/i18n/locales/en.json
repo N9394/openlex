@@ -1196,6 +1196,7 @@
     "stoppedAfter": "Stopped after {{took}}",
     "endedEarly": "Ended early after {{took}}",
     "doneIn": "Done in {{took}}",
+    "analysesCount": "{{count}} analyses",
     "answerSoFar": "the answer so far ({{words}})",
     "stoppedByYou": "Stopped by you.",
     "kept": "Kept: {{list}}.",
@@ -1322,6 +1323,7 @@
   },
   "analysis": {
     "choose": "Choose the document to analyse (Word, PDF, Excel, e-mail or text) — or drop it here.",
+    "noFindings": "The analysis produced no findings — the model gave no usable answer. Nothing was written.",
     "savedAt": "Saved",
     "savedIn": "Also saved in the matter folder",
     "show": "show",

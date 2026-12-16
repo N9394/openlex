@@ -422,8 +422,11 @@ async function analyseOne({ matterId, file, text, name, meta = null, focus = '',
     if (!raw.summary && obj.summary && typeof obj.summary === 'object') raw.summary = obj.summary
     for (const k of ['key_terms', 'dates', 'obligations', 'risks', 'clauses', 'glossary']) raw[k].push(...arr(obj[k] ?? obj[k.replace('_', '')] ?? obj[k === 'key_terms' ? 'keyTerms' : k]))
   }
-  if (!raw.summary && !Object.values(raw).some((v) => Array.isArray(v) && v.length) && stats.errors.length) {
-    throw new Error(`${name}: the model gave no usable answer (${stats.errors[0]})`)
+  // Nothing usable at all ⇒ the run failed (F-06): never write an empty
+  // report and call it finished. A model that answered with an empty
+  // object is indistinguishable from one that gave no answer.
+  if (!raw.summary && !Object.values(raw).some((v) => Array.isArray(v) && v.length)) {
+    throw new Error(`${name}: the model gave no usable answer${stats.errors.length ? ` (${stats.errors[0]})` : ' (empty answer)'}`)
   }
 
   // ── verify: quotes, locations, dates, parties ──
