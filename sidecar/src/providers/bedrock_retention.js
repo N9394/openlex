@@ -19,6 +19,7 @@ const path = require('path')
 const { DATA_DIR } = require('../config')
 const { sigv4, parseCreds } = require('./bedrock')
 const { httpError, timeoutSignal } = require('./common')
+const pg = require('./guard')
 
 const STATE = path.join(DATA_DIR, 'bedrock-retention.json')
 
@@ -31,7 +32,7 @@ async function request(p, key, method, body) {
   const headers = creds.bearer
     ? { Authorization: `Bearer ${creds.bearer}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }
     : sigv4({ method, url, body: payload, region: p.region || 'eu-central-1', creds, contentType: body ? 'application/json' : null })
-  const res = await fetch(url, { method, headers, ...(body ? { body: payload } : {}), signal: timeoutSignal(20000) })
+  const res = await pg.guardedFetch(url, { method, headers, ...(body ? { body: payload } : {}), signal: timeoutSignal(20000) }, { allowPrivate: !!p.local })
   if (!res.ok) throw await httpError(res, 'AWS Bedrock data retention')
   return res.json()
 }
