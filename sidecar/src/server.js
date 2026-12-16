@@ -496,7 +496,7 @@ async function handle(req, res) {
         const m = matters.get(body.matterId)
         if (!m) throw new Error('pick a matter first')
         const ws = require('./workspace')
-        ws.setBase(require('./agent-config').load().workspace)
+        ws.applySavedBase()
         const date = String(body.date || new Date().toISOString()).slice(0, 10)
         const subject = String(body.subject || '(no subject)').slice(0, 200)
         const safe = subject.replace(/[^\p{L}\p{N} _.-]+/gu, '_').slice(0, 80).trim() || 'email'
@@ -567,7 +567,7 @@ async function handle(req, res) {
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       const matterId = body.matterId || matterIdFor(body, null)
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       // Activity record + `model` events: what was read and where data went.
       const rec = require('./activity').start({ matterId, kind: body.type, asked: [body.playbook, body.target].filter(Boolean).join(' · '), client: clientOf(req), files: [body.file, body.fileA, body.fileB].filter(Boolean) })
       const out = (e) => { rec.see(e); sendSse(res, e) }
@@ -589,14 +589,14 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/api/models') {
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       const models = require('./models')
       const model = url.searchParams.get('model')
       if (model) return sendJson(res, 200, { profile: models.profileFor({ kind: url.searchParams.get('kind') || 'hosted', model }) })
       return sendJson(res, 200, { profiles: models.all(), generic: models.GENERIC, roles: models.explain({ matterId: url.searchParams.get('matterId') || null }), problems: models.validate(require('./harness').load().models) })
     }
     if (req.method === 'GET' && p === '/api/prompts') {
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       const pr = require('./prompts')
       return sendJson(res, 200, { ...pr.explain(url.searchParams.get('message') || '', { afterTool: url.searchParams.get('afterTool') || null, docFull: url.searchParams.get('docFull') === '1' }), blocks: pr.blocks().map((b) => ({ id: b.id, when: b.when || null, origin: b.origin, tokens: require('./compress').estimateTokens(b.text) })) })
     }
@@ -607,7 +607,7 @@ async function handle(req, res) {
     }
     // Agent profiles: the list, and making one in the app (agents.js).
     if (p === '/api/agents' || p.startsWith('/api/agents/')) {
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./agents').handle(req.method, p, url.searchParams, body)
       if (r) return sendJson(res, r.status, r.json)
@@ -615,14 +615,14 @@ async function handle(req, res) {
     // The second pass on answers: on by default, the lawyer's switch, the firm's lock (judge.js).
     if (p === '/api/config/judge') {
       const judge = require('./judge')
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       if (req.method === 'GET') return sendJson(res, 200, judge.settings())
       const body = await readBody(req)
       try { const st = judge.setEnabled(body.enabled !== false); hub.publish('provider-changed', {}, clientOf(req)); return sendJson(res, 200, st) } catch (err) { return sendJson(res, err.code === 'LOCKED' ? 403 : 400, { error: err.message, ...judge.settings() }) }
     }
     // Panel: agents working together (panel.js) — estimate, run (streamed), result, export.
     if (p === '/api/panel' || p.startsWith('/api/panel/') || p === '/api/panels') {
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       if (req.method === 'POST' && p === '/api/panel/run') return runPanel(req, res)
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./panel').handle(req.method, p, url.searchParams, body)
@@ -631,7 +631,7 @@ async function handle(req, res) {
     // ── Data sources (the firm's databases and subscriptions) ──────────
     if (p === '/api/sources' || p.startsWith('/api/sources/')) {
       const src = require('./sources')
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       try {
         const law = require('./connectors')
         // Law sources (connectors/): one plain list for every front end.
@@ -675,7 +675,7 @@ async function handle(req, res) {
     // ── Permissions: what the agent may do without asking ───────────────
     if (p === '/api/permissions' || p.startsWith('/api/permissions/')) {
       const perms = require('./permissions')
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       try {
         if (req.method === 'GET' && p === '/api/permissions') return sendJson(res, 200, perms.describe())
         if (req.method !== 'POST') return sendJson(res, 404, { error: 'not found' })
@@ -699,7 +699,7 @@ async function handle(req, res) {
     // Feature switches only (openlex.json → features): front ends hide what a firm turned off.
     if (req.method === 'GET' && p === '/api/features') {
       try {
-        require('./workspace').setBase(require('./agent-config').load().workspace)
+        require('./workspace').applySavedBase()
         return sendJson(res, 200, { features: require('./harness').load().features || {} })
       } catch (err) { return sendJson(res, 200, { features: {}, error: err.message }) }
     }
@@ -708,7 +708,7 @@ async function handle(req, res) {
     if (p === '/api/harness' || p.startsWith('/api/harness/')) {
       const harness = require('./harness')
       const routing = require('./routing')
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       try {
         if (req.method === 'GET' && p === '/api/harness') {
           const matterId = url.searchParams.get('matterId') || null
@@ -732,7 +732,7 @@ async function handle(req, res) {
     // ── Lists (matter checklists and trackers, audited) ──────────────────
     if (p === '/api/lists' || p.startsWith('/api/lists/')) {
       const lists = require('./lists')
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       try {
         if (req.method === 'GET' && p === '/api/lists') {
           const matterId = url.searchParams.has('matterId') ? (url.searchParams.get('matterId') || null) : undefined
@@ -777,7 +777,7 @@ async function handle(req, res) {
         if (p === '/api/monitors/check') return sendJson(res, 200, body.id ? await mon.check(body.id) : { results: await mon.checkDue(0) })
         if (p === '/api/monitors/alerts/read') return sendJson(res, 200, { unread: mon.markRead(body.ids || 'all') })
         if (p === '/api/monitors/alerts/file') {
-          require('./workspace').setBase(require('./agent-config').load().workspace)
+          require('./workspace').applySavedBase()
           return sendJson(res, 200, { file: mon.fileAlert(body.id) })
         }
         return sendJson(res, 404, { error: 'not found' })
@@ -789,7 +789,7 @@ async function handle(req, res) {
     // ── Plans (propose → lawyer approves → run, with checkpoints) ───────
     if (p === '/api/plans' || p.startsWith('/api/plans/')) {
       const planMod = require('./plan')
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       try {
         if (req.method === 'GET' && p === '/api/plans') {
           const matterId = url.searchParams.has('matterId') ? (url.searchParams.get('matterId') || null) : undefined
@@ -839,7 +839,7 @@ async function handle(req, res) {
     // ── Skills (firm instructions as SKILL.md files) ─────────────────────
     if (p === '/api/skills' || p.startsWith('/api/skills/')) {
       const skillsMod = require('./skills')
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       try {
         if (req.method === 'GET' && p === '/api/skills') {
           return sendJson(res, 200, { skills: skillsMod.list().map(({ body, file, ...rest }) => rest) })
@@ -951,7 +951,7 @@ async function handle(req, res) {
         if (p === '/api/grids/cell') return sendJson(res, 200, { cell: grid.setCell(body.id, body) })
         if (p === '/api/grids/delete') { grid.remove(body.id); return sendJson(res, 200, { ok: true }) }
         if (p === '/api/grids/export') {
-          require('./workspace').setBase(require('./agent-config').load().workspace)
+          require('./workspace').applySavedBase()
           return sendJson(res, 200, grid.exportGrid(body.id))
         }
         if (p === '/api/grids/run') {
@@ -1039,14 +1039,14 @@ async function handle(req, res) {
         && !isPaneRequest(req) && !hub.tokenOk(req)) {
         return sendJson(res, 401, { error: 'hub token required' })
       }
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./overview').handle(req.method, p, url.searchParams, body)
       return sendJson(res, r.status, r.json)
     }
     // The AI record (record.js): what the AI did, merged from the audit and activity logs; check, export, retention.
     if (p === '/api/record' || p.startsWith('/api/record/')) {
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./record').handle(req.method, p, url.searchParams, body)
       if (r) return sendJson(res, r.status, r.json)
@@ -1254,7 +1254,7 @@ async function handle(req, res) {
           }
           for (const f of (Array.isArray(body.files) ? body.files : []).filter((x) => typeof x === 'string').slice(0, 50)) {
             try {
-              require('./workspace').setBase(require('./agent-config').load().workspace)
+              require('./workspace').applySavedBase()
               const r = await require('./read').readDocument({ file: require('./workflows_docs').resolveDoc(matterId, f), name: path.basename(f) }, { ocr: false })
               items.push({ name: r.name, text: r.text })
             } catch { /* not readable here: the run reports it */ }
@@ -1511,7 +1511,7 @@ async function handle(req, res) {
       let checks = []
       if (opts.playbook) {
         try {
-          require('./workspace').setBase(require('./agent-config').load().workspace)
+          require('./workspace').applySavedBase()
           checks = require('./workflows').loadPlaybook(opts.playbook).checks
         } catch (err) { sendSse(res, { type: 'warning', message: `The firm checklist could not be loaded (${err.message}); reviewing without it.` }) }
       }
@@ -1550,7 +1550,7 @@ async function handle(req, res) {
     if (req.method === 'POST' && p === '/api/review/export') {
       const body = await readBody(req, 5)
       try {
-        require('./workspace').setBase(require('./agent-config').load().workspace)
+        require('./workspace').applySavedBase()
         const entry = body.docId ? getDoc(body) : null
         const matterId = body.matterId || (entry ? matterIdFor(body, entry) : null)
         const file = require('./review').exportReview({ title: body.title, side: body.side, findings: body.findings, format: body.format, matterLabel: require('./workflows').matterLabel(matterId) })
@@ -1575,7 +1575,7 @@ async function handle(req, res) {
         return sendJson(res, 413, { error: /too large/.test(err.message) ? limits.tooLargeMessage('This file', +(req.headers['content-length'] || 0) / 1.37) : err.message, code: 'FILE_TOO_LARGE' })
       }
       try {
-        require('./workspace').setBase(require('./agent-config').load().workspace)
+        require('./workspace').applySavedBase()
         const matterId = body.matterId || null
         const att = await policy.withMatter(matterId, () => require('./attachments').add({
           name: body.name, file: body.file, buffer: typeof body.data === 'string' ? Buffer.from(body.data, 'base64') : undefined,
@@ -1610,7 +1610,7 @@ async function handle(req, res) {
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       const matterId = body.matterId || null
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       const attachments = Array.isArray(body.attachments) ? body.attachments.filter((x) => typeof x === 'string').slice(0, 20) : []
       const files = Array.isArray(body.files) ? body.files : body.file ? [body.file] : []
       let names = []
@@ -1656,7 +1656,7 @@ async function handle(req, res) {
     if (req.method === 'POST' && p === '/api/analysis/export') {
       const body = await readBody(req)
       try {
-        require('./workspace').setBase(require('./agent-config').load().workspace)
+        require('./workspace').applySavedBase()
         return sendJson(res, 200, require('./analysis').exportAnalysis(body.id, body.format))
       } catch (err) { return sendJson(res, 400, { error: err.message }) }
     }
@@ -1670,7 +1670,7 @@ async function handle(req, res) {
     // M&A pages), drafts (the old Workshop) and the app's search.
     if (p === '/api/saved' || p.startsWith('/api/saved/') || p === '/api/investigation' || p.startsWith('/api/investigat') || p === '/api/diligence' || p.startsWith('/api/diligence/') || p === '/api/drafts' || p === '/api/draft' || p.startsWith('/api/draft/') || p === '/api/find') {
       const body = req.method === 'POST' ? await readBody(req, 20) : {}
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       const mod = p === '/api/find' ? require('./find') : p.startsWith('/api/saved') ? require('./saved') : p.startsWith('/api/investigat') ? require('./investigate') : p.startsWith('/api/diligence') ? require('./diligence') : require('./draft')
       let folderDir = null
       try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
@@ -1679,7 +1679,7 @@ async function handle(req, res) {
     }
     if (p === '/api/batches' || p === '/api/batch' || p.startsWith('/api/batch/')) {
       const body = req.method === 'POST' ? await readBody(req) : {}
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       let folderDir = null
       try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
       const r = await require('./folder').run(folderDir, () => require('./batch').handle(req.method, p, url.searchParams, body))
@@ -1829,9 +1829,9 @@ async function handle(req, res) {
     // Sandboxed workspace (Batch W1).
     if (req.method === 'GET' && p === '/api/workspace') {
       const ws = require('./workspace')
-      const { load } = require('./agent-config')
-      ws.setBase(load().workspace)
-      return sendJson(res, 200, { base: ws.base(), files: ws.listFiles('') })
+      const base = ws.applySavedBase()
+      const problem = ws.savedBaseProblem()
+      return sendJson(res, 200, { base, files: ws.listFiles(''), ...(problem ? { warning: problem } : {}) })
     }
     // A working folder before it is used (folder.js): can it be one, is it
     // the whole home folder, how many documents are in it.
@@ -1849,7 +1849,7 @@ async function handle(req, res) {
       const body = await readBody(req, 20)
       const fo = require('./folder')
       const perms = require('./permissions')
-      require('./workspace').setBase(require('./agent-config').load().workspace)
+      require('./workspace').applySavedBase()
       let dir
       try { dir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
       return fo.run(dir, () => {
@@ -1872,8 +1872,7 @@ async function handle(req, res) {
     if (req.method === 'POST' && p === '/api/workspace/reveal') {
       const body = await readBody(req)
       const ws = require('./workspace')
-      const { load } = require('./agent-config')
-      ws.setBase(load().workspace)
+      ws.applySavedBase()
       let target = ws.base()
       if (body.path) {
         try { target = ws.resolve(body.path) } catch { /* keep base */ }
@@ -1887,9 +1886,10 @@ async function handle(req, res) {
       const body = await readBody(req)
       const ws = require('./workspace')
       const { save } = require('./agent-config')
-      ws.setBase(body.path)
-      save({ workspace: ws.base() })
-      return sendJson(res, 200, { base: ws.base() })
+      let base
+      try { base = ws.setBase(body.path) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      save({ workspace: base })
+      return sendJson(res, 200, { base })
     }
 
     // Drafting recipes (Batch 2.7) + law section (Batch 2.8).
@@ -1914,8 +1914,7 @@ async function handle(req, res) {
     if (req.method === 'POST' && p === '/api/workspace/open-ics') {
       const body = await readBody(req)
       const ws = require('./workspace')
-      const { load } = require('./agent-config')
-      ws.setBase(load().workspace)
+      ws.applySavedBase()
       try {
         const target = body.path ? ws.resolve(body.path) : ws.base()
         await require('./calendar').openICS(target)

@@ -13,20 +13,177 @@ const os = require('os')
 const path = require('path')
 
 // OPENLEX_WORKSPACE overrides the default (tests, portable installs); the
-// user's Settings choice still wins over both.
-const DEFAULT_BASE = process.env.OPENLEX_WORKSPACE ? path.resolve(process.env.OPENLEX_WORKSPACE)
-  : process.platform === 'win32'
-    ? path.join(process.env.USERPROFILE || 'C:\\Users\\public', 'LexVault')
-    : path.join(os.homedir(), 'LexVault')
+// user's Settings choice still wins over both. The env override is
+// validated below once setBaseProblem exists, so it cannot smuggle a
+// broad root past the same rules Settings has to obey.
+const FALLBACK_BASE = process.platform === 'win32'
+  ? path.join(process.env.USERPROFILE || 'C:\\Users\\public', 'LexVault')
+  : path.join(os.homedir(), 'LexVault')
+const RAW_DEFAULT_BASE = process.env.OPENLEX_WORKSPACE ? path.resolve(process.env.OPENLEX_WORKSPACE) : FALLBACK_BASE
 
-let baseDir = DEFAULT_BASE
+let baseDir = RAW_DEFAULT_BASE
 
-/** Configure the workspace root (Settings). Returns the effective path. */
+/** True when any component of `abs` is a symlink whose target does not exist (dangling or looping). */
+function hasDanglingSymlinkComponent(abs) {
+  const root = path.parse(abs).root
+  let cur = root
+  for (const part of abs.slice(root.length).split(path.sep).filter(Boolean)) {
+    cur = path.join(cur, part)
+    let st
+    try { st = fs.lstatSync(cur) } catch { return false } // nonexistent tail: no symlink below it either
+    if (st.isSymbolicLink() && !fs.existsSync(cur)) return true
+  }
+  return false
+}
+
+/** Expands a leading `~` to the home folder, like folder.js does. */
+function expandHomePrefix(raw) {
+  if (raw === '~') return os.homedir()
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(os.homedir(), raw.slice(2))
+  return raw
+}
+
+/**
+ * Why `dir` may not become the workspace root, or null when it may.
+ * The workspace root is the single confinement boundary for every file
+ * tool, so it must never be a broad root (the home folder, the whole
+ * computer or anything above the home folder), a system folder, or
+ * OpenLex's own data folder — otherwise setBase disables confinement
+ * for all downstream calls (item 169). Both the path as written and
+ * its real (symlink-free) path must sit under the home folder or
+ * under os.tmpdir() (the test/fixture location). A folder that does
+ * not exist yet may be created by setBase, but only under those rules.
+ */
+function setBaseProblem(dir) {
+  if (dir === null || dir === undefined) return null
+  if (typeof dir !== 'string') return 'the workspace path must be a string'
+  const raw = dir.trim()
+  if (!raw) return null // empty keeps the current base
+  const resolved = path.resolve(expandHomePrefix(raw))
+  // A dangling symlink component cannot be realpath-checked (existsSync
+  // is false for it), so refuse the broken shortcut itself rather than
+  // treating it as a literal folder under home/tmp.
+  if (hasDanglingSymlinkComponent(resolved)) return 'the workspace folder points through a broken shortcut; choose the folder itself instead'
+  const real = realPathOf(resolved)
+  const home = os.homedir()
+  const realHome = realPathOf(home)
+  const tmp = os.tmpdir()
+  const realTmp = realPathOf(tmp)
+  const norm = (x) => (process.platform === 'darwin' || process.platform === 'win32') ? String(x).toLowerCase() : String(x)
+  const sameOrUnder = (p, root) => { const a = norm(p); const b = norm(root); return a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep) }
+  // Broad roots — the whole computer, the home folder, or a parent of
+  // it — by either spelling (a symlink to / must not slip through).
+  if (sameOrUnder(home, resolved) || sameOrUnder(realHome, real)) {
+    return resolved === path.parse(resolved).root || real === path.parse(real).root
+      ? 'the workspace folder must be a specific folder, not the whole computer'
+      : 'the workspace folder must be a specific folder, not your home folder or a folder above it'
+  }
+  // The temp folder itself is a broad root too (it holds every other
+  // test's scratch dir); only a subfolder of it may be a workspace.
+  if (norm(resolved) === norm(tmp) || norm(real) === norm(realTmp)) {
+    return 'the workspace folder must be a specific folder, not the whole temporary folder'
+  }
+  // System folders (same list as folder.js, plus the merged Unix ones).
+  const systemDirs = ['/bin', '/sbin', '/usr', '/etc', '/dev', '/opt', '/boot', '/proc', '/sys', '/lib', '/lib64', '/root', '/snap', '/var', '/run', '/srv', '/System', '/Library', '/private', '/cores', '/Applications']
+  for (const s of systemDirs) {
+    if (norm(resolved) === norm(s) || norm(real) === norm(s)) return `${resolved} is a system folder; choose the folder with your documents instead`
+  }
+  // OpenLex's own data folder is never a workspace root, and neither
+  // is a folder that contains it (the tools would then read every
+  // store). A subfolder of the data folder is the caller's own
+  // confined area and stays allowed.
+  try {
+    const dataDir = path.resolve(require('./config').DATA_DIR)
+    if (sameOrUnder(dataDir, resolved) || sameOrUnder(realPathOf(dataDir), real)) {
+      return "that is OpenLex's own data folder (or a folder containing it); choose the folder with your documents instead"
+    }
+  } catch { /* config unavailable: fall through */ }
+  // Must sit under the home folder or the temp folder — as written
+  // AND for real, so a symlink out of either is refused.
+  const logicalOk = sameOrUnder(resolved, home) || sameOrUnder(resolved, tmp)
+  const realOk = sameOrUnder(real, realHome) || sameOrUnder(real, realTmp)
+  if (!logicalOk || !realOk) return 'the workspace folder must be inside your home folder (or a temporary folder for tests)'
+  return null
+}
+
+/** True when dir can be the workspace root: absent (created on use) or a folder — never an existing file. */
+function usableAsBase(dir) {
+  try { return fs.statSync(dir).isDirectory() } catch { return true }
+}
+
+const DEFAULT_BASE = !setBaseProblem(RAW_DEFAULT_BASE) && usableAsBase(RAW_DEFAULT_BASE) ? RAW_DEFAULT_BASE
+  : !setBaseProblem(FALLBACK_BASE) && usableAsBase(FALLBACK_BASE) ? FALLBACK_BASE
+    : path.join(os.tmpdir(), 'openlex-workspace')
+if (DEFAULT_BASE !== RAW_DEFAULT_BASE) {
+  console.warn(`[workspace] default workspace ${RAW_DEFAULT_BASE} cannot be used (${setBaseProblem(RAW_DEFAULT_BASE)}); using ${DEFAULT_BASE}`)
+  baseDir = DEFAULT_BASE
+}
+
+/** Creates the workspace folder, with a plain error the Settings route can show. */
+function ensureWorkspaceDir(dir) {
+  try { fs.mkdirSync(dir, { recursive: true }) } catch (err) { throw new Error(`could not create the workspace folder: ${err.message}`) }
+}
+
+/** Configure the workspace root (Settings). Returns the effective path. Throws on a broad/system/data root; null/empty keeps the current base. The folder is created before baseDir moves, so a failed creation leaves the previous base in force. */
 function setBase(dir) {
-  if (dir && typeof dir === 'string' && dir.trim()) baseDir = path.resolve(dir.trim())
-  fs.mkdirSync(baseDir, { recursive: true })
+  if (dir === null || dir === undefined) { ensureWorkspaceDir(baseDir); savedWorkspaceProblem = null; return baseDir }
+  if (typeof dir !== 'string') throw new Error('the workspace path must be a string')
+  const raw = dir.trim()
+  if (!raw) { ensureWorkspaceDir(baseDir); savedWorkspaceProblem = null; return baseDir }
+  const problem = setBaseProblem(raw)
+  if (problem) throw new Error(problem)
+  const candidate = path.resolve(expandHomePrefix(raw))
+  ensureWorkspaceDir(candidate)
+  baseDir = candidate
+  savedWorkspaceProblem = null
   return baseDir
 }
+
+let savedWorkspaceProblem = null
+
+/**
+ * Re-applies the Settings-saved workspace (the boot/reload call sites).
+ * A saved folder the current rules refuse — including one saved before
+ * item 169 existed — falls back to the default base and records the
+ * problem (savedBaseProblem) instead of throwing into request handlers,
+ * some of which call this after SSE headers are already sent.
+ */
+function applySavedBase() {
+  let saved
+  try {
+    saved = require('./agent-config').load().workspace
+  } catch (err) {
+    const problem = `The saved workspace folder cannot be read (${err.message}); OpenLex is using ${baseDir} until you choose a document folder again.`
+    if (savedWorkspaceProblem !== problem) console.warn(`[workspace] ${problem}`)
+    savedWorkspaceProblem = problem
+    return baseDir
+  }
+  if (!saved) {
+    try { return setBase(null) } catch (err) {
+      let fallback = baseDir
+      try { fallback = setBase(DEFAULT_BASE) } catch { /* keep the current base */ }
+      const problem = `The workspace folder cannot be used (${err.message}); OpenLex is using ${fallback} until you choose a document folder again.`
+      if (savedWorkspaceProblem !== problem) console.warn(`[workspace] ${problem}`)
+      savedWorkspaceProblem = problem
+      return fallback
+    }
+  }
+  try {
+    const base = setBase(saved)
+    savedWorkspaceProblem = null
+    return base
+  } catch (err) {
+    let fallback = baseDir
+    try { fallback = setBase(DEFAULT_BASE) } catch { /* keep the current base */ }
+    const problem = `The saved workspace folder cannot be used (${err.message}); OpenLex is using ${fallback} until you choose a document folder again.`
+    if (savedWorkspaceProblem !== problem) console.warn(`[workspace] ${problem}`)
+    savedWorkspaceProblem = problem
+    return fallback
+  }
+}
+
+/** Why the saved workspace was not applied by the last applySavedBase(), or null. */
+function savedBaseProblem() { return savedWorkspaceProblem }
 
 function base() { return baseDir }
 
@@ -361,4 +518,4 @@ function runBash(command, maxChars = 8000, timeoutMs = 10000) {
   })
 }
 
-module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, DEFAULT_BASE }
+module.exports = { setBase, setBaseProblem, applySavedBase, savedBaseProblem, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, DEFAULT_BASE }
