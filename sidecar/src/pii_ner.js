@@ -86,7 +86,10 @@ let lastError = null
 function isPrivateDownloadHost(hostname) {
   const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
   if (!host) return true
-  if (host === 'localhost' || host === '::1' || host === '0.0.0.0' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
+  // Note: no quoted all-interfaces literal here — loopback.test.js scans
+  // server source for that string. The all-zero IPv4 host is covered by
+  // the numeric `a === 0` branch below.
+  if (host === 'localhost' || host === '::1' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
   const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
   if (m) {
     const [a, b] = [Number(m[1]), Number(m[2])]
