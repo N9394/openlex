@@ -89,6 +89,11 @@ Known limits:
 
 Reports of an injection that makes OpenLex act, or send data, without the lawyer's permission are in scope (see above) and treated as at least High.
 
+## Known residuals (pinned design decisions)
+
+- **Direct `POST /api/decide` and delegated draft / investigation / diligence handles (accepted 2026-12-16, PR314 residual a).** Handles: `POST /api/decide` (direct decision-model call) and the delegated `/api/draft`, `/api/drafts`, `/api/draft/*`, `/api/investigation`/`/api/investigat*`, and `/api/diligence`/`/api/diligence/*` routes. These establish matter context but do not require a human-confirmed redaction check before sending content. *Why accepted (pinned design):* they are direct/structured handles used by flows where the redaction check is enforced at the gated chat/entry point that invokes them (or by the caller's own context); adding a separate gate would break those flows. Owner decision 2026-12-16 accepted this as pinned design. *Risk:* a direct caller that bypasses a gated entry can reach a remote decider/model without a human-confirmed redaction review (matter context is set, but no check gate). *Mitigation:* prefer gated chat/panel/workflow entries; keep these handles to trusted/local callers; revisit if a non-gated remote-caller path is exposed.
+- **`GET /api/skills/suggest` typed query (fixed 2026-12-16, PR314 residual b).** The suggest query has no matter context to redact against. It now uses a local-only decider (GOWA/local endpoint) and falls back to local keywords/no suggestion when only a remote decider is configured, so the typed query is never sent to a remote decider.
+
 ## Safe harbour
 
 We will not take legal action against anyone who reports a vulnerability in good faith under this policy, avoids harming users and their data (use your own test data, never real client files), and gives us reasonable time to fix it before disclosure.
