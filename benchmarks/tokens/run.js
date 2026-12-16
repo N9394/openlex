@@ -360,7 +360,7 @@ async function worker(profileName, keep) {
       mk('Fault is not required.'),
       mk('One clause is resolved per suggestion.', { clauseText: ('A distinct resolved clause about the security deposit of EUR 9,000. ').repeat(4).slice(0, 240) }),
     ]
-    const verdicts = await judge.judgeSuggestions({ doc: new Document(LEASE, 'bench-judge'), readSectionText: passage }, suggestions, 'The tenant is liable without limitation.')
+    const verdicts = await policy.withMatter(matterId, () => judge.judgeSuggestions({ doc: new Document(LEASE, 'bench-judge'), readSectionText: passage }, suggestions, 'The tenant is liable without limitation.'))
     if (!Array.isArray(verdicts) || verdicts.length !== suggestions.length) throw new Error('judgeSuggestions verdict count mismatch')
     const mine = requests.filter((r) => r.stage === 'judge' && /legal proofreader/.test(r.sysText))
     for (const r of mine) {
@@ -372,7 +372,7 @@ async function worker(profileName, keep) {
         judgeRepeatedTokens += repeats * estimateTokens(top)
       } catch { /* not a JSON payload */ }
     }
-    await judge.checkAnswer({ question: 'Who bears third-party damage?', answer: 'The Tenant shall be liable without limitation for all damage.', evidence: [{ tool: 'document', text: passage }] })
+    await policy.withMatter(matterId, () => judge.checkAnswer({ question: 'Who bears third-party damage?', answer: 'The Tenant shall be liable without limitation for all damage.', evidence: [{ tool: 'document', text: passage }] }))
   })
   stages.judge.repeatedPassageTokens = judgeRepeatedTokens
   // 6 · panel (debate, 2 rounds × 2 agents + moderator)
