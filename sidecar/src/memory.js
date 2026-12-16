@@ -20,6 +20,11 @@ fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
 
 const safeId = (docId) => String(docId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')
 
+const _open = new Set()
+function closeAll() {
+  for (const m of Array.from(_open)) { try { m.close() } catch { /* best effort */ } }
+}
+
 function dbFor(docId) {
   const safe = safeId(docId)
   if (sqlite) {
@@ -47,6 +52,7 @@ class DocMemory {
   constructor(docId) {
     this.docId = docId
     this.sql = sqlite ? dbFor(docId) : dbFor(docId)
+    _open.add(this)
   }
 
   addFact(entity, claim, section) {
@@ -102,7 +108,11 @@ class DocMemory {
   }
 
   close() {
-    if (sqlite && this.sql.close) this.sql.close()
+    _open.delete(this)
+    if (sqlite && this.sql && typeof this.sql.close === 'function') {
+      try { this.sql.close() } catch { /* already closed */ }
+      this.sql = null
+    }
   }
 }
 
@@ -131,4 +141,4 @@ function factsFor(docId) {
   return []
 }
 
-module.exports = { DocMemory, factsFor, DATA_DIR }
+module.exports = { DocMemory, factsFor, DATA_DIR, closeAll }
