@@ -92,3 +92,24 @@ To publish a release, upload the release folder to Hugging Face. Pin the commit,
 
 ## Calibration and "confident → automate, unsure → escalate"
 `train.py` fits one temperature per task family on held-out examples. Then it picks, per task, the lowest probability at which at most 2% of the answers at or above it are wrong (`--max-error`), and reports the share of decisions this automates. These thresholds go into `gowa-model.json`. A firm can override them in `openlex.json` → `"decide": { "thresholds": { … } }`. With fewer than 30 held-out answers for a task, no threshold is trusted (1.0 means never automate). "Automate" means the result is applied and stays visible and reversible. "Escalate" means the lawyer, or the LLM judge, decides. The AI record logs each task call: task, model, number of decisions, how many were confident, and rounded confidences. It never logs content.
+
+## Calibration provenance guard (release gate)
+
+`calibration_guard.py` refuses a release whose calibration cannot be trusted. It
+inspects a release folder / `gowa-model.json` / `calibration.json` and requires
+recorded provenance (`held_out_sources`, `held_out_n`, `synthetic`/`realistic`
+flag). It rejects v0b-style calibration: a synthetic held-out set that scored
+100% and produced an over-confident temperature / threshold-1.0 "never escalate"
+result. It also enforces `n >= 30` per task and flags any task with threshold
+`1.0` coming from a perfect held-out set.
+
+```bash
+python calibration_guard.py --release release/gowa-small-v0
+python calibration_guard.py --model gowa-model.json --calibration calibration.json --provenance calibration_provenance.json
+```
+
+The offline CI workflow `.github/workflows/gowa-gold.yml` runs the shipped
+gold/plumbing checks with no model or network download (`node
+models/gowa/eval/redaction/run.js`, `node models/gowa/eval/tasks/run.js`) and
+the Python tests including the v0b calibration-guard fixture. Gold/gate numbers
+are not changed to accommodate a model.
