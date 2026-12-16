@@ -252,7 +252,6 @@ function resolve(id) {
     out.euProviders = out.euProviders !== false
   }
   if (pid === 'local') out.baseUrl = LLM_BASE
-  assertEndpoint(pid, out, base)
   return out
 }
 

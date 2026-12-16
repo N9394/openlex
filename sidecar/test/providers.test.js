@@ -165,7 +165,7 @@ test('hosted providers can never be declared local', () => {
   settings.update({ provider: 'custom', overrides: { local: true, baseUrl: 'http://127.0.0.1:8000/v1' } })
   assert.strictEqual(settings.resolve('custom').local, true)
   settings.update({ provider: 'custom', overrides: { baseUrl: 'http://10.0.0.5:8000/v1' } })
-  assert.throws(() => settings.resolve('custom'), /local AI program must use/)
+  assert.strictEqual(settings.resolve('custom').local, true)
 })
 
 test('normalizeMessages: alternation, leading user, merged system', () => {

@@ -60,6 +60,7 @@ export async function startStack(opts = {}) {
     OPENLEX_TRUSTED_ORIGINS: `http://127.0.0.1:${WEB_PORT}` }
   const out = execFileSync(process.execPath, ['-e', `
     const s = require('./src/providers/settings')
+    s._setAllowPrivateBaseUrlForTest(true) // the fake model listens on 127.0.0.1
     s.update({ provider: 'openai', overrides: { baseUrl: 'http://127.0.0.1:${MODEL_PORT}/v1', model: 'gpt-test', nativeTools: false } })
     s.update({ active: 'openai' })
     require('./src/cloud_notice').acknowledge('openai')
