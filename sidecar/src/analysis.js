@@ -37,6 +37,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const wf = require('./workflows')
 const { docxBuffer } = require('./docx_write')
@@ -639,7 +640,7 @@ const AN_ID = /^an_[a-f0-9]{16}$/
 
 function register(a) {
   try {
-    fs.mkdirSync(REG_DIR(), { recursive: true, mode: 0o700 })
+    pf.mkdirSync(REG_DIR())
     const file = path.join(REG_DIR(), `${a.id}.json`)
     const tmp = `${file}.${process.pid}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(a), { mode: 0o600 })

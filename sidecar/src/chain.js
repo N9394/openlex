@@ -33,6 +33,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 
@@ -131,20 +132,20 @@ function recover(file) {
   // Seal the unchained lines at the end once (legacy pre-chain entries).
   const marker = chained({ ts: new Date().toISOString(), chain: 'start', why: 'sealed', earlier: { lines: trailing.length, sha256: sha(trailing.join('\n')) } }, lastH)
   const out = `${endsWithNewline ? '' : '\n'}${marker.line}\n`
-  fs.appendFileSync(file, out, { mode: 0o600, flag: 'a' })
+  pf.appendFileSync(file, out)
   return { h: marker.h, size: size + Buffer.byteLength(out) }
 }
 
 /** Append one entry to a chained JSONL file. */
 function append(file, entry) {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  pf.mkdirSync(path.dirname(file))
   let size = 0
   try { size = fs.statSync(file).size } catch { /* new file */ }
   let st = heads.get(file)
   if (!st || st.size !== size) st = recover(file)
   const { line, h } = chained(entry, st.h)
   const text = `${line}\n`
-  fs.appendFileSync(file, text, { mode: 0o600, flag: 'a' })
+  pf.appendFileSync(file, text)
   heads.set(file, { h, size: st.size + Buffer.byteLength(text) })
   return h
 }
@@ -250,7 +251,7 @@ function prune(file, cutoffIso, now = new Date()) {
   const kept = lines.slice(k).map((L) => L.raw)
   const text = `${[marker.line, ...kept].join('\n')}\n`
   const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, text)
+  pf.writeFileSync(tmp, text)
   fs.renameSync(tmp, file)
   let h = lastH
   for (const L of lines.slice(k)) if (L.h) h = L.h

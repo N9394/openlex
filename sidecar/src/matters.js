@@ -17,6 +17,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -40,7 +41,7 @@ function read() {
 function write(d) {
   if (d.unreadable) throw new Error(`matters.json cannot be read; fix it first (${d.unreadable.message})`)
   const { unreadable, ...body } = d
-  fs.mkdirSync(path.dirname(MATTERS_PATH), { recursive: true })
+  pf.mkdirSync(path.dirname(MATTERS_PATH))
   const tmp = `${MATTERS_PATH}.${process.pid}.${Date.now()}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, MATTERS_PATH)
