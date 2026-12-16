@@ -57,7 +57,7 @@ test("static path guard invariant: URL.pathname normalizes dot-segments (defense
   // so /%2e%2e/ collapses before the guard sees it. The guard's own prefix+
   // dotfile checks are defense-in-depth. This pins the invariant (item 213).
   const path = require("node:path")
-  const ADDIN_ROOT = "/opt/openlex/add-in"
+  const ADDIN_ROOT = path.resolve("add-in-root")
   function guard(urlPath) {
     const file = urlPath === "/" ? "/taskpane.html" : urlPath
     const fp = path.normalize(path.join(ADDIN_ROOT, file))
