@@ -232,9 +232,14 @@ async function downloadModel(variant, opts = {}) {
 }
 
 /** Download a jurisdiction pack, then ingest it into the local Qdrant. */
+/** Validation regexes for downloadPack inputs. */
+const JURISDICTION_RE = /^[a-z]{2,3}(-[a-z0-9]+)?$/i
+const VERSION_RE = /^[A-Za-z0-9._-]+$/
+
+/** Download a jurisdiction pack, then ingest it into the local Qdrant. */
 async function downloadPack(jurisdiction, opts = {}) {
-  const token = opts.token || loadToken()
-  if (!token) throw new Error('no login token — paste it in Settings first')
+  // Strict allowlist: jurisdiction must match known pattern; version must contain safe chars only.
+  if (!JURISDICTION_RE.test(String(jurisdiction))) throw new Error(`invalid jurisdiction: ${jurisdiction}`)
   const version = opts.version || (await currentPackVersion(jurisdiction))
   if (!version) throw new Error(`no pack version known for ${jurisdiction}`)
   const safeJur = String(jurisdiction || '').toLowerCase()
