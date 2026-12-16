@@ -26,6 +26,7 @@ const localModels = require('./local_models')
 const secrets = require('./secrets')
 const policy = require('./policy')
 const hub = require('./hub')
+const secretWrites = require('./secret_writes')
 const matters = require('./matters')
 const library = require('./library')
 const mcpClient = require('./mcp/client')
@@ -657,12 +658,16 @@ async function handle(req, res) {
         if (p === '/api/sources/law/get') return sendJson(res, 200, await policy.withMatter(matterId, () => law.get(body)))
         if (p === '/api/sources/enable') return sendJson(res, 200, law.setEnabled(body.name, body.on !== false))
         if (p === '/api/sources/test' && isLaw) return sendJson(res, 200, await policy.withMatter(matterId, () => law.test(body.name, body.query)))
-        if (p === '/api/sources/key' && isLaw) return sendJson(res, 200, await law.setKey(body.name, body.key))
+        if (p === '/api/sources/key' && isLaw) {
+          if (!hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+          return sendJson(res, 200, await law.setKey(body.name, body.key))
+        }
         if (p === '/api/sources/search') return sendJson(res, 200, await policy.withMatter(matterId, () => src.search(body)))
         if (p === '/api/sources/test') return sendJson(res, 200, await policy.withMatter(matterId, () => src.test(body.name, body.query)))
         if (p === '/api/sources/add') return sendJson(res, 200, { source: src.add(body.name, body.source) })
         if (p === '/api/sources/remove') { src.remove(body.name); return sendJson(res, 200, { ok: true }) }
         if (p === '/api/sources/key') {
+          if (!hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
           if (body.key === null || body.key === '') await secrets.deleteKey(`source-${body.name}`)
           else await secrets.setKey(`source-${body.name}`, body.key)
           return sendJson(res, 200, { ok: true })
@@ -1287,6 +1292,10 @@ async function handle(req, res) {
     if (req.method === 'POST' && p === '/api/policy') {
       const body = await readBody(req)
       try {
+        // The default rule governs every matter: loosening it is a pane decision only.
+        if (!body.matterId && secretWrites.isLoosening(policy.load().default, body.rule) && !isPaneRequest(req)) {
+          return sendJson(res, 403, { error: 'loosening the default policy is only possible from the app pane' })
+        }
         const saved = policy.setRule(body.matterId || null, body.rule)
         hub.publish('policy-changed', {}, clientOf(req))
         return sendJson(res, 200, { ok: true, ...saved })
@@ -1309,6 +1318,10 @@ async function handle(req, res) {
     if (req.method === 'POST' && p === '/api/config/token') {
       const body = await readBody(req)
       if (!body.token) return sendJson(res, 400, { error: 'missing token' })
+      // The pane may paste the first token (setup card); replacing a saved one needs the hub token.
+      if (secretWrites.tokenWriteNeedsHubAuth(!!loadToken(), isPaneRequest(req)) && !hub.tokenOk(req)) {
+        return sendJson(res, 401, { error: 'hub token required to replace the saved token' })
+      }
       saveToken(body.token)
       watchdog.check().catch(() => {})
       return sendJson(res, 200, { ok: true })
