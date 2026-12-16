@@ -42,6 +42,7 @@ const model = http.createServer((req, res) => {
 
 // ── the engine's wiring, as in server.js (/api/chat + /api/permissions/answer) ──
 let perms, policy, harness
+const memories = new Set() // tracked for deterministic cleanup (Windows locks open SQLite files)
 const sseWrite = (res, e) => { if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(e)}\n\n`) }
 const engine = http.createServer((req, res) => {
   let raw = ''
@@ -60,12 +61,15 @@ const engine = http.createServer((req, res) => {
     const { Document } = require('../src/doc')
     const { DocMemory } = require('../src/memory')
     const doc = new Document(body.doc ?? '§ 1 The Seller shall deliver.', body.docId || `d-${Math.random()}`)
-    const ctx = { doc, memory: new DocMemory(doc.docId), session: null, summary: () => '' }
+    const memory = new DocMemory(doc.docId)
+    memories.add(memory)
+    const ctx = { doc, memory, session: null, summary: () => '' }
     const sess = { ask: body.interactive ? (e) => sseWrite(res, e) : null, signal: ac.signal, allow: body.allow || [], yes: !!body.yes, timeoutMs: body.timeoutMs }
     try {
       const r = await perms.session(sess, () => policy.withMatter(body.matterId || null, () => runAction(ctx, body.message, (e) => sseWrite(res, e), { signal: ac.signal })))
       sseWrite(res, { type: 'final', text: r.text })
     } catch (err) { sseWrite(res, { type: 'error', message: err.message }) }
+    finally { try { memory.close() } catch {} }
     res.end()
   })
 })
@@ -117,7 +121,8 @@ test.before(async () => {
   policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
 })
 test.after(async () => {
-  model.close(); engine.close()
+  await Promise.all([model, engine].map((s) => new Promise((r) => s.close(r))))
+  for (const m of memories) { try { m.close() } catch {} }
   try { require('../src/memory').closeAll() } catch {}
   for (let i = 0; i < 5; i++) {
     try { fs.rmSync(DATA, { recursive: true, force: true }); break } catch (err) {
