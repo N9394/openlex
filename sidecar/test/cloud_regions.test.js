@@ -115,25 +115,37 @@ test('approved regions: a non-EU region or an unpinned provider is blocked befor
 
 test('Vertex: service-account JWT → token; Claude via streamRawPredict in the pinned region', async () => {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
-  const sa = { client_email: 'openlex@firm.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }), token_uri: `${base}/token` }
+  // token_uri is allowlisted to Google's endpoint; the token response is stubbed,
+  // the model endpoint stays the localhost fake.
+  const sa = { client_email: 'openlex@firm.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }), token_uri: 'https://oauth2.googleapis.com/token' }
   process.env.OPENLEX_KEY_VERTEX = JSON.stringify(sa, null, 2)
   settings.update({ provider: 'vertex', overrides: { baseUrl: base, region: 'europe-west4', project: 'firm-proj', model: 'claude-test@2025' } })
   settings.update({ active: 'vertex' })
-  const pieces = []
-  const r = await policy.withMatter(null, () => llm.chatWithReasoning([{ role: 'system', content: 'S' }, { role: 'user', content: 'hi' }], { onContent: (t) => pieces.push(t) }))
-  assert.strictEqual(r.content, 'vertex-claude')
-  const tok = seen.find((x) => x.url === '/token')
-  const jwt = new URLSearchParams(tok.body).get('assertion').split('.')
-  assert.ok(crypto.createVerify('RSA-SHA256').update(`${jwt[0]}.${jwt[1]}`).verify(publicKey, Buffer.from(jwt[2], 'base64url')), 'JWT is RS256-signed with the SA key')
-  assert.strictEqual(JSON.parse(Buffer.from(jwt[1], 'base64url')).scope, 'https://www.googleapis.com/auth/cloud-platform')
-  const req = seen[seen.length - 1]
-  assert.strictEqual(req.url, '/v1/projects/firm-proj/locations/europe-west4/publishers/anthropic/models/claude-test%402025:streamRawPredict')
-  assert.strictEqual(req.headers.authorization, 'Bearer ya29.test-token')
-  assert.strictEqual(req.body.anthropic_version, 'vertex-2023-10-16')
-  assert.ok(!('model' in req.body))
-  const tokens = seen.filter((x) => x.url === '/token').length
-  await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'again' }]))
-  assert.strictEqual(seen.filter((x) => x.url === '/token').length, tokens, 'token is cached')
+  const realFetch = global.fetch
+  const tokenCalls = []
+  global.fetch = async (url, init) => {
+    if (String(url) === 'https://oauth2.googleapis.com/token') {
+      tokenCalls.push(init)
+      return { ok: true, status: 200, json: async () => ({ access_token: 'ya29.test-token', expires_in: 3600 }) }
+    }
+    return realFetch(url, init)
+  }
+  try {
+    const pieces = []
+    const r = await policy.withMatter(null, () => llm.chatWithReasoning([{ role: 'system', content: 'S' }, { role: 'user', content: 'hi' }], { onContent: (t) => pieces.push(t) }))
+    assert.strictEqual(r.content, 'vertex-claude')
+    const jwt = new URLSearchParams(tokenCalls[0].body).get('assertion').split('.')
+    assert.ok(crypto.createVerify('RSA-SHA256').update(`${jwt[0]}.${jwt[1]}`).verify(publicKey, Buffer.from(jwt[2], 'base64url')), 'JWT is RS256-signed with the SA key')
+    assert.strictEqual(JSON.parse(Buffer.from(jwt[1], 'base64url')).scope, 'https://www.googleapis.com/auth/cloud-platform')
+    assert.strictEqual(JSON.parse(Buffer.from(jwt[1], 'base64url')).aud, 'https://oauth2.googleapis.com/token')
+    const req = seen[seen.length - 1]
+    assert.strictEqual(req.url, '/v1/projects/firm-proj/locations/europe-west4/publishers/anthropic/models/claude-test%402025:streamRawPredict')
+    assert.strictEqual(req.headers.authorization, 'Bearer ya29.test-token')
+    assert.strictEqual(req.body.anthropic_version, 'vertex-2023-10-16')
+    assert.ok(!('model' in req.body))
+    await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'again' }]))
+    assert.strictEqual(tokenCalls.length, 1, 'token is cached')
+  } finally { global.fetch = realFetch }
 })
 
 test('Vertex: Gemini goes through the OpenAI-compatible endpoint', async () => {
