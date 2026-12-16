@@ -1,4 +1,5 @@
 "use strict"
+const { csvSafe } = require('./csv')
 /**
  * Deterministic exporters (Batch W2) — discovery/checklist/calendar files
  * built from sidecar-known data (sections + clause analysis + a deadline
@@ -79,7 +80,7 @@ function buildModel(doc, matter) {
 }
 
 function escXml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') }
-function csvEscape(s) { const t = String(s ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
+function csvEscape(s) { return csvSafe(s) }
 
 function toCSV(rows, cols) {
   const head = cols.join(',')

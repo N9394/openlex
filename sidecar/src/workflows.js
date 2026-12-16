@@ -18,6 +18,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const { csvSafe } = require('./csv')
 
 const EXTS = new Set(['.docx', '.pdf', '.txt', '.md'])
 const PART_CHARS = 12000 // per model call; documents are split on paragraph boundaries
@@ -334,7 +335,7 @@ function savePlaybook(name, playbook) {
   return { name: file, file: out, checks: checks.length }
 }
 
-const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+const csvCell = csvSafe
 
 async function runReview({ matterId, folder, playbook: pbName, onProgress, signal } = {}) {
   const policy = require('./policy')
