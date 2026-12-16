@@ -184,7 +184,9 @@ function protectedReason(abs, rel, { write = false, area, root }) {
   // the real root, so a folder that itself sits in a hidden place stays usable.
   const real = realOf(abs)
   const realRoot = root ? realOf(root) : null
-  const realSegs = realRoot && within(real, realRoot) ? path.relative(realRoot, real).split(/[\\/]+/).filter(Boolean) : []
+  // path.relative is case-sensitive; on macOS/Windows compare the folded forms,
+  // or the same folder in other letters looks like a ".." escape.
+  const realSegs = realRoot && within(real, realRoot) ? path.relative(norm(realRoot), norm(real)).split(/[\\/]+/).filter(Boolean) : []
   if (realSegs.some((s) => s.startsWith('.'))) return 'Hidden files and folders (such as .git) are protected'
   if (below(abs, dataDir(), root) || (realRoot && below(real, realOf(dataDir()), realRoot))) return 'OpenLex\'s own data folder is protected'
   const sysDirs = systemDirs()
