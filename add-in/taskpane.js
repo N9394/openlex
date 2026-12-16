@@ -2624,7 +2624,7 @@
     }
     connect()
     setInterval(async () => {
-      try { const info = await api('/api/hub/info'); setAppLinked(info.peers && info.peers.app && info.peers.app.running) } catch { /* offline */ }
+      try { const info = await api('/api/hub/ping'); setAppLinked(!!info.app) } catch { /* offline */ }
     }, 10000)
   }
 

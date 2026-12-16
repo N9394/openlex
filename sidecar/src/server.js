@@ -26,6 +26,7 @@ const localModels = require('./local_models')
 const secrets = require('./secrets')
 const policy = require('./policy')
 const hub = require('./hub')
+const { diagnosticsAllowed } = require('./diagnostics_gate')
 const matters = require('./matters')
 const library = require('./library')
 const mcpClient = require('./mcp/client')
@@ -433,10 +434,21 @@ async function handle(req, res) {
 
     if (req.method === 'GET' && p === '/api/status') {
       const llm = await llmPing()
+      const provider = activeProvider()
+      const packs = packStore.scanPacks().length
+      // Liveness is public: booleans only, never a model name, a path, a
+      // license state or a count (census T2 row 2).
+      const liveness = {
+        model: { loaded: !!llm.ok, local: !!provider.local },
+        licenseOk: ['active', 'cached', 'community'].includes(watchdog.state.status),
+        packsInstalled: packs > 0,
+      }
+      if (!diagnosticsAllowed(req)) return sendJson(res, 200, liveness)
       const qd = await qdrantPing()
       const embHealth = await embeddings.appHealth()
       return sendJson(res, 200, {
-        model: { loaded: llm.ok, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: activeProvider().id, local: !!activeProvider().local, region: activeProvider().region || null, display: describeProvider.label({ ...activeProvider(), model: activeProvider().model || activeProvider().defaultModel || null }, { localModel: localModels.currentName() }) },
+        ...liveness,
+        model: { ...liveness.model, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: provider.id, region: provider.region || null, display: describeProvider.label({ ...provider, model: provider.model || provider.defaultModel || null }, { localModel: localModels.currentName() }) },
         llamaState,
         modelFile: resolveModelPath(),
         qdrant: qd,
@@ -444,7 +456,7 @@ async function handle(req, res) {
         embeddingsBackend: embeddings.backendName(),
         embeddingsAttach: embHealth.ok ? { attached: true, status: embHealth.status } : { attached: false, error: embHealth.error },
         license: watchdog.state,
-        packs: packStore.scanPacks().length,
+        packs,
       })
     }
 
@@ -458,15 +470,23 @@ async function handle(req, res) {
     // is refused there, before routing). POSTs keep the full
     // isPaneRequest test above.
     if (p.startsWith('/api/hub/')) {
-      const pane = isPaneRequest(req) || (req.method === 'GET' && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin')
-      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
-      const from = pane ? 'word' : String(req.headers['x-openlex-client'] || 'local').slice(0, 20)
+      // Peer/model/version detail is token-only: the fetch-metadata header is
+      // client-supplied, so any local process can forge it (census T2 row 3).
       if (req.method === 'GET' && p === '/api/hub/info') {
+        if (!hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
         const ap = activeProvider()
         return sendJson(res, 200, {
           version: SIDECAR_VERSION, provider: { id: ap.id, model: ap.model || null, local: !!ap.local },
           policy: policy.ruleFor(null), peers: hub.peers(),
         })
+      }
+      const pane = isPaneRequest(req) || (req.method === 'GET' && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin')
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+      const from = pane ? 'word' : String(req.headers['x-openlex-client'] || 'local').slice(0, 20)
+      // Pane liveness: is the desktop app linked? A boolean, no detail.
+      if (req.method === 'GET' && p === '/api/hub/ping') {
+        const app = hub.peers().app
+        return sendJson(res, 200, { app: !!(app && app.running) })
       }
       if (req.method === 'GET' && p === '/api/hub/events') return hub.subscribe(req, res, from)
       if (req.method === 'POST' && p === '/api/hub/events') {
