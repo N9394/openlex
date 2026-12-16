@@ -21,6 +21,7 @@ fs.mkdirSync(path.join(DATA, 'models'), { recursive: true })
 fs.mkdirSync(HOME, { recursive: true })
 process.env.LEXVAULT_DATA_DIR = DATA
 process.env.HOME = HOME
+process.env.USERPROFILE = HOME // Windows os.homedir() ignores HOME
 process.env.OPENLEX_RAM_GB = '24'
 process.env.OPENLEX_VRAM_GB = '12'
 delete process.env.LEXVAULT_LLM_MODEL

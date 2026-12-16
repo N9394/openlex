@@ -94,7 +94,7 @@ test.before(async () => {
 test.after(() => fake.close())
 
 const runCli = (...args) => new Promise((ok) => execFile(process.execPath, [path.join(ENGINE_BIN, 'openlex.js'), ...args], {
-  cwd: WORK, env: { ...process.env, OPENLEX_DATA_DIR: DATA, LEXVAULT_DATA_DIR: DATA },
+  cwd: WORK, env: { ...process.env, OPENLEX_DATA_DIR: DATA, LEXVAULT_DATA_DIR: DATA, OPENLEX_LANG: 'en' },
 }, (err, out, errOut) => ok({ out, err: errOut, code: err?.code || 0 })))
 
 test('without tui/: record, ask, analyse, review and status all work (F-35)', async () => {
