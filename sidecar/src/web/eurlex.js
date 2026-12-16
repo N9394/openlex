@@ -17,6 +17,26 @@
 const SPARQL = () => process.env.OPENLEX_CELLAR_SPARQL || 'https://publications.europa.eu/webapi/rdf/sparql'
 const CELLAR = () => process.env.OPENLEX_CELLAR_BASE || 'http://publications.europa.eu/resource/celex'
 const UA = 'OpenLex (+https://openlex.dev)'
+
+const MAX_TEXT_BYTES = 8 * 1024 * 1024
+
+async function readBodyText(res, maxBytes = MAX_TEXT_BYTES) {
+  const cl = res.headers.get('content-length')
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) { try { await res.body?.cancel() } catch {} throw new Error(`response too large (${n} bytes)`) }
+  }
+  if (!res.body) return ''
+  const chunks = []
+  let total = 0
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
 const STR = '^^<http://www.w3.org/2001/XMLSchema#string>'
 
 // ISO 639-1 → Publications Office authority code (Cellar languages).
@@ -45,7 +65,7 @@ async function sparql(query, timeoutMs = 60000) {
   const url = `${SPARQL()}?${new URLSearchParams({ query })}`
   const res = await fetch(url, { headers: { Accept: 'application/sparql-results+json', 'User-Agent': UA }, signal: AbortSignal.timeout(timeoutMs) })
   if (!res.ok) throw new Error(`EU Publications Office SPARQL → HTTP ${res.status}`)
-  const json = await res.json()
+  const json = JSON.parse(await readBodyText(res))
   return (json.results?.bindings || []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.value])))
 }
 
@@ -180,7 +200,7 @@ async function text(celex, { lang = 'en', article = null, preferConsolidated = t
     signal: AbortSignal.timeout(60000),
   })
   if (!res.ok) throw new Error(`Cellar ${target} (${lang}) → HTTP ${res.status}`)
-  const full = htmlToText(await res.text())
+  const full = htmlToText(await readBodyText(res))
   const part = article ? sliceArticle(full, article) : null
   if (article && !part) throw new Error(`Article ${article} not found in ${target}`)
   return { celex: target, lang, text: part || full, article: part ? String(article) : null, url: eurlexUrl(target, lang) }
