@@ -270,3 +270,118 @@ test('the server refuses the home folder unless confirmed, and a folder that doe
   assert.match(src, /folderConfirmed !== true/)
   assert.strictEqual((src.match(/require\('\.\/folder'\)\.run\(folderDir/g) || []).length, 9, 'chat, workflows, grids, plans, the document analysis, panels, playbook drafting, draft/investigate/diligence and batches run in the working folder')
 })
+
+// Item 12: symlink confinement (closes the item-7 UNVERIFIED claim). A link
+// inside the folder that points outside must be refused by every file path,
+// not just locate(); a link to a protected place inside must count as its target.
+test('symlink escapes: a link inside the folder pointing outside is refused by read, list, search, write, remove and rename', async (t) => {
+  const escFile = path.join(ALPINE, 'escape.txt')
+  try { fs.symlinkSync(path.join(OUTSIDE, 'other.txt'), escFile, 'file') } catch { return t.skip('no symlink rights on this platform') }
+  if (!fs.existsSync(path.join(ALPINE, 'escape'))) return t.skip('the escape link from before() is unavailable')
+  const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink() } catch { return false } }
+  // Dangling links: the target does not exist yet, so existence checks alone
+  // cannot see where they point — a write through one must not create it.
+  const dangleFile = path.join(ALPINE, 'dangle.txt')
+  const dangleDir = path.join(ALPINE, 'dangle-dir')
+  try { fs.symlinkSync(path.join(OUTSIDE, 'dangle-target.txt'), dangleFile, 'file') } catch { /* guarded by isLink below */ }
+  try { fs.symlinkSync(path.join(OUTSIDE, 'missing-dir'), dangleDir, 'junction') } catch { /* guarded by isLink below */ }
+  fs.writeFileSync(path.join(OUTSIDE, 'marker.txt'), 'outside-marker-secret')
+  await fo.run(ALPINE, async () => {
+    assert.strictEqual(fo.tryLocate('escape.txt'), null)
+    assert.strictEqual(fo.tryLocate('escape/marker.txt'), null)
+    await assert.rejects(() => fo.read('escape.txt'), /link to another place/)
+    await assert.rejects(() => fo.read('escape/marker.txt'), /link to another place/)
+    assert.throws(() => fo.list('escape'), /link to another place/)
+    await assert.rejects(() => fo.search('outside-marker-secret', 'escape'), /link to another place/)
+    // Listing/searching the folder itself never follows the links out.
+    assert.ok(!fo.list('').files.some((f) => f.path.startsWith('escape')), 'links are not listed')
+    assert.deepStrictEqual((await fo.search('outside-marker-secret', '')).hits, [], 'search does not follow links out')
+    assert.throws(() => fo.write('escape/pwned.txt', 'x'), /link to another place/)
+    assert.ok(!fs.existsSync(path.join(OUTSIDE, 'pwned.txt')))
+    assert.throws(() => fo.write('escape.txt', 'pwned'), /link to another place/)
+    assert.strictEqual(fs.readFileSync(path.join(OUTSIDE, 'other.txt'), 'utf8'), 'another client')
+    assert.throws(() => fo.remove('escape.txt'), /link to another place/)
+    assert.ok(fs.existsSync(path.join(OUTSIDE, 'other.txt')))
+    assert.throws(() => fo.rename('escape.txt', 'stolen.txt'), /link to another place/)
+    assert.throws(() => fo.rename('notes.txt', 'escape/moved.txt'), /link to another place/)
+    assert.ok(fs.existsSync(path.join(ALPINE, 'notes.txt')))
+    if (isLink(dangleFile)) {
+      assert.throws(() => fo.locate('dangle.txt'), /link to another place/)
+      assert.throws(() => fo.write('dangle.txt', 'pwned'), /link to another place/)
+      assert.ok(!fs.existsSync(path.join(OUTSIDE, 'dangle-target.txt')), 'the outside target was not created')
+    }
+    if (isLink(dangleDir)) {
+      assert.throws(() => fo.write('dangle-dir/new.txt', 'x'), /link to another place/)
+      assert.ok(!fs.existsSync(path.join(OUTSIDE, 'missing-dir')), 'the outside folder was not created')
+    }
+  })
+})
+
+test('a symlink to a hidden file or to openlex.json inside the folder/workspace is treated as its real target', async (t) => {
+  const mk = (target, p, type = 'file') => { try { fs.symlinkSync(target, p, type) } catch { return false } return true }
+  const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink() } catch { return false } }
+  fs.writeFileSync(path.join(ALPINE, 'openlex.json'), '{"firm":1}')
+  fs.writeFileSync(path.join(WS, 'openlex.json'), '{"ws":1}')
+  fs.mkdirSync(path.join(WS, 'skills'), { recursive: true })
+  fs.writeFileSync(path.join(WS, 'skills', 'keep.md'), 'skill')
+  if (!mk(path.join(ALPINE, '.git'), path.join(ALPINE, 'gitlink'), 'junction')) return t.skip('no symlink rights on this platform')
+  if (!mk(path.join(ALPINE, '.git', 'config'), path.join(ALPINE, 'gitfile.txt'))) return t.skip('no symlink rights on this platform')
+  if (!mk(path.join(ALPINE, 'openlex.json'), path.join(ALPINE, 'cfg.txt'))) return t.skip('no symlink rights on this platform')
+  if (!mk(path.join(ALPINE, 'notes.txt'), path.join(ALPINE, 'alias.txt'))) return t.skip('no symlink rights on this platform')
+  if (!mk(path.join(WS, 'openlex.json'), path.join(WS, 'wscfg.txt'))) return t.skip('no symlink rights on this platform')
+  const skilllink = path.join(WS, 'skilllink')
+  const dangleSkills = path.join(WS, 'dangle-skills.txt')
+  const dangleGit = path.join(ALPINE, 'dangle-git.txt')
+  const dangleOk = path.join(ALPINE, 'dangle-ok.txt')
+  mk(path.join(WS, 'skills'), skilllink, 'junction')
+  mk(path.join(WS, 'skills', 'new-skill.json'), dangleSkills)
+  mk(path.join(ALPINE, '.git', 'created-by-write.txt'), dangleGit)
+  mk(path.join(ALPINE, 'fresh.txt'), dangleOk)
+  await fo.run(ALPINE, async () => {
+    // Hidden through a link: refused like the hidden path itself.
+    assert.throws(() => fo.locate('gitlink/config'), /Hidden/)
+    assert.throws(() => fo.locate('gitfile.txt'), /Hidden/)
+    await assert.rejects(() => fo.read('gitlink/config'), /Hidden/)
+    await assert.rejects(() => fo.read('gitfile.txt'), /Hidden/)
+    assert.throws(() => fo.write('gitlink/new.txt', 'x'), /Hidden/)
+    assert.ok(!fs.existsSync(path.join(ALPINE, '.git', 'new.txt')))
+    // The firm's configuration through a link: not writable, target untouched.
+    assert.throws(() => fo.locate('cfg.txt', { write: true }), /configuration/)
+    assert.throws(() => fo.write('cfg.txt', 'pwned'), /configuration/)
+    assert.strictEqual(fs.readFileSync(path.join(ALPINE, 'openlex.json'), 'utf8'), '{"firm":1}')
+    assert.throws(() => fo.write(path.join(WS, 'wscfg.txt'), 'pwned'), /configuration/)
+    assert.strictEqual(fs.readFileSync(path.join(WS, 'openlex.json'), 'utf8'), '{"ws":1}')
+    // skills/ through a link is configuration too; reading it stays allowed.
+    if (isLink(skilllink)) {
+      assert.throws(() => fo.write(path.join(WS, 'skilllink', 'keep.md'), 'pwned'), /configuration/)
+      assert.strictEqual(fs.readFileSync(path.join(WS, 'skills', 'keep.md'), 'utf8'), 'skill')
+      assert.strictEqual((await fo.read(path.join(WS, 'skilllink', 'keep.md'))).text, 'skill')
+    }
+    // Dangling links to protected places: the write must not create the target.
+    if (isLink(dangleSkills)) {
+      assert.throws(() => fo.write(path.join(WS, 'dangle-skills.txt'), 'pwned'), /configuration/)
+      assert.ok(!fs.existsSync(path.join(WS, 'skills', 'new-skill.json')), 'the skills target was not created')
+    }
+    if (isLink(dangleGit)) {
+      assert.throws(() => fo.write('dangle-git.txt', 'pwned'), /Hidden/)
+      assert.ok(!fs.existsSync(path.join(ALPINE, '.git', 'created-by-write.txt')), 'the hidden target was not created')
+    }
+    // A link to an ordinary file inside the folder still reads.
+    assert.strictEqual((await fo.read('alias.txt')).text, 'The notice period is three months.\nGoverning law: Austria.')
+    // A dangling link to an ordinary new file inside the folder still works.
+    if (isLink(dangleOk)) {
+      fo.write('dangle-ok.txt', 'fresh content')
+      assert.strictEqual(fs.readFileSync(path.join(ALPINE, 'fresh.txt'), 'utf8'), 'fresh content')
+    }
+  })
+})
+
+test('a symlink to a system folder under a broad working root is refused', (t) => {
+  if (process.platform === 'win32') return t.skip('system folders differ on Windows')
+  const syslink = path.join(DATA, 'syslink')
+  try { fs.symlinkSync('/etc', syslink, 'junction') } catch { return t.skip('no symlink rights on this platform') }
+  fo.run('/', () => {
+    assert.throws(() => fo.locate(path.join(syslink, 'hostname')), /System folders are protected/)
+    assert.strictEqual(fo.tryLocate(path.join(syslink, 'hostname')), null)
+  })
+})
