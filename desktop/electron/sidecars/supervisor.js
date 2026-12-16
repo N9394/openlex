@@ -53,6 +53,22 @@ const PORTS = {
 const LEXVAULT_DATA = process.env.LEXVAULT_DATA_DIR || path.join(require('os').homedir(), '.lexvault')
 const LOCAL_CHOICE = path.join(LEXVAULT_DATA, 'local-model.json')
 
+/**
+ * Every folder the model picker scans for GGUFs, for the proxy's choice check.
+ * The picker (engine local_models.modelDirs) owns the list - primary folders
+ * plus legacy installs - and writes the choice, so a narrower list here means
+ * "detected and selected but never used". The engine module is only required
+ * when it is there; without it the two folders this proxy has always used stay.
+ */
+function localModelDirs(paths, dataDir) {
+  const dirs = [path.join(paths.models, 'llm'), path.join(dataDir, 'models')]
+  try {
+    const engineDirs = require(path.join(paths.engine, 'local_models.js')).modelDirs()
+    dirs.push(...engineDirs)
+  } catch { /* engine unavailable: keep the two folders above */ }
+  return [...new Set(dirs.map((d) => path.resolve(d)))]
+}
+
 class Supervisor {
   // modelPath: the GGUF main.js settled on; null = no local model (community
   // mode without a download — own API key / custom endpoint only). Omitted =
@@ -137,12 +153,18 @@ class Supervisor {
   // files here, and unload the running llama-server: the next question
   // starts it with the new model (no App restart).
   _applyLocalChoice() {
+    this._localChoiceIssue = null
     let file = null
     try { file = JSON.parse(fs.readFileSync(LOCAL_CHOICE, 'utf8')).file } catch { return }
-    if (typeof file !== 'string' || !/\.gguf$/i.test(file)) return
+    if (typeof file !== 'string' || !/\.gguf$/i.test(file)) { this._localChoiceIssue = `${LOCAL_CHOICE} does not name a .gguf file`; return }
     file = path.resolve(file)
-    const allowed = [path.resolve(path.join(this.paths.models, 'llm')), path.resolve(path.join(LEXVAULT_DATA, 'models'))]
-    if (!allowed.includes(path.dirname(file)) || !fs.existsSync(file) || file === this._llmModelPath) return
+    const allowed = localModelDirs(this.paths, LEXVAULT_DATA)
+    if (!allowed.includes(path.dirname(file))) {
+      this._localChoiceIssue = `${file} is outside the model folders (${allowed.join(', ')})`
+      return
+    }
+    if (!fs.existsSync(file)) { this._localChoiceIssue = `${file} does not exist`; return }
+    if (file === this._llmModelPath) return
     console.log(`[llm-proxy] model picker chose ${path.basename(file)} — switching`)
     this._llmModelPath = file
     if (this._llmChild && !this._llmChild.killed) {
@@ -768,7 +790,8 @@ telemetry_disabled: true
 
   async _ensureLLMRunning() {
     if (!this._llmModelPath) {
-      throw new Error(`No local model installed. Choose a provider with your own API key (or a custom llama-server / Ollama endpoint) in the model settings, or put a .gguf file in ${path.join(this.paths.models, 'llm')} and restart OpenLex.`)
+      const chosen = this._localChoiceIssue ? ` The model chosen in the picker was not used: ${this._localChoiceIssue}.` : ''
+      throw new Error(`No local model installed. Choose a provider with your own API key (or a custom llama-server / Ollama endpoint) in the model settings, or put a .gguf file in ${path.join(this.paths.models, 'llm')} and restart OpenLex.${chosen}`)
     }
     // The memory setting changed since the model was loaded: restart it with the new context.
     if (this._llmChild && !this._llmChild.killed && this._llmUp && this._llmCtx && this._desiredCtx() !== this._llmCtx) {
@@ -1196,3 +1219,4 @@ function deriveLocalSecret(userDataDir) {
 
 module.exports = Supervisor
 module.exports.PORTS = PORTS
+module.exports.localModelDirs = localModelDirs
