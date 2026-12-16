@@ -85,7 +85,7 @@ function addFolder(folder, matterId = '') {
   }
   // Reject system folders and their contents explicitly (folder.check only
   // catches the exact system dir).
-  const systemDirs = ['/bin','/sbin','/usr','/etc','/dev','/opt','/boot','/proc','/sys','/lib','/lib64','/root','/snap','/var','/run','/srv','/System','/Library','/private','/cores','/Applications']
+  const systemDirs = folderMod.systemDirs()
   if (systemDirs.some((s) => abs === s || abs.startsWith(s + path.sep))) {
     throw new Error(`${abs} is a system folder. Choose the folder with your documents instead.`)
   }

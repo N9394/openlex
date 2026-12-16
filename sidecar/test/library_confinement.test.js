@@ -11,8 +11,11 @@ process.env.LEXVAULT_DATA_DIR = DATA
 test('library.addFolder rejects system, broad and data-dir roots', () => {
   const lib = require('../src/library')
   const folder = require('../src/folder')
-  // system folder
-  assert.throws(() => lib.addFolder('/etc', ''), /system folder/i)
+  // system folder (platform-appropriate: /etc does not exist on Windows)
+  const sysDir = process.platform === 'win32' ? (process.env.SystemRoot || 'C:\\Windows') : '/etc'
+  assert.throws(() => lib.addFolder(sysDir, ''), /system folder/i)
+  const sysSub = path.join(sysDir, process.platform === 'win32' ? 'System32' : 'ssl')
+  if (fs.existsSync(sysSub)) assert.throws(() => lib.addFolder(sysSub, ''), /system folder/i)
   // broad: home + root
   assert.throws(() => lib.addFolder(os.homedir(), ''), /home folder|broad|whole/i)
   assert.throws(() => lib.addFolder(path.parse(os.homedir()).root, ''), /whole computer|root/i)

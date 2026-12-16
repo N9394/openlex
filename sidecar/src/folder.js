@@ -338,6 +338,6 @@ function rename(from, to) {
 }
 
 module.exports = {
-  check, run, current, locate, tryLocate, read, list, search, documents, write, remove, rename, tilde, within, expandHome, realOf,
+  check, run, current, locate, tryLocate, read, list, search, documents, write, remove, rename, tilde, within, expandHome, realOf, systemDirs,
   FolderError, LIST_MAX, VISIT_MAX, DOC_EXT,
 }
