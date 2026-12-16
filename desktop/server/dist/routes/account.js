@@ -9,6 +9,29 @@ const client_1 = require("@prisma/client");
 const auth_1 = require("../middleware/auth");
 const router = express_1.default.Router();
 const prisma = new client_1.PrismaClient();
+// Batched export fetch (item 284): cursor-paginate in fixed-size batches
+// so no single query is unbounded, while the export still contains every
+// row (this is the user's own data export — capping it would silently
+// truncate their data). Ordered by id for a stable cursor.
+const EXPORT_BATCH_SIZE = 500;
+async function fetchAllExportRows(model, where, select) {
+    const rows = [];
+    let cursor;
+    for (;;) {
+        const batch = await model.findMany({
+            where,
+            select,
+            orderBy: { id: 'asc' },
+            take: EXPORT_BATCH_SIZE,
+            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        rows.push(...batch);
+        if (batch.length < EXPORT_BATCH_SIZE)
+            break;
+        cursor = batch[batch.length - 1].id;
+    }
+    return rows;
+}
 router.get('/me', auth_1.authenticateToken, async (req, res, next) => {
     try {
         let user = await prisma.user.findUnique({
@@ -181,21 +204,15 @@ router.post('/export', auth_1.authenticateToken, async (req, res, next) => {
             where: { id: req.user.userId },
             select: { id: true, email: true, username: true, name: true, tier: true, createdAt: true },
         });
-        // Fetch user's documents
+        // Fetch user's documents (cursor-batched, complete — see helper)
         let documents = [];
         try {
-            documents = await prisma.document.findMany({
-                where: { userId: req.user.userId },
-                select: { id: true, filename: true, status: true, createdAt: true },
-            });
+            documents = await fetchAllExportRows(prisma.document, { userId: req.user.userId }, { id: true, filename: true, status: true, createdAt: true });
         } catch (e) { /* table may not exist */ }
-        // Fetch vault items
+        // Fetch vault items (cursor-batched, complete — see helper)
         let vaultItems = [];
         try {
-            vaultItems = await prisma.vaultItem.findMany({
-                where: { userId: req.user.userId },
-                select: { id: true, title: true, content: true, type: true, tags: true, createdAt: true },
-            });
+            vaultItems = await fetchAllExportRows(prisma.vaultItem, { userId: req.user.userId }, { id: true, title: true, content: true, type: true, tags: true, createdAt: true });
         } catch (e) { /* table may not exist */ }
         res.json({
             exportDate: new Date().toISOString(),
