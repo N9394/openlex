@@ -452,7 +452,7 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/health') {
-      return sendJson(res, 200, { ok: true, sidecar: SIDECAR_VERSION })
+      return sendJson(res, 200, { ok: true })
     }
 
     if (req.method === 'GET' && p === '/api/status') {
