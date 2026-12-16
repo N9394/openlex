@@ -106,11 +106,31 @@ function remove(id) {
 }
 
 // ── sources ──────────────────────────────────────────────────────────────
+const MAX_TEXT_BYTES = 8 * 1024 * 1024
+
+async function readBodyText(res, maxBytes = MAX_TEXT_BYTES) {
+  const cl = res.headers.get('content-length')
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) { try { await res.body?.cancel() } catch {} throw new Error(`response too large (${n} bytes)`) }
+  }
+  if (!res.body) return ''
+  const chunks = []
+  let total = 0
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
+
 async function getText(url, accept) {
   const guard = require('./web/guard')
   const res = await guard.safeFetch(url, { headers: { Accept: accept, 'User-Agent': UA }, signal: AbortSignal.timeout(45000) })
   if (!res.ok) throw new Error(`${new URL(url).hostname} → HTTP ${res.status}`)
-  return res.text()
+  return readBodyText(res)
 }
 
 // Feeds often escape their HTML (&lt;p&gt;): decode, then strip the tags that appear.
