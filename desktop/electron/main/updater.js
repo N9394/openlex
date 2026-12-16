@@ -149,9 +149,13 @@ async function downloadResumable(url, headers, destPath, onProgress, expectedSha
           if (res.statusCode !== 200 && res.statusCode !== 206) {
             return reject(new Error(`HTTP ${res.statusCode} ${url}`))
           }
-          total = (parseInt(res.headers['content-length'] || '0', 10) || 0) + startBytes
-          const sink = fs.createWriteStream(partPath, { flags: startBytes > 0 ? 'a' : 'w' })
-          let got = startBytes
+          // A server that ignores our Range answers 200 with the whole file.
+          // Appending it to the partial bytes would corrupt the download and
+          // fail the checksum, so restart the file from zero in that case.
+          const restart = startBytes > 0 && res.statusCode === 200
+          total = (parseInt(res.headers['content-length'] || '0', 10) || 0) + (restart ? 0 : startBytes)
+          const sink = fs.createWriteStream(partPath, { flags: startBytes > 0 && !restart ? 'a' : 'w' })
+          let got = restart ? 0 : startBytes
           res.on('data', c => {
             got += c.length
             if (onProgress && total) onProgress(got, total)
@@ -365,7 +369,10 @@ exit 0
 
 class Updater {
   constructor({ feedBaseUrl, getToken, onEvent }) {
-    this.feedBaseUrl = feedBaseUrl.replace(/\/$/, '')
+    // No feed (community build, or no distributor server): the object still
+    // exists so the renderer gets "not configured" instead of a missing
+    // handler, but it never polls and never implies an update.
+    this.feedBaseUrl = feedBaseUrl ? String(feedBaseUrl).replace(/\/$/, '') : null
     this.getToken = getToken
     this.onEvent = onEvent || (() => {})
     this.checking = false
@@ -378,6 +385,7 @@ class Updater {
   }
 
   start() {
+    if (!this.feedBaseUrl) return
     setTimeout(() => {
       this.lastInstallResult()
       this.check().catch(e => console.warn('[updater]', e.message))
@@ -395,6 +403,10 @@ class Updater {
     this.checking = true
     this.emit({ kind: 'checking' })
     try {
+      if (!this.feedBaseUrl) {
+        this.emit({ kind: 'idle' })
+        return { state: 'not-configured', reason: 'no update feed in this build' }
+      }
       const token = this.getToken()
       if (!token) {
         this.emit({ kind: 'idle' })
@@ -680,3 +692,4 @@ module.exports.headersFor = headersFor
 module.exports.macAppBundle = macAppBundle
 module.exports.macInstallBlocker = macInstallBlocker
 module.exports.macUpdateScript = macUpdateScript
+module.exports.downloadResumable = downloadResumable
