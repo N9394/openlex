@@ -147,6 +147,36 @@ test('reading: Word, PDF, Excel, e-mail with an attachment, HTML, RTF, text — 
   await assert.rejects(readDocument({ buffer: Buffer.from('x'), name: 'photo.png' }), /cannot be read/)
 })
 
+test('silent-empty extractions are failures, not empty documents (item 285 / PF-G2)', async () => {
+  const { readDocument } = require('../src/read')
+  const { zip, docxBuffer } = require('../src/docx_write')
+  const isEmpty = (e) => e.code === 'EMPTY' && /no text found/.test(e.message)
+  // Corrupt workbook: entries present, no readable sheet — was ok with chars=0.
+  const badXlsx = zip([{ name: 'xl/workbook.xml', data: '<workbook><sheets>broken' }])
+  await assert.rejects(readDocument({ buffer: badXlsx, name: 'bad.xlsx' }, { ocr: false }), isEmpty)
+  // Valid Word document with an empty body — was ok with chars=0.
+  await assert.rejects(readDocument({ buffer: docxBuffer([]), name: 'empty.docx' }, { ocr: false }), isEmpty)
+  // Markup-only HTML extracts to nothing.
+  await assert.rejects(readDocument({ buffer: Buffer.from('<html><head><style>x{}</style></head><body></body></html>'), name: 'blank.html' }, { ocr: false }), isEmpty)
+  // E-mail keeps its pinned lenient-empty contract (parser_contract.test.js):
+  // garbage in, empty text out, no throw — callers guard empty mail text.
+  const garbageMail = await readDocument({ buffer: Buffer.from('garbage no headers at all'), name: 'junk.eml' }, { ocr: false })
+  assert.strictEqual(garbageMail.text, '')
+  // Zero-byte buffers keep the fuzz-pinned string return where upstream
+  // parsers do not already reject them (read_fuzz.test.js).
+  const emptyHtml = await readDocument({ buffer: Buffer.alloc(0), name: 'e.html' }, { ocr: false })
+  assert.strictEqual(emptyHtml.text, '')
+  // Legitimate near-empty documents still read: an empty sheet keeps its
+  // header line, a header-only e-mail carries its headers.
+  const sheet = await readDocument({ buffer: require('../src/xlsx_write').xlsxBuffer([{ name: 'Empty', rows: [] }]), name: 'empty-sheet.xlsx' }, { ocr: false })
+  assert.match(sheet.text, /=== Sheet: Empty ===/)
+  const headers = await readDocument({ buffer: Buffer.from('From: a@b.c\nSubject: Hi\n\n'), name: 'headers.eml' }, { ocr: false })
+  assert.match(headers.text, /Subject: Hi/)
+  // Plain-text kinds are unchanged at this layer (their callers guard them).
+  const txt = await readDocument({ buffer: Buffer.from('   '), name: 'ws.txt' }, { ocr: false })
+  assert.strictEqual(txt.text, '   ')
+})
+
 test('one size rule: ~100 MB by default, configurable, one plain sentence above it', async () => {
   const limits = require('../src/limits')
   assert.strictEqual(limits.maxFileMB(), 100)
