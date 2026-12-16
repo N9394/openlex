@@ -19,6 +19,37 @@ class SourceError extends Error {
 
 const OFFLINE_RE = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up|network|aborted|timeout/i
 
+const MAX_BODY_BYTES = 10 * 1024 * 1024
+
+async function readBodyText(res, maxBytes = MAX_BODY_BYTES) {
+  const cl = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) { try { await res.body?.cancel() } catch {} throw new Error(`response too large (${n} bytes)`) }
+  }
+  if (!res.body || typeof res.body[Symbol.asyncIterator] !== 'function') {
+    // Streamless doubles: prefer text(); an empty text() with a json()
+    // implementation means the double only wired json() — use that.
+    if (typeof res.text === 'function') {
+      const t = await res.text()
+      if (t) return t
+      if (typeof res.json === 'function') { try { return JSON.stringify(await res.json()) } catch { return t } }
+      return t
+    }
+    if (typeof res.json === 'function') return JSON.stringify(await res.json())
+    return ''
+  }
+  const chunks = []
+  let total = 0
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
+
 /** fetch() with a timeout; network failures and HTTP errors become SourceErrors. */
 async function request(url, { label = 'The source', method = 'GET', headers = {}, body, timeoutMs = TIMEOUT_MS, redirect = 'follow' } = {}) {
   let res
@@ -39,13 +70,17 @@ async function request(url, { label = 'The source', method = 'GET', headers = {}
 }
 
 async function getJson(url, opts = {}) {
-  const res = await request(url, { ...opts, headers: { Accept: 'application/json', ...(opts.headers || {}) } })
-  try { return await res.json() } catch { throw new SourceError(`${opts.label || 'The source'} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
+  const { maxBytes, ...rest } = opts
+  const res = await request(url, { ...rest, headers: { Accept: 'application/json', ...(opts.headers || {}) } })
+  let text
+  try { text = await readBodyText(res, maxBytes) } catch (e) { if (/response too large/.test(e?.message || '')) throw e; throw new SourceError(`${opts.label || 'The source'} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
+  try { return JSON.parse(text) } catch { throw new SourceError(`${opts.label || 'The source'} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
 }
 
 async function getText(url, opts = {}) {
-  const res = await request(url, opts)
-  return res.text()
+  const { maxBytes, ...rest } = opts
+  const res = await request(url, rest)
+  return readBodyText(res, maxBytes)
 }
 
 /** HTML → readable text (shared with the EUR-Lex adapter); Windows line ends count as one. */
