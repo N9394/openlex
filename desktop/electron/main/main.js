@@ -964,6 +964,8 @@ function registerIpc(license) {
       version: app.getVersion(),
       platform: process.platform,
       arch: process.arch,
+      // The Settings page shows the update button only when a feed exists.
+      updatesConfigured: !!(updater && updater.feedBaseUrl),
       qdrant: { reachable: false, collectionExists: false, totalChunks: 0, perJurisdiction: {} },
     }
     try {
@@ -1055,36 +1057,35 @@ async function boot() {
   // Custom mini-updater. Polls the license-server feed with the user's bearer
   // token, downloads + SHA512-verifies the artifact, prompts to restart.
   // Bypasses electron-updater's publisher-signature gate (we have no cert).
-  // Community builds have no update feed.
-  if (app.isPackaged && LICENSE_SERVER && fs.existsSync(PATHS.token)) {
-    const feedBaseUrl = LICENSE_SERVER + '/api/app/update'
-    updater = new Updater({
-      feedBaseUrl,
-      getToken: () => {
-        try { return fs.readFileSync(PATHS.token, 'utf8').trim() } catch { return null }
-      },
-      onEvent: (payload) => {
-        // Forward to all renderer windows so the in-app update banner can
-        // mirror the lifecycle (checking → downloading X% → ready → installing).
-        for (const w of BrowserWindow.getAllWindows()) {
-          try { w.webContents.send('lexvault:update-event', payload) } catch {}
-        }
-        if (payload.kind === 'available') {
-          global._lexvaultFireSystemNotification?.(
-            'OpenLex update available',
-            `Version ${payload.remoteVersion} — downloading now.`)
-        } else if (payload.kind === 'ready') {
-          global._lexvaultFireSystemNotification?.(
-            'OpenLex update ready',
-            `Version ${payload.remoteVersion} is ready to install.`)
-        }
-      },
-    })
-    updater.start()
+  // The object exists in every build so the renderer gets an honest
+  // "not configured" answer instead of a missing-handler error; it only
+  // polls when there is a feed, a licence server and a token.
+  updater = new Updater({
+    feedBaseUrl: LICENSE_SERVER ? LICENSE_SERVER + '/api/app/update' : null,
+    getToken: () => {
+      try { return fs.readFileSync(PATHS.token, 'utf8').trim() } catch { return null }
+    },
+    onEvent: (payload) => {
+      // Forward to all renderer windows so the in-app update banner can
+      // mirror the lifecycle (checking → downloading X% → ready → installing).
+      for (const w of BrowserWindow.getAllWindows()) {
+        try { w.webContents.send('lexvault:update-event', payload) } catch {}
+      }
+      if (payload.kind === 'available') {
+        global._lexvaultFireSystemNotification?.(
+          'OpenLex update available',
+          `Version ${payload.remoteVersion} — downloading now.`)
+      } else if (payload.kind === 'ready') {
+        global._lexvaultFireSystemNotification?.(
+          'OpenLex update ready',
+          `Version ${payload.remoteVersion} is ready to install.`)
+      }
+    },
+  })
+  if (app.isPackaged && LICENSE_SERVER && fs.existsSync(PATHS.token)) updater.start()
 
-    ipcMain.handle('lexvault:checkForUpdate', () => updater.check({ silent: true }))
-    ipcMain.handle('lexvault:installPendingUpdate', () => updater.installPending())
-  }
+  ipcMain.handle('lexvault:checkForUpdate', () => updater.check({ silent: true }))
+  ipcMain.handle('lexvault:installPendingUpdate', () => updater.installPending())
 
   if (isDev && DEV_BACKEND) {
     console.log(`[boot] dev mode — using backend at ${DEV_BACKEND}, frontend at ${DEV_FRONTEND}`)

@@ -226,7 +226,12 @@ function LicencePanel() {
   }
   const check = async () => {
     setMsg({ text: t('settings.licence.checking', 'Checking for updates…') })
-    try { await lv?.checkForUpdate?.(); setMsg({ text: t('settings.licence.checked', 'Checked. A new version shows at the top of the window when it is ready.') }) } catch (e) { setMsg({ text: friendly(e), bad: true }) }
+    try {
+      const r = await lv?.checkForUpdate?.()
+      if (r?.state === 'not-configured') setMsg({ text: t('settings.licence.noFeed', 'This build has no update feed. Updates come from your distributor.') })
+      else if (r?.state === 'no-token') setMsg({ text: t('settings.licence.noToken', 'No licence token yet. Activate a licence to receive updates.') })
+      else setMsg({ text: t('settings.licence.checked', 'Checked. A new version shows at the top of the window when it is ready.') })
+    } catch (e) { setMsg({ text: friendly(e), bad: true }) }
   }
   return (
     <div className="space-y-4">
@@ -246,7 +251,9 @@ function LicencePanel() {
       )}
       <div className="border-t border-tobacco pt-3 flex flex-wrap items-center gap-3">
         <span className="text-sm text-parchment">{t('settings.licence.version', 'Version {{v}}', { v: info?.version || '—' })}</span>
-        {lv?.checkForUpdate && <button type="button" onClick={check} className="btn-secondary !px-4 !py-2 text-sm">{t('settings.licence.check', 'Check for updates')}</button>}
+        {info && (info.updatesConfigured && lv?.checkForUpdate
+          ? <button type="button" onClick={check} className="btn-secondary !px-4 !py-2 text-sm">{t('settings.licence.check', 'Check for updates')}</button>
+          : <span className="text-sm text-antique">{t('settings.licence.noUpdates', 'Updates come from your distributor; this build has no update feed.')}</span>)}
         <button type="button" onClick={() => navigate('/help#diagnostics')} className="text-sm text-antique underline hover:text-cream px-1 py-1">{t('settings.licence.diagnostics', 'Diagnostics…')}</button>
       </div>
       {msg && <p className={`text-xs ${msg.bad ? 'text-red-400' : 'text-forest'}`}>{msg.text}</p>}
