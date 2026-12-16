@@ -1960,7 +1960,12 @@ module.exports = { handle, server: null }
 // Bind to loopback only — the add-in and sidecar are on the same machine.
 const server = httpsServer || http.createServer(handle)
 module.exports.server = server
-if (require.main === module) server.listen(config.PORT, '127.0.0.1', () => {
+
+let started = false
+function start() {
+  if (started || server.listening) return server
+  started = true
+  server.listen(config.PORT, '127.0.0.1', () => {
   // The AI record: seal lines written before tamper-evidence existed (once),
   // then apply the retention setting (default: keep everything) — daily.
   try {
@@ -1994,4 +1999,8 @@ if (require.main === module) server.listen(config.PORT, '127.0.0.1', () => {
     version: SIDECAR_VERSION,
     ca: httpsServer ? config.HTTPS_CERT : null,
   })
-})
+  })
+  return server
+}
+module.exports.start = start
+if (require.main === module) start()
