@@ -118,7 +118,7 @@ test.before(async () => {
   token = fs.readFileSync(path.join(DATA, 'run', 'hub.token'), 'utf8').trim()
   assert.match(token, /^[a-f0-9]{64}$/)
   // Data policy: the fake provider is allowed to receive matter data.
-  const pol = await call('POST', '/api/policy', { body: { rule: { mode: 'allow-list', providers: ['openai'] } }, headers: authed() })
+  const pol = await call('POST', '/api/policy', { body: { rule: { mode: 'allow-list', providers: ['openai'] } }, headers: pane() })
   assert.strictEqual(pol.status, 200, JSON.stringify(pol.json))
   // A matter with one stored note the recall can hit.
   const created = await call('POST', '/api/matters', { body: { title: 'Acme supply', number: '2026-040', client: 'Acme' }, headers: authed() })
