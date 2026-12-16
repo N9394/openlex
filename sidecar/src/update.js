@@ -323,8 +323,11 @@ async function applyUpdate(artifactPath, onEvent) {
 }
 
 class Updater {
-  constructor({ onEvent }) {
+  constructor({ onEvent, drain }) {
     this.onEvent = onEvent || (() => {})
+    // Release the listening socket and let in-flight requests finish before
+    // the handover spawns the successor. A no-op when there is no server.
+    this.drain = drain || (async () => ({ drained: true, forced: false }))
     this.state = { status: 'idle', current: PLUGIN_VERSION, available: null, error: null }
     this.checking = false
     this.applying = false
@@ -471,8 +474,17 @@ class Updater {
     }
   }
 
-  /** Restart the sidecar process (re-exec same script). */
-  restart() {
+  /**
+   * Restart the sidecar process (re-exec same script).
+   *
+   * The port must be released BEFORE the child starts: the child reaches
+   * listen() in ~300 ms, far sooner than any fixed grace, so waiting while
+   * still holding :18001 guarantees EADDRINUSE. drain() closes the listener
+   * at once and lets in-flight requests finish (bounded); the child then
+   * binds a free port. The child also retries EADDRINUSE as a second line
+   * (server.js, only with LEXVAULT_UPDATED=1).
+   */
+  async restart() {
     const args = process.argv.slice(1)
     // On macOS the sidecar runs as a `launchctl submit` job (started by the
     // Word watchdog); launchd restarts such jobs when the process exits.
@@ -482,6 +494,8 @@ class Updater {
       try { execFileSync('/bin/launchctl', ['remove', 'com.lexvault.word-sidecar-runner'], { stdio: 'ignore' }) } catch { /* not a submit job */ }
     }
     const installRoot = path.resolve(__dirname, '..', '..')
+    const handover = await this.drain().catch((err) => ({ drained: false, forced: false, error: err.message }))
+    if (!handover.drained) console.warn('[updater] handover: in-flight requests did not finish before the exit')
     if (process.platform === 'win32') {
       // Windows: restart through start-sidecar.vbs — it sets the cwd and
       // wraps node in a retry loop (crash at login/update → auto-restart),
@@ -492,7 +506,7 @@ class Updater {
       if (fs.existsSync(vbs)) {
         const w = spawn('wscript.exe', [vbs], { detached: true, stdio: 'ignore' })
         w.unref()
-        setTimeout(() => process.exit(0), 1500)
+        process.exit(0)
         return
       }
     }
@@ -507,9 +521,8 @@ class Updater {
       env: { ...process.env, LEXVAULT_UPDATED: '1' },
     })
     child.unref()
-    // Give the child time to bind :18001 before we release it; exiting
-    // immediately races the child's listen() (EADDRINUSE → dead sidecar).
-    setTimeout(() => process.exit(0), 1500)
+    // The listener is already closed: nothing to wait for before exiting.
+    process.exit(0)
   }
 }
 

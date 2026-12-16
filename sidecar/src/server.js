@@ -48,9 +48,12 @@ watchdog.start()
 // Auto-updater — rides the license phone-home tick (the plugin's ONE
 // outbound channel): every 6h with the license check, plus right after a
 // token is saved. Check-only; download/apply are user-triggered via the
-// pane (Settings → Update).
+// pane (Settings → Update). `drain` is assigned once the HTTP(S) server
+// exists; restart() uses it to release the port before spawning the child.
+let drain = async () => ({ drained: true, forced: false })
 const updater = new Updater({
   onEvent: (e) => console.log('[updater]', e.kind, e.version || e.pct || ''),
+  drain: () => drain(),
 })
 setInterval(() => { if (loadToken()) updater.check().catch(() => {}) }, config.LICENSE_CHECK_INTERVAL_MS)
 updater.check().catch(() => {}) // once at boot (no-op without token)
@@ -1976,7 +1979,29 @@ if (fs.existsSync(config.HTTPS_CERT) && fs.existsSync(config.HTTPS_KEY)) {
 
 // Bind to loopback only — the add-in and sidecar are on the same machine.
 const server = httpsServer || http.createServer(handle)
-server.listen(config.PORT, '127.0.0.1', () => {
+drain = () => require('./drain').drainServer(server, { timeoutMs: 5000 })
+
+// During a self-update the successor is spawned while the old process may
+// still hold the port for a moment. Only that child (LEXVAULT_UPDATED=1)
+// retries; a normal second instance keeps the old exit-on-EADDRINUSE behaviour.
+const HANDOVER_RETRY_MS = 15000
+let listenStartedAt = 0
+function startListening() {
+  if (!listenStartedAt) listenStartedAt = Date.now()
+  const onError = (err) => {
+    if (err.code === 'EADDRINUSE' && process.env.LEXVAULT_UPDATED && Date.now() - listenStartedAt < HANDOVER_RETRY_MS) {
+      console.warn(`[sidecar] port ${config.PORT} still held during the update handover; retrying`)
+      setTimeout(startListening, 100)
+      return
+    }
+    console.error(`[sidecar] cannot listen on 127.0.0.1:${config.PORT}: ${err.message}`)
+    process.exit(1)
+  }
+  server.once('error', onError)
+  server.listen(config.PORT, '127.0.0.1', () => { server.removeListener('error', onError); onListening() })
+}
+const onListening = () => {
+  delete process.env.LEXVAULT_UPDATED // one-shot handover flag
   // The AI record: seal lines written before tamper-evidence existed (once),
   // then apply the retention setting (default: keep everything) — daily.
   try {
@@ -2010,4 +2035,5 @@ server.listen(config.PORT, '127.0.0.1', () => {
     version: SIDECAR_VERSION,
     ca: httpsServer ? config.HTTPS_CERT : null,
   })
-})
+}
+startListening()
