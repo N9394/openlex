@@ -348,6 +348,47 @@ test('export: PDF, CSV and Markdown in the matter folder (or "records" for all m
   assert.strictEqual(bad.status, 400)
 })
 
+test('record.list skips chain markers and broken lines; rid grouping survives filler around a sealed run (item66)', () => {
+  reset()
+  const id = 'm_mark'
+  fs.mkdirSync(activity.DIR, { recursive: true })
+  fs.mkdirSync(path.dirname(policy.AUDIT_PATH), { recursive: true })
+  const at = (i) => new Date(Date.parse('2026-01-06T00:00:00.000Z') + i * 60000).toISOString()
+  const marker = JSON.stringify({ ts: at(0), chain: 'start', why: 'sealed', earlier: { lines: 1, sha256: 'x'.repeat(64) }, prev: 'a'.repeat(64), h: 'b'.repeat(64) })
+  const lines = []
+  for (let i = 0; i < 400; i++) lines.push(JSON.stringify({ at: at(i), rid: `f_${i}`, matter: id, kind: 'question', asked: `Filler ${i}`, client: 'word', looked: [], sources: [], data: [], suggestions: 0, ms: 1000, result: 'done' }))
+  lines.push(marker, 'broken{not json')
+  lines.push(JSON.stringify({ at: at(400), rid: 'mr1', matter: id, kind: 'question', asked: 'Grouped', client: 'word', looked: [], sources: [], data: [], suggestions: 0, ms: 1000, result: 'done' }))
+  fs.writeFileSync(path.join(activity.DIR, id + '.jsonl'), lines.join('\n') + '\n')
+  fs.writeFileSync(policy.AUDIT_PATH, [marker, 'broken audit{', JSON.stringify({ ts: at(400) + '', rid: 'mr1', provider: 'local', model: null, matter: id, call: 'chat', decision: 'allowed' })].join('\n') + '\n')
+  const r = record.list({ matterId: id, limit: 500 })
+  assert.strictEqual(r.total, 401, 'markers and broken lines are not entries')
+  assert.strictEqual(r.entries[0].id, 'mr1')
+  assert.strictEqual(r.entries[0].calls, 1, 'the audit line far from its request in the file still groups by rid')
+})
+
+test('record.list reads matters.json once per distinct title per build (item66 bytes pin)', () => {
+  reset()
+  const id = 'm_title'
+  fs.mkdirSync(activity.DIR, { recursive: true })
+  fs.mkdirSync(path.dirname(policy.AUDIT_PATH), { recursive: true })
+  const target = path.join(DATA, 'matters.json')
+  fs.writeFileSync(target, JSON.stringify({ matters: [{ id, title: 'Title Memo Matter', client: '', number: '', privileged: false, status: 'open', docs: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }], active: {} }, null, 2))
+  const lines = []
+  for (let i = 0; i < 60; i++) lines.push(JSON.stringify({ at: new Date(Date.parse('2026-01-07T00:00:00.000Z') + i * 60000).toISOString(), rid: `tr_${i}`, matter: id, kind: 'question', asked: `Q${i}`, client: 'word', looked: [], sources: [], data: [], suggestions: 0, ms: 1000, result: 'done' }))
+  fs.writeFileSync(path.join(activity.DIR, id + '.jsonl'), lines.join('\n') + '\n')
+  fs.writeFileSync(policy.AUDIT_PATH, '')
+  const orig = fs.readFileSync
+  let bytes = 0
+  fs.readFileSync = function (p, ...a) { const r = orig.apply(this, [p, ...a]); if (String(p) === target) bytes += Buffer.byteLength(String(r)); return r }
+  let r
+  try { r = record.list({ matterId: id }) } finally { fs.readFileSync = orig }
+  assert.strictEqual(r.total, 60)
+  assert.ok(r.entries.every((e) => e.matter === 'Title Memo Matter'))
+  const size = fs.statSync(target).size
+  assert.ok(bytes <= size * 6, `matters.json bytes read ${bytes} <= ${size * 6} (was ~120x per-entry before the memo)`)
+})
+
 test('overview: the recent-activity card links to the AI record', () => {
   const m = matters.create({ title: 'Linked matter' })
   const ov = require('../src/overview').overview(m.id)

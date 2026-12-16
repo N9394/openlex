@@ -140,22 +140,59 @@ function panelMeta(p) {
   }
 }
 
-/** The last `limit` records of a matter, newest first. */
+const TAIL_SEGMENT = 64 * 1024
+
+/**
+ * The last `limit` records of a matter, newest first — read from the tail
+ * in segments, widening only until the page is full (or the file start is
+ * reached), so bytes read stay bounded no matter how long the log grows.
+ * Output is identical to reading the whole file: chain markers and broken
+ * lines are skipped without consuming the limit, and the possibly-cut
+ * first line of a tail window is discarded until the window widens to the
+ * file start.
+ */
 function list(matterId, limit = 20) {
+  const cap = Math.max(1, Math.min(+limit || 20, MAX_RECORDS))
+  let fd
   try {
-    const lines = fs.readFileSync(fileFor(matterId), 'utf8').split('\n').filter(Boolean)
-    const out = []
-    for (const l of lines.reverse()) {
-      if (out.length >= Math.max(1, Math.min(+limit || 20, MAX_RECORDS))) break
-      try {
-        const { prev, h, ...r } = JSON.parse(l)
-        if (r.chain) continue // a chain marker, not a request
-        out.push(r)
-      } catch { /* skip a broken line */ }
+    fd = fs.openSync(fileFor(matterId), 'r')
+    let end = fs.fstatSync(fd).size
+    const parts = []
+    let reachedStart = end === 0
+    let out = []
+    while (true) {
+      if (end > 0) {
+        const start = Math.max(0, end - TAIL_SEGMENT)
+        const buf = Buffer.alloc(end - start)
+        let off = 0
+        while (off < buf.length) {
+          const n = fs.readSync(fd, buf, off, buf.length - off, start + off)
+          if (n <= 0) throw new Error('activity log read fell short')
+          off += n
+        }
+        parts.unshift(buf)
+        end = start
+        if (start === 0) reachedStart = true
+      }
+      const lines = Buffer.concat(parts).toString('utf8').split('\n')
+      if (lines[lines.length - 1] === '') lines.pop()
+      const usable = reachedStart ? lines : lines.slice(1) // the first line may be cut
+      out = []
+      for (let i = usable.length - 1; i >= 0 && out.length < cap; i--) {
+        if (!usable[i]) continue
+        try {
+          const { prev, h, ...r } = JSON.parse(usable[i])
+          if (r.chain) continue // a chain marker, not a request
+          out.push(r)
+        } catch { /* skip a broken line */ }
+      }
+      if (out.length >= cap || reachedStart) break
     }
     return out
   } catch {
     return []
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd) } catch { /* already closed */ }
   }
 }
 

@@ -96,9 +96,20 @@ function activityFiles() {
   try { return fs.readdirSync(ACTIVITY_DIR()).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(ACTIVITY_DIR(), f)) } catch { return [] }
 }
 
+let titleMemo = null
+
+function rawMatterTitle(id) {
+  try { return require('./matters').get(id)?.title || '' } catch { return '' }
+}
+
+/** Matter title for the record, memoized for the duration of one build()
+ *  (build is synchronous and reads the whole selection; without the memo
+ *  every entry re-reads matters.json and policy.json from disk). */
 function matterTitle(id) {
   if (!id) return ''
-  try { return require('./matters').get(id)?.title || '' } catch { return '' }
+  if (!titleMemo) return rawMatterTitle(id)
+  if (!titleMemo.has(id)) titleMemo.set(id, rawMatterTitle(id))
+  return titleMemo.get(id)
 }
 
 /** Requests from the activity logs (one matter, or all). */
@@ -350,6 +361,12 @@ function standaloneEntries(lines) {
 
 /** All entries of a selection (before filters on `left`, service, kind), newest first. */
 function build(matterId) {
+  const prev = titleMemo
+  titleMemo = new Map()
+  try { return buildEntries(matterId) } finally { titleMemo = prev }
+}
+
+function buildEntries(matterId) {
   const requests = loadRequests(matterId).filter((r) => r.at).sort((a, b) => String(a.at).localeCompare(String(b.at)))
   const audit = loadAudit(matterId).filter((e) => e.ts).sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
   const byRid = new Map(requests.filter((r) => r.rid).map((r) => [r.rid, []]))
