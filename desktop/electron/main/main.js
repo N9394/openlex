@@ -35,6 +35,7 @@ const { fetchModel } = require('./model-fetcher')
 const { settleLocalModel, localModelSuggestion, downloadSuggestedModel } = require('./model-setup')
 const { loadDistribution, serverOf, readToken } = require('./distribution')
 const { syncPacks } = require('./pack-fetcher')
+const { validateTestRetrievalOpts, validateDownloadPackCode } = require('./ipc-arg-validate')
 
 // Custom mini-updater that bypasses electron-updater's signed-publisher
 // requirement. Until we ship a code-signing cert, electron-updater silently
@@ -667,8 +668,7 @@ function registerIpc(license) {
   // This walks the pipeline stage-by-stage and reports the actual response
   // from each so we can pinpoint the failure without guessing.
   ipcMain.handle('lexvault:testRetrieval', async (_e, opts = {}) => {
-    const jurisdiction = opts.jurisdiction || 'AT'
-    const query = opts.query || 'Verjährung'
+    const { jurisdiction, query } = validateTestRetrievalOpts(opts)
     const result = { jurisdiction, query, stages: [] }
     const stage = (name, data) => { result.stages.push({ name, ...data }) }
 
@@ -849,6 +849,7 @@ function registerIpc(license) {
   // Manually trigger download + ingest of a single jurisdiction pack.
   // Used by the Dependencies tab "Download" button per entitled jur.
   ipcMain.handle('lexvault:downloadPack', async (_e, code) => {
+    const safeCode = validateDownloadPackCode(code, license)
     const token = fs.existsSync(PATHS.token) ? fs.readFileSync(PATHS.token, 'utf8').trim() : null
     if (!token || !LICENSE_SERVER) throw new Error(LICENSE_SERVER ? 'Pack downloads need an activation token (Settings → License).' : 'This OpenLex build has no download server. Add law packs locally.')
     const pubKeyPath = path.join(PATHS.resources, 'public_key.pem')
@@ -861,7 +862,7 @@ function registerIpc(license) {
       archiveDir: PATHS.packsArchive,
       stateFile: PATHS.packsState,
       publicKeyPem,
-      onlyCode: code,
+      onlyCode: safeCode,
       emit: evt => {
         console.log('[pack-download]', evt.kind, evt.code || '', evt.pct ?? '')
         if (mainWindow && !mainWindow.isDestroyed()) {
