@@ -104,9 +104,9 @@ export default function LawSources({ say, matter }: { say: (text: string, kind?:
     const help = (de && keyFor.keyHelpDe) || keyFor.keyHelp
     return (
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (secret.trim()) act(() => engine()!.call('POST', '/api/sources/key', { name: keyFor.id, key: secret.trim() }), t('commands.keySavedFor', 'Saved the {{name}} key.', { name: name(keyFor) })) }}>
-        <label className="block text-cream">{t('commands.yourKey', 'Your {{name}} key', { name: name(keyFor) })}</label>
-        <input type="password" autoFocus value={secret} onChange={(e) => setSecret(e.target.value)} className="input w-full" autoComplete="off" />
-        <p className="text-xs text-antique">{help ? `${help} ` : ''}{t('commands.keyKept', 'It is kept in this computer\'s keychain and only sent to {{name}}.', { name: name(keyFor) })}</p>
+        <label className="block text-cream" htmlFor="law-key">{t('commands.yourKey', 'Your {{name}} key', { name: name(keyFor) })}</label>
+        <input id="law-key" type="password" autoFocus value={secret} onChange={(e) => setSecret(e.target.value)} className="input w-full" autoComplete="off" />
+        <p className="text-xs text-cream-dark">{help ? `${help} ` : ''}{t('commands.keyKept', 'It is kept in this computer\'s keychain and only sent to {{name}}.', { name: name(keyFor) })}</p>
         {keyFor.guide && <button type="button" className="text-xs text-antique underline hover:text-cream" onClick={() => openLink(keyFor.guide!)}>{t('law.howToGet', 'How to get it')}</button>}
         <div className="flex gap-2">
           <button type="submit" disabled={busy || !secret.trim()} className="btn-primary flex-1">{t('commands.saveKey', 'Save the key')}</button>
@@ -121,8 +121,8 @@ export default function LawSources({ say, matter }: { say: (text: string, kind?:
       <div className="space-y-3">
         <p className="text-cream">{t('law.downloadAsk', 'Keep {{what}} on this computer?', { what: plan.plan.label })}</p>
         <p className="text-sm text-parchment">{t('law.downloadSize', 'Size: {{size}}, from {{from}}.', { size: plan.plan.size, from: plan.plan.from || name(plan.src) })} {plan.plan.note || ''}</p>
-        {plan.plan.updated && <p className="text-xs text-antique">{t('law.lastUpdated', 'Last updated {{date}}', { date: plan.plan.updated })}{plan.plan.stale ? ` — ${t('law.stale', 'over 60 days ago: may be out of date')}` : ''}</p>}
-        <p className="text-xs text-antique">{t('law.downloadNote', 'Downloaded from the source itself, kept in OpenLex\'s data folder, updated once a day. You can remove it here at any time.')}</p>
+        {plan.plan.updated && <p className="text-xs text-cream-dark">{t('law.lastUpdated', 'Last updated {{date}}', { date: plan.plan.updated })}{plan.plan.stale ? ` — ${t('law.stale', 'over 60 days ago: may be out of date')}` : ''}</p>}
+        <p className="text-xs text-cream-dark">{t('law.downloadNote', 'Downloaded from the source itself, kept in OpenLex\'s data folder, updated once a day. You can remove it here at any time.')}</p>
         <div className="flex gap-2">
           <button type="button" disabled={busy} className="btn-primary flex-1" onClick={() => act(() => engine()!.call('POST', '/api/sources/law/download', { name: plan.src.id, part: plan.part, confirm: true }), t('law.downloadStarted', 'Downloading {{what}}…', { what: plan.plan.label }))}>{t('law.download', 'Download')}</button>
           <button type="button" className="btn-secondary flex-1" onClick={() => setPlan(null)}>{t('common.cancel', 'Cancel')}</button>
@@ -139,7 +139,7 @@ export default function LawSources({ say, matter }: { say: (text: string, kind?:
           {(offlinePlan.downloads || []).map((d, i) => <li key={i}>· {d.label}: {d.error ? <span className="text-amber-400">{d.error}</span> : d.size}</li>)}
         </ul>
         {offlinePlan.total && <p className="text-sm text-cream">{t('law.offlineTotal', 'Together: {{size}}', { size: offlinePlan.total.size })}</p>}
-        <p className="text-xs text-antique">{t('law.offlineCountries', 'Countries: {{list}}', { list: offlinePlan.countries.map((c) => countryName(c, lang, several)).join(', ') })}</p>
+        <p className="text-xs text-cream-dark">{t('law.offlineCountries', 'Countries: {{list}}', { list: offlinePlan.countries.map((c) => countryName(c, lang, several)).join(', ') })}</p>
         <div className="flex gap-2">
           <button type="button" disabled={busy} className="btn-primary flex-1" onClick={() => act(() => engine()!.call('POST', '/api/sources/law/offline', { on: true, confirm: true, countries: offlinePlan.countries }), t('law.offlineOn', 'OpenLex now works fully offline; the downloads are running.'))}>{t('law.offlineGo', 'Download and work offline')}</button>
           <button type="button" className="btn-secondary flex-1" onClick={() => setOfflinePlan(null)}>{t('common.cancel', 'Cancel')}</button>
@@ -170,7 +170,7 @@ export default function LawSources({ say, matter }: { say: (text: string, kind?:
                       </button>
                     )}
                   </div>
-                  {((de && s.descriptionDe) || s.description) && <div className="ml-6 text-xs text-antique">{(de && s.descriptionDe) || s.description}</div>}
+                  {((de && s.descriptionDe) || s.description) && <div className="ml-6 text-xs text-cream-dark">{(de && s.descriptionDe) || s.description}</div>}
                   {/* On this computer: what is there, last updated, remove; progress while downloading */}
                   {s.local && (
                     <div className="ml-6 mt-1 space-y-0.5 text-xs">
@@ -229,7 +229,7 @@ export default function LawSources({ say, matter }: { say: (text: string, kind?:
           </section>
         ))}
       </div>
-      <p className="text-xs text-antique">
+      <p className="text-xs text-cream-dark">
         {t('commands.lawNote', 'Only your search words are sent, never your documents.')} {offlineRule ? t('commands.lawOffline', 'Online look-ups are off in your client-data rule (/data).') : ''} {list[0]?.managedByFirm ? t('commands.lawFirm', 'Your firm manages this list.') : ''}
       </p>
     </div>

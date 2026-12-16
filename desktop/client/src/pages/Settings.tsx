@@ -96,7 +96,7 @@ export default function Settings() {
               <r.icon size={18} className="text-accent shrink-0" />
               <span className="flex-1 min-w-0">
                 <span className="block text-parchment font-medium">{r.title}</span>
-                {r.line && <span className="block text-sm text-antique truncate">{r.line}</span>}
+                {r.line && <span className="block text-sm text-cream-dark truncate">{r.line}</span>}
               </span>
               <ChevronRight size={16} className="text-antique shrink-0" />
             </button>
@@ -152,16 +152,16 @@ function LanguagePanel({ say }: { say: (text: string, kind?: 'ok' | 'warn' | 'ba
     try { await engine()?.call('POST', '/api/config/agent', { answerLang: a }); say(t('settings.lang.saved', 'Saved. Word and the terminal app follow.')) } catch (err) { say(friendly(err), 'bad') }
   }
   return (
-    <div className="space-y-5">
-      <div>
-        <div className="text-cream mb-2">{t('settings.lang.ui', 'OpenLex in')}</div>
+    <div className="space-y-4">
+      <div role="group" aria-labelledby="settings-lang-ui">
+        <div className="text-cream mb-2" id="settings-lang-ui">{t('settings.lang.ui', 'OpenLex in')}</div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={choiceClass(ui === 'de')} onClick={() => setUi('de')} aria-pressed={ui === 'de'}>Deutsch</button>
           <button type="button" className={choiceClass(ui === 'en')} onClick={() => setUi('en')} aria-pressed={ui === 'en'}>English</button>
         </div>
       </div>
-      <div>
-        <div className="text-cream mb-2">{t('settings.lang.answers', 'Answers in')}</div>
+      <div role="group" aria-labelledby="settings-lang-answers">
+        <div className="text-cream mb-2" id="settings-lang-answers">{t('settings.lang.answers', 'Answers in')}</div>
         {answers && (
           <div className="flex flex-wrap gap-2">
             <button type="button" className={choiceClass(answers === 'auto')} onClick={() => setAns('auto')} aria-pressed={answers === 'auto'}>{t('settings.lang.same', 'same as my question')}</button>
@@ -169,7 +169,7 @@ function LanguagePanel({ say }: { say: (text: string, kind?: 'ok' | 'warn' | 'ba
             <button type="button" className={choiceClass(answers === 'en')} onClick={() => setAns('en')} aria-pressed={answers === 'en'}>English</button>
           </div>
         )}
-        <p className="text-xs text-antique mt-2">{t('settings.lang.hint', 'Quotes from documents and the law stay in their own language.')}</p>
+        <p className="text-xs text-cream-dark mt-2">{t('settings.lang.hint', 'Quotes from documents and the law stay in their own language.')}</p>
       </div>
     </div>
   )
@@ -181,17 +181,17 @@ function AppearancePanel({ themeWord, sizeWord }: { themeWord: Record<ThemePref,
   const [theme, setTheme] = useState<ThemePref>(themePref())
   const [size, setSize] = useState<TextSize>(textSize())
   return (
-    <div className="space-y-5">
-      <div>
-        <div className="text-cream mb-2">{t('settings.theme.colours', 'Colours')}</div>
+    <div className="space-y-4">
+      <div role="group" aria-labelledby="settings-theme-colours">
+        <div className="text-cream mb-2" id="settings-theme-colours">{t('settings.theme.colours', 'Colours')}</div>
         <div className="flex flex-wrap gap-2">
           {(['system', 'light', 'dark'] as ThemePref[]).map((p) => (
             <button key={p} type="button" aria-pressed={theme === p} className={choiceClass(theme === p)} onClick={() => { setThemePref(p); setTheme(p) }}>{themeWord[p]}</button>
           ))}
         </div>
       </div>
-      <div>
-        <div className="text-cream mb-2">{t('settings.size.title', 'Text size')}</div>
+      <div role="group" aria-labelledby="settings-size-title">
+        <div className="text-cream mb-2" id="settings-size-title">{t('settings.size.title', 'Text size')}</div>
         <div className="flex flex-wrap gap-2">
           {(['s', 'm', 'l'] as TextSize[]).map((s) => (
             <button key={s} type="button" aria-pressed={size === s} className={choiceClass(size === s)} onClick={() => { setTextSize(s); setSize(s) }}>{sizeWord[s]}</button>
@@ -232,8 +232,8 @@ function LicencePanel() {
     <div className="space-y-4">
       <div>
         <div className="text-parchment font-medium">{!id || id.community ? t('settings.licence.community', 'Community edition') : t('settings.licence.licensed', 'Licensed: {{tier}}', { tier: id.tier || '—' })}</div>
-        <p className="text-xs text-antique mt-1">{t('settings.licence.communityText', 'OpenLex works fully without an account. A licence is only needed for your distributor\'s downloads and updates.')}</p>
-        {id?.email && <p className="text-xs text-antique mt-1">{id.email}</p>}
+        <p className="text-xs text-cream-dark mt-1">{t('settings.licence.communityText', 'OpenLex works fully without an account. A licence is only needed for your distributor\'s downloads and updates.')}</p>
+        {id?.email && <p className="text-xs text-cream-dark mt-1">{id.email}</p>}
       </div>
       {lv?.activateToken && (!id || id.canActivate !== false) && (
         <div className="space-y-1">
