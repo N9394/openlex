@@ -279,6 +279,12 @@ router.post('/upload', auth_1.authenticateToken, upload.single('file'), async (r
         }
         catch (parseError) {
             console.error('[VAULT] Failed to parse document:', parseError);
+            const code = parseError && parseError.code;
+            if (code && docParser_1.PARSE_CODES && docParser_1.PARSE_CODES.includes(code)) {
+                promises_1.default.unlink(req.file.path).catch(() => {});
+                return res.status(400).json({ error: 'Document parse failed', code, message: parseError.message });
+            }
+            // Non-coded unexpected parse failure: keep explicit fallback reference.
             documentContent = `[Uploaded file: ${req.file.originalname}]\n\nContent could not be extracted. File is stored as reference.`;
         }
         let parsedTags = [];
