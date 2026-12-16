@@ -184,7 +184,7 @@ export default function AnalysisCard({ id, analysis: given }: { id?: string; ana
       </div>
       {saved && (
         <div className="text-xs text-forest" role="status">
-          ✓ {saved.copy ? `${t('analysis.savedAt', 'Saved')}: ${saved.copy}` : `${t('analysis.savedAt', 'Saved')}: ${saved.name}`} {saved.file && <button type="button" onClick={reveal} className="underline text-antique hover:text-cream inline-flex items-center gap-1"><FolderOpen size={11} />{t('analysis.show', 'show')}</button>}
+          ✓ {t('analysis.savedIn', 'Also saved in the matter folder')}{saved.copy ? `: ${saved.copy}` : saved.name ? `: ${saved.name}` : ''} {saved.file && <button type="button" onClick={reveal} className="underline text-antique hover:text-cream inline-flex items-center gap-1"><FolderOpen size={11} />{t('analysis.show', 'show')}</button>}
         </div>
       )}
       {exportNote && <div className="text-xs text-red-400" role="status">✗ {exportNote}</div>}

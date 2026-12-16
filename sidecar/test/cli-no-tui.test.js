@@ -78,6 +78,8 @@ test.before(async () => {
   WORK = path.join(dir, 'work')
   ENGINE_BIN = path.join(dir, 'engine', 'bin') // staged engine: bin/ only, no tui/
   fs.mkdirSync(ENGINE_BIN, { recursive: true })
+  fs.mkdirSync(path.join(dir, 'engine', 'src'), { recursive: true })
+  fs.copyFileSync(path.join(ROOT, 'src', 'tls_policy.js'), path.join(dir, 'engine', 'src', 'tls_policy.js'))
   fs.mkdirSync(path.join(DATA, 'run'), { recursive: true })
   fs.mkdirSync(WORK, { recursive: true })
   for (const f of fs.readdirSync(path.join(ROOT, 'bin')).filter((n) => n.endsWith('.js'))) {
@@ -134,6 +136,8 @@ test('a broken or partial tui/ also falls back to plain output (never a crash)',
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-broken-tui-'))
     const bin = path.join(dir, 'engine', 'bin')
     fs.mkdirSync(path.join(dir, 'engine', 'tui'), { recursive: true })
+    fs.mkdirSync(path.join(dir, 'engine', 'src'), { recursive: true })
+    fs.copyFileSync(path.join(ROOT, 'src', 'tls_policy.js'), path.join(dir, 'engine', 'src', 'tls_policy.js'))
     fs.mkdirSync(bin, { recursive: true })
     for (const f of fs.readdirSync(path.join(ROOT, 'bin')).filter((n) => n.endsWith('.js'))) fs.copyFileSync(path.join(ROOT, 'bin', f), path.join(bin, f))
     for (const [name, content] of Object.entries(tuiFiles)) fs.writeFileSync(path.join(dir, 'engine', 'tui', name), content)
