@@ -14,7 +14,6 @@
   "dependencies": {
     "@prisma/client": "^5.7.0",
     "@types/diff-match-patch": "^1.0.36",
-    "bcrypt": "^5.1.1",
     "bcryptjs": "^2.4.3",
     "bottleneck": "^2.19.5",
     "cheerio": "^1.1.2",
@@ -48,7 +47,6 @@
     "zod": "^3.22.4"
   },
   "devDependencies": {
-    "@types/bcrypt": "^5.0.2",
     "@types/cheerio": "^0.22.35",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.17",
