@@ -341,7 +341,11 @@ function rules() {
     return { allow: asList(s.allow).filter((x) => typeof x === 'string'), ask: asList(s.ask).filter((x) => typeof x === 'string'), deny: asList(s.deny).filter((x) => typeof x === 'string'), matters: s.matters && typeof s.matters === 'object' ? s.matters : {} }
   }
   const locked = cfg.locked.includes('permissions')
-  return { firm: pick(layers.firm.data), user: locked ? pick(null) : pick(layers.user.data), locked }
+  // A layer that cannot be parsed has UNKNOWN rules. If this process read it
+  // before, harness keeps its last good content, so its deny rules still
+  // apply. At boot there is none: the caller must fail closed, not guess.
+  const unknown = ['firm', 'user'].filter((k) => layers[k].error && !layers[k].data).map((k) => ({ layer: k, path: layers[k].path, error: layers[k].error }))
+  return { firm: pick(layers.firm.data), user: locked ? pick(null) : pick(layers.user.data), locked, errors: harness.errors(), unknown }
 }
 
 /** Configured data sources that a search_sources call would query. */
@@ -364,13 +368,16 @@ function lawSources(tool, args = {}) {
 
 /**
  * The decision for one call, without asking anyone.
- * @returns {{ decision: 'allow'|'deny'|'ask', source: 'firm'|'user'|'matter'|'default', rule?: string, canAlways: boolean }}
+ * @returns {{ decision: 'allow'|'deny'|'ask', source: 'firm'|'user'|'matter'|'default'|'sandbox'|'config', rule?: string, canAlways: boolean }}
  */
 function evaluate(tool, args = {}, { matterId = null } = {}) {
   // Outside the working folder and the workspace, or a protected place: refused, never asked.
   const where = sandbox(tool, args)
   if (where.refused) return { decision: 'deny', source: 'sandbox', reason: where.refused, canAlways: false }
   const r = rules()
+  // Rules from an unreadable layer are unknown and there is no earlier copy:
+  // refuse rather than run on a guess (fail closed).
+  if (r.unknown.length) return { decision: 'deny', source: 'config', reason: `openlex.json cannot be read (${r.unknown[0].error}); fix it before using tools`, canAlways: false }
   const subject = subjectOf(tool, args)
   const hit = (list) => asList(list).find((p) => matchPattern(p, tool, subject))
   let rule
@@ -536,6 +543,7 @@ async function authorize({ tool, args = {}, matterId = null, turn = null }) {
   }
   if (ev.decision === 'deny') {
     audit({ ...base, decision: 'blocked', by: `rule:${ev.source}` })
+    if (ev.source === 'config') return { allowed: false, by: 'config', output: `ERROR: ${ev.reason}. Do not retry; tell the lawyer what could not be done.` }
     return { allowed: false, by: 'rule', output: `ERROR: Not allowed by ${ev.source === 'firm' ? 'the firm\'s' : 'the lawyer\'s'} permission rules (deny "${ev.rule}"): ${summary}. Do not retry this tool; continue with what you have and say what could not be done.` }
   }
   const sess = store.getStore()
@@ -692,7 +700,7 @@ function removeRule(pattern, { matterId = null } = {}) {
 function describe() {
   const r = rules()
   return {
-    firm: r.firm, user: r.user, locked: r.locked,
+    firm: r.firm, user: r.user, locked: r.locked, errors: r.errors, unknown: r.unknown,
     defaults: Object.entries(BUILTIN).map(([tool, d]) => ({ tool, decision: d === 'sources' ? 'allow (local sources) / ask' : d === 'law_sources' ? 'allow (official sources) / ask (paid gateways)' : d, kind: kindOf(tool) })),
     pending: waiting(),
   }

@@ -52,7 +52,10 @@ function load() {
   // a fresh install — the saved config's loss was otherwise invisible
   // until update() refused. Absent/valid reads carry no flag key, and
   // update() builds from fromSaved() so the flag is never persisted.
-  if (error) out.unreadable = true
+  if (error) {
+    out.unreadable = true
+    out.error = `providers.json: ${error.message}`
+  }
   return out
 }
 

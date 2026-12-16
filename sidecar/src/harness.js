@@ -89,7 +89,10 @@ function readLayer(file) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('must be a JSON object')
     entry = { mtime: st.mtimeMs, size: st.size, data, error: null }
   } catch (err) {
-    entry = { mtime: st.mtimeMs, size: st.size, data: null, error: `${file}: ${err.message}` }
+    // Keep the last good content (if this process read the file before): a
+    // corrupt file must not make its deny rules vanish. The error is still
+    // reported, and every write is refused while it stands.
+    entry = { mtime: st.mtimeMs, size: st.size, data: hit?.data ?? null, error: `${file}: ${err.message}` }
   }
   cache.set(file, entry)
   return entry
