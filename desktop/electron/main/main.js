@@ -994,6 +994,66 @@ function registerIpc(license) {
 // --- Boot --------------------------------------------------------------------
 
 async function boot() {
+  // Word add-in first-run setup (F-25): cert + trust + manifest sideload.
+  // Explicit consent only; never overwrite existing cert; no silent fallback.
+  try {
+    const wa = require(path.join(__dirname, '..', '..', '..', 'sidecar', 'src', 'word_addin_setup'))
+    const wst = wa.certStatus()
+    const wstate = wa.readSetupState()
+    if (!wst.readable) {
+      if (wstate.declined) {
+        console.log('[word-addin] setup previously declined; Word add-in stays disabled until you run setup.')
+      } else {
+        const { response } = await dialog.showMessageBox({
+          type: 'question',
+          buttons: ['Set up Word add-in', 'Not now'],
+          defaultId: 0,
+          cancelId: 1,
+          title: 'OpenLex Word add-in setup',
+          message: 'Set up the Word add-in?',
+          detail: 'Word requires a trusted HTTPS connection to the local OpenLex engine (localhost). OpenLex can generate a local certificate, ask your system to trust it for your user account (no admin), and install the Word add-in manifest. If you decline, the app and CLI still work but the Word add-in stays disabled until you run setup later.',
+        })
+        if (response === 0) {
+          try {
+            const made = wa.ensureCert()
+            wa.writeSetupState(undefined, { certGenerated: true })
+            console.log('[word-addin] cert', made.created ? 'generated' : 'present', made.certPath)
+          } catch (err) {
+            dialog.showErrorBox('OpenLex Word add-in setup', `Could not generate the localhost certificate: ${err.message}`)
+          }
+          const c2 = wa.certStatus()
+          if (c2.readable) {
+            const { response: t } = await dialog.showMessageBox({
+              type: 'question',
+              buttons: ['Trust certificate', 'Skip'],
+              defaultId: 0,
+              cancelId: 1,
+              title: 'Trust local certificate',
+              message: 'Trust the local OpenLex certificate for this user?',
+              detail: 'This registers the localhost certificate in your user trust store (no admin). Word needs this to load the add-in without a certificate warning.',
+            })
+            if (t === 0) {
+              try { wa.trustCert(); wa.writeSetupState(undefined, { trustAccepted: true }); console.log('[word-addin] cert trusted') } catch (err) { dialog.showErrorBox('OpenLex Word add-in setup', `Could not trust the certificate: ${err.message}\nYou can trust it manually and restart OpenLex.`) }
+            } else {
+              wa.writeSetupState(undefined, { trustAccepted: false, declined: true })
+              console.log('[word-addin] cert trust declined by user')
+            }
+            const side = wa.sideloadManifest()
+            wa.writeSetupState(undefined, { manifestSideload: side })
+            console.log('[word-addin] manifest sideload:', side)
+          }
+        } else {
+          wa.writeSetupState(undefined, { declined: true })
+          console.log('[word-addin] setup declined by user')
+        }
+      }
+    } else {
+      // Cert exists; keep manifest sideload idempotent.
+      try { const side = wa.sideloadManifest(); wa.writeSetupState(undefined, { manifestSideload: side }) } catch (err) { console.warn('[word-addin] manifest sideload:', err.message) }
+    }
+  } catch (err) {
+    console.warn('[word-addin] setup check failed:', err.message)
+  }
   // Boot-time housekeeping: sweep stale installers from userData/updates/.
   // Pre-0.1.30 builds accumulated every downloaded installer here (~350 MB
   // each). The updater itself sweeps before its next download but that

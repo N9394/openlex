@@ -357,13 +357,71 @@ async function main() {
   switch (cmd) {
     case 'tui':
       return startTui(a)
-    case 'serve':
+    case 'serve': {
       // Run until stopped: without this the engine shuts down when no Word,
       // Outlook or desktop app is attached (their idle rule), which is never
       // the case for a terminal or server install.
       process.env.LEXVAULT_KEEPALIVE = process.env.LEXVAULT_KEEPALIVE || '1'
+      const wa = require(path.join(__dirname, '..', 'src', 'word_addin_setup'))
+      const wst = wa.certStatus()
+      if (!wst.readable && process.stdin.isTTY && process.stderr.isTTY) {
+        process.stderr.write('Word add-in setup: the localhost HTTPS cert is missing/unreadable.\n')
+        process.stderr.write('Word requires a trusted HTTPS connection to the local engine.\n')
+        const ok = await confirm('Generate the localhost cert now? (Word add-in needs it; CLI/desktop still work without)')
+        if (ok) {
+          try {
+            const made = wa.ensureCert()
+            console.log(made.created ? `Generated localhost cert at ${made.certPath}` : `Using existing cert at ${made.certPath}`)
+            const trustOk = await confirm('Trust this cert for this user now? (per-user store, no admin; needed so Word opens the add-in without a warning)')
+            if (trustOk) { wa.trustCert(); console.log('Cert trusted for this user.') }
+            else console.log('Cert trust declined. Word add-in will stay disabled until you trust the cert (openlex word setup).')
+            const side = wa.sideloadManifest()
+            if (side.sideloaded) console.log(`Word manifest sideloaded to ${side.dest}`)
+            else console.log(`Word manifest not sideloaded: ${side.reason || 'deferred'}`)
+          } catch (err) {
+            console.error(`Word add-in setup failed: ${err.message}`)
+            console.error('The engine will still start (HTTP) for CLI/desktop, but Word add-in will NOT load.')
+          }
+        } else {
+          console.log('Skipped. Word add-in will stay disabled (engine will serve HTTP for CLI/desktop only).')
+        }
+      }
       require(path.join(__dirname, '..', 'src', 'server.js'))
       return
+    }
+    case 'word': {
+      const wa = require(path.join(__dirname, '..', 'src', 'word_addin_setup'))
+      const sub = a._[0] || 'status'
+      if (sub === 'status') {
+        const st = wa.wordAddinStatus({ httpsActive: wa.certStatus().readable })
+        if (a.json) return console.log(JSON.stringify(st, null, 2))
+        console.log(st.summary)
+        for (const issue of (st.issues || [])) console.log(` - ${issue}`)
+        console.log(` cert: ${st.cert.certPath}`)
+        return
+      }
+      if (sub === 'setup') {
+        const cst = wa.certStatus()
+        if (!cst.readable) {
+          console.log('Word requires a trusted HTTPS connection to the local engine (localhost:18001).')
+          const ok = await confirm('Generate a self-signed localhost cert now?')
+          if (!ok) { console.log('Cancelled. Word add-in stays disabled.'); return }
+          const made = wa.ensureCert()
+          console.log(made.created ? `Generated cert: ${made.certPath}` : `Using existing cert: ${made.certPath}`)
+        } else {
+          console.log(`Cert present: ${cst.certPath}`)
+        }
+        const trustOk = await confirm('Trust this cert for this user now? (per-user OS store, no admin). Word needs this to load the add-in without a warning.')
+        if (trustOk) { try { wa.trustCert(); console.log('Cert trusted for this user.') } catch (err) { console.error(`Trust failed: ${err.message}`); console.error('You can trust it manually, then restart Word.'); } }
+        else console.log('Cert trust declined. Word add-in will stay disabled until you trust the cert.')
+        const side = wa.sideloadManifest()
+        if (side.sideloaded) console.log(`Word manifest sideloaded: ${side.dest}`)
+        else console.log(`Manifest not sideloaded: ${side.reason || 'deferred (will retry on next run)'}`)
+        console.log('Restart Word if it was running, then open the OpenLex add-in.')
+        return
+      }
+      throw new Error('usage: openlex word [status|setup]')
+    }
     case 'status': {
       const st = await request('GET', '/api/status')
       if (a.json) return console.log(JSON.stringify(st, null, 2))
@@ -373,6 +431,12 @@ async function main() {
       console.log(`${t.engine.padEnd(8)} ${engine().url}  (${t.version} ${st.version || engine().version || '?'})`)
       const where = m.local !== false ? t.local : `${t.cloud}: ${m.provider}`
       console.log(`${t.model.padEnd(8)} ${m.name || m.provider || '?'} - ${where} - ${verdict.ready ? t.ready : `${t.notReady}: ${verdict.reason[lang]}`}`)
+      const w = st.wordAddin
+      if (w) {
+        console.log(`word     ${w.ready ? 'ready (HTTPS)' : 'NOT READY — Word add-in will not load'}`)
+        if (!w.ready) for (const issue of (w.issues || [])) console.log(`         - ${issue}`)
+        if (!w.ready) console.log('         run: openlex word setup')
+      }
       return
     }
     case 'doctor': {
