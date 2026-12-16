@@ -395,15 +395,20 @@ async function handle(req, res) {
   // checks destroyed/writableEnded before each write).
   res.on('error', () => {})
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end() }
-  // Changing anything needs the hub token (~/.lexvault/run/hub.token, 0600,
-  // same OS user) unless the request comes from a pane in the browser.
-  // Reads (GET) stay open to local programs; the panes and the desktop app
-  // (hub-client.js sends the token) are unaffected. The two GETs that do
-  // work instead of only reading — a recall summary (runs the model) and
-  // the decide-config keychain lookup (spawns a helper) — gate themselves
-  // the same way at their routes below.
-  if (req.method === 'POST' && p.startsWith('/api/') && !isPaneRequest(req) && !hub.tokenOk(req)) {
-    return sendJson(res, 401, { error: 'hub token required' })
+  // /api/* reads and writes need the hub token (~/.lexvault/run/hub.token,
+  // 0600, same OS user) unless the request comes from a pane in the browser.
+  // Panes are same-origin (Origin + Sec-Fetch-Site; isPaneRequest). The pane
+  // EventSource stream is a GET with Sec-Fetch-Site but no Origin (Chromium),
+  // so accept that narrow no-Origin same-origin GET carve-out too — same as
+  // the hub route below. POSTs still require the full isPaneRequest test or
+  // the token. Local programs (CLI/desktop) send the token. /health and
+  // static pane files are outside /api/ and unaffected.
+  if (p.startsWith('/api/')) {
+    const site = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+    const paneNoOriginGet = req.method === 'GET' && !req.headers.origin && site === 'same-origin'
+    if (!isPaneRequest(req) && !paneNoOriginGet && !hub.tokenOk(req)) {
+      return sendJson(res, 401, { error: 'hub token required' })
+    }
   }
 
   try {

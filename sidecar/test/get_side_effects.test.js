@@ -126,7 +126,7 @@ test.before(async () => {
   const matter = created.json.matter || created.json
   matterId = matter.id
   assert.ok(matterId)
-  const wsRes = await call('GET', '/api/workspace')
+  const wsRes = await call('GET', '/api/workspace', { headers: authed() })
   assert.strictEqual(wsRes.status, 200)
   // workspace.matterFolder(matterLabel(matter)): "<number> <title>", non-word → "_"
   const label = `${matter.number} ${matter.title}`.replace(/[^\w\-.]/g, '_').slice(0, 80)
@@ -141,9 +141,13 @@ test.after(() => {
   fs.rmSync(DATA, { recursive: true, force: true })
 })
 
-test('plain recall (no summary) stays open and makes no model call', async () => {
+test('plain recall (no summary) requires the hub token (GET /api gated) and makes no model call', async () => {
   const before = modelCalls
-  const r = await call('GET', `/api/matters/recall?id=${matterId}&q=${encodeURIComponent('liability cap')}`)
+  const denied = await call('GET', `/api/matters/recall?id=${matterId}&q=${encodeURIComponent('liability cap')}`)
+  assert.strictEqual(denied.status, 401, JSON.stringify(denied.json))
+  assert.match(denied.json.error, /hub token required/)
+  assert.strictEqual(modelCalls, before, 'unauthenticated GET must not cause model compute')
+  const r = await call('GET', `/api/matters/recall?id=${matterId}&q=${encodeURIComponent('liability cap')}`, { headers: authed() })
   assert.strictEqual(r.status, 200, JSON.stringify(r.json))
   assert.ok(r.json.hits.length >= 1, 'the stored note is found')
   assert.strictEqual(r.json.summary, undefined)
@@ -180,11 +184,11 @@ test('pane recall?summary=1 still summarises, no token needed', async () => {
   assert.strictEqual(modelCalls, before + 1)
 })
 
-test('unauthenticated decide/config answers from env/cache only — no keychain spawn', async () => {
+test('unauthenticated decide/config is refused — no keychain spawn', async () => {
   const before = LINUX ? spawns() : 0
   const r = await call('GET', '/api/decide/config')
-  assert.strictEqual(r.status, 200, JSON.stringify(r.json))
-  assert.strictEqual(r.json.hasKey, false, 'no env key and an empty cache reads as no key')
+  assert.strictEqual(r.status, 401, JSON.stringify(r.json))
+  assert.match(r.json.error, /hub token required/)
   if (LINUX) assert.strictEqual(spawns(), before, 'unauthenticated GET must not spawn the keychain helper')
 })
 
@@ -196,14 +200,18 @@ test('hub-token decide/config may consult the keychain', async () => {
   if (LINUX) assert.strictEqual(spawns(), before + 1, 'the authorised read spawns the helper once (failing shim = no key)')
 })
 
-test('once read, unauthenticated decide/config uses the cache without spawning', { skip: !LINUX && 'spawn counting needs the PATH-resolved Linux helper' }, async () => {
+test('once read, authed decide/config uses the cache without spawning; unauthenticated is still refused', { skip: !LINUX && 'spawn counting needs the PATH-resolved Linux helper' }, async () => {
   fs.writeFileSync(SPAWN_MODE, 'key')
   const before = spawns()
   const ok = await call('GET', '/api/decide/config', { headers: authed() })
   assert.strictEqual(ok.json.hasKey, true, 'shim returned a key')
   assert.strictEqual(spawns(), before + 1)
   const cached = spawns()
-  const r = await call('GET', '/api/decide/config')
-  assert.strictEqual(r.json.hasKey, true, 'cache presence answers unauthenticated reads')
+  const r = await call('GET', '/api/decide/config', { headers: authed() })
+  assert.strictEqual(r.status, 200)
+  assert.strictEqual(r.json.hasKey, true, 'cache presence answers authed reads')
   assert.strictEqual(spawns(), cached, 'cache hit spawns nothing')
+  const denied = await call('GET', '/api/decide/config')
+  assert.strictEqual(denied.status, 401)
+  assert.strictEqual(spawns(), cached, 'refused GET must not spawn the keychain helper')
 })

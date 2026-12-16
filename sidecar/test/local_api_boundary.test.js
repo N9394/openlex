@@ -58,14 +58,17 @@ test('listener enumeration (source): engine binds 127.0.0.1; oauth loopback bind
   assert.match(supSrc, /listen\(PORTS\.llm,\s*'127\.0\.0\.1'/, 'desktop llm proxy must bind loopback only')
 })
 
-test('reads (GET) stay open to local programs; the hub token is never issued in a response', async () => {
+test('GET /api reads require the hub token; the hub token is never issued in a response', async () => {
   const e = await startEngine()
   try {
+    const token = fs.readFileSync(path.join(e.DATA, 'run', 'hub.token'), 'utf8').trim()
     const noAuth = await call(e.port, '/api/status')
-    assert.strictEqual(noAuth.status, 200)
+    assert.strictEqual(noAuth.status, 401, 'unauthenticated GET /api is gated')
     const withBogus = await call(e.port, '/api/status', { headers: { Authorization: 'Bearer nope' } })
-    assert.strictEqual(withBogus.status, 200, 'reads are not token-gated; writes (POST) are — see local_api_auth.test.js')
-    assert.doesNotMatch(noAuth.raw, /"token"\s*:/)
+    assert.strictEqual(withBogus.status, 401, 'wrong token is refused')
+    const ok = await call(e.port, '/api/status', { headers: { Authorization: `Bearer ${token}` } })
+    assert.strictEqual(ok.status, 200)
+    assert.doesNotMatch(ok.raw, /"token"\s*:/)
   } finally { await e.stop() }
 })
 
@@ -77,7 +80,7 @@ test('CORS: only allowed origin reflected; disallowed origin refused; no wildcar
     assert.strictEqual(bad.headers['access-control-allow-origin'], undefined)
     const preflightBad = await call(e.port, '/api/status', { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST' } })
     assert.strictEqual(preflightBad.status, 403)
-    const good = await call(e.port, '/api/status', { headers: { Origin: `http://127.0.0.1:${e.port}` } })
+    const good = await call(e.port, '/api/status', { headers: { Origin: `http://127.0.0.1:${e.port}`, 'Sec-Fetch-Site': 'same-origin' } })
     assert.strictEqual(good.status, 200)
     assert.strictEqual(good.headers['access-control-allow-origin'], `http://127.0.0.1:${e.port}`)
     assert.notStrictEqual(good.headers['access-control-allow-origin'], '*')
