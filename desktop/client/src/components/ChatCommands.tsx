@@ -122,9 +122,9 @@ export function useChatCommands(opts: {
       }
       const r = await e.call('POST', '/api/folder/save', { ...req, ...(decision ? { decision } : {}) })
       if (r?.ask) return setDialog({ kind: 'save', summary: r.ask.summary || r.ask.title, body: req })
-      if (r?.error) return say(r.error, 'bad')
+      if (r?.error) return say(friendly(r.error), 'bad')
       say(t('commands.saved', 'Saved the answer as {{file}}.', { file: r.short || r.saved }))
-    } catch (err) { say((err as Error).message, 'bad') }
+    } catch (err) { say(friendly(err), 'bad') }
   }, [lastAnswer, say, t])
 
   /** /save: the last answer is kept with the matter (Saved; the old Vault). */
@@ -137,7 +137,7 @@ export function useChatCommands(opts: {
       const m = await activeMatter()
       await e.call('POST', '/api/saved', { matterId: m?.id || null, kind: 'answer', title: arg, content: text })
       say(t('commands.keptAnswer', 'Saved with {{where}}. Find it under Saved (or type /saved).', { where: m ? m.title : t('commands.noMatterSaved', 'your quick questions') }))
-    } catch (err) { say((err as Error).message, 'bad') }
+    } catch (err) { say(friendly(err), 'bad') }
   }, [lastAnswer, say, t])
 
   const run = useCallback(async (name: string, arg = '') => {
@@ -170,7 +170,7 @@ export function useChatCommands(opts: {
           await e.call('POST', '/api/providers', { active: id })
           window.dispatchEvent(new CustomEvent('openlex:setup-changed'))
           return say(t('commands.nowUsing', 'Now using {{name}}. This applies from your next question.', { name: p.local ? t('commands.thisComputer', 'the AI on this computer') : p.label }))
-        } catch (err) { return say((err as Error).message, 'bad') }
+        } catch (err) { return say(friendly(err), 'bad') }
       }
       case 'data': return setDialog({ kind: 'data' })
       case 'matter': {
@@ -213,7 +213,7 @@ export function useChatCommands(opts: {
             return say(st.enabled ? t('commands.judgeIsOn', 'Answers are checked with a second pass{{lock}}. /judge off switches it off.', { lock: st.locked ? t('commands.judgeFirm', ' (set by your firm)') : '' }) : t('commands.judgeIsOff', 'Answers are not double-checked. /judge on switches the second pass on (recommended).'), st.enabled ? 'ok' : 'warn')
           }
           const st = await e.call('POST', '/api/config/judge', { enabled: on })
-          if (st?.error) return say(st.error, 'warn')
+          if (st?.error) return say(friendly(st.error), 'warn')
           return say(on ? t('commands.judgeOn', 'Answers are checked with a second pass from now on.') : t('commands.judgeOff', 'Second pass off: answers are no longer double-checked. /judge on brings it back.'), on ? 'ok' : 'warn')
         } catch (err) { return say(friendly(err), 'bad') }
       }
@@ -223,7 +223,7 @@ export function useChatCommands(opts: {
         const text = lastAnswer()
         if (!text) return say(t('commands.noAnswer', 'There is no answer yet.'), 'warn')
         if (!word.connected) return say(t('commands.noWord', 'Word is not open with the OpenLex pane. Open it, then try again.'), 'warn')
-        try { await word.sendToWord(text, { source: 'Research' }); return say(t('commands.sentToWord', 'Sent the last answer to Word.')) } catch (err) { return say((err as Error).message, 'bad') }
+        try { await word.sendToWord(text, { source: 'Research' }); return say(t('commands.sentToWord', 'Sent the last answer to Word.')) } catch (err) { return say(friendly(err), 'bad') }
       }
       case 'activity': return setDialog({ kind: 'activity' })
       case 'record': return setDialog({ kind: 'record', all: /^all\b/i.test(arg) })
@@ -290,6 +290,9 @@ export function useChatCommands(opts: {
       setPick((i) => (i + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length)
     } else if (e.key === 'Enter') {
       e.preventDefault()
+      // Enter runs the highlighted command (menu hint: "Enter run"); Tab
+      // prefills for details. Argument-needing commands guard themselves
+      // in Research (draft hint, investigate prefill, analyse picker).
       run(shown[pick].name)
     } else if (e.key === 'Tab') {
       e.preventDefault()
@@ -474,7 +477,7 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
       const q = new URLSearchParams({ limit: recent ? '20' : '100', ...(m ? { matterId: m.id } : {}), ...(recent ? { verify: '0' } : {}) })
       const r = await engine()!.call('GET', `/api/record?${q}`)
       setData({ line: r.line, entries: r.entries || [], matterId: m?.id || null })
-    })().catch((err) => setError(String(err.message || err)))
+    })().catch((err) => setError(friendly(err)))
   }, [all, recent])
   const exportAs = async (format: 'pdf' | 'csv') => {
     try {
@@ -487,7 +490,7 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
       if (d.cancelled) { say(t('export.cancelled', 'Not saved — you cancelled. Nothing was written.'), 'warn'); return }
       if (d.error) { say(t('export.failed', 'Export failed: {{error}}', { error: d.error }), 'bad'); return }
       say(t('commands.exported', 'Saved the AI record: {{file}}', { file: d.saved || r.name }))
-    } catch (err) { say((err as Error).message, 'bad') }
+    } catch (err) { say(friendly(err), 'bad') }
   }
   if (error) return <p className="text-red-400">{error}</p>
   if (!data) return <p className="text-antique">{t('common.loading', 'Loading…')}</p>

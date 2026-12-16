@@ -8,7 +8,7 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { createPortal } from 'react-dom'
 import { HelpCircle, Archive, Briefcase, ClipboardList, FileSearch, FileText, Folder, LayoutDashboard, MessageSquare, ScanSearch, Search, Settings, Slash, Wrench } from 'lucide-react'
-import { ChatCommand, engine, loadCommands } from '../lib/commands'
+import { ChatCommand, commandPrefill, engine, loadCommands, needsArgumentCommand } from '../lib/commands'
 
 interface Target { page?: string; matterId?: string | null; sessionId?: string; id?: string; draftId?: string; command?: string; file?: string }
 interface Entry { key: string; group: string; title: string; detail?: string; icon: React.ReactNode; target: Target }
@@ -110,7 +110,10 @@ export default function CommandPalette() {
       try { await mattersBridge()?.setActive(tg.matterId); window.dispatchEvent(new CustomEvent('openlex:matter-changed')) } catch { /* keep */ }
     }
     if (tg.file) { engine()?.call('POST', '/api/workspace/reveal', { path: tg.file }).catch(() => {}); return }
-    const state = tg.command ? { command: tg.command } : tg.sessionId ? { sessionId: tg.sessionId } : tg.id || tg.draftId ? { id: tg.id, draftId: tg.draftId } : undefined
+    // An argument command (/draft …) only fills the chat composer — it never runs empty.
+    const state = tg.command && needsArgumentCommand(tg.command)
+      ? { prefill: commandPrefill(tg.command) }
+      : tg.command ? { command: tg.command } : tg.sessionId ? { sessionId: tg.sessionId } : tg.id || tg.draftId ? { id: tg.id, draftId: tg.draftId } : undefined
     navigate(tg.page || '/research', state ? { state } : undefined)
   }, [navigate])
 

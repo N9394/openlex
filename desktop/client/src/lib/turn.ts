@@ -374,7 +374,8 @@ export function patternWords(pattern: unknown) {
 export type FriendlyHealth = { reachable: boolean; state?: string; providerId?: string | null; modelTitle?: string | null; modelId?: string | null; reason?: { en: string; de: string } }
 
 export function friendly(err: unknown, health?: FriendlyHealth | null) {
-  const m = String((err as any)?.message || err || '')
+  // Never show the Electron IPC wrapper ("Error invoking remote method 'lexvault:engine': …").
+  const m = String((err as any)?.message || err || '').replace(/^Error invoking remote method 'lexvault:[A-Za-z]+':\s*(?:Error:\s*)?/, '').trim()
   if (/limit for online AI|SPEND_CAP/i.test(m)) return tr('err.cap', 'This month\'s limit for online AI is reached. Use the AI on this computer (/model local), or raise the limit next to the model name.')
   if (/Claude Fable 5/i.test(m)) return tr('err.fable', 'Claude Fable 5 and 5.1 keep what you send for up to 30 days, so OpenLex does not send client data to them. Choose Claude Sonnet 5.5 or Opus 5.5 (/model).')
   if (/Mistral model is a preview/i.test(m)) return tr('err.mistralPreview', 'This Mistral model is a preview: Mistral may train on what you send. Choose Mistral Medium 3.5 (/model).')
@@ -397,6 +398,7 @@ export function friendly(err: unknown, health?: FriendlyHealth | null) {
   if (/model not installed|local engine unavailable/i.test(m)) return tr('err.noLocal', 'No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.')
   if (/model unavailable|not loaded|no model|llama/i.test(m)) return tr('err.notReady', 'The AI is not ready. Check it with /model.')
   if (/privileged/i.test(m)) return tr('err.privileged', 'This matter is privileged, so its documents stay on this computer. Type /privileged off first if that is really intended.')
+  if (/Say what to draft/i.test(m)) return tr('err.draftNeed', 'Say what to draft — for example: /draft a non-disclosure agreement between two companies, Austrian law — or attach a document to work on.')
   const first = m.split('\n')[0].replace(/^Error:\s*/, '')
   return first.length > 160 ? `${first.slice(0, 157)}…` : first || tr('err.other', 'Something went wrong.')
 }

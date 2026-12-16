@@ -42,7 +42,7 @@ export default function Help() {
 
       <section className="card !p-4">
         <h2 className="font-serif text-xl text-parchment flex items-center gap-2 mb-1"><Slash size={18} /> {t('help.commands', 'Commands in the chat')}</h2>
-        <p className="text-sm text-antique mb-3">{t('help.commandsIntro', 'Type / in the question field, or press {{key}} to search everything. Click a command to run it.', { key: isMac ? '⌘K' : 'Ctrl+K' })}</p>
+        <p className="text-sm text-antique mb-3">{t('help.commandsIntro', 'Type / in the question field, or press {{key}} to search everything. Click a command to run it — /analyse, /investigate, /diligence and /draft open in the question field for you to complete.', { key: isMac ? '⌘K' : 'Ctrl+K' })}</p>
         {!cmds.length && <p className="text-sm text-antique">{t('help.noCommands', 'The commands appear when the OpenLex engine runs.')}</p>}
         <ul className="grid md:grid-cols-2 gap-x-6">
           {cmds.map((c) => (

@@ -20,7 +20,7 @@ import { useWordLink, hubBridge } from '../lib/hub'
 import { useChatCommands } from '../components/ChatCommands'
 import { ModelLabel } from '../components/ModelPicker'
 import i18n from '../i18n'
-import { agentTitle, engine } from '../lib/commands'
+import { agentTitle, commandPrefill, engine, needsArgumentCommand } from '../lib/commands'
 import {
   Activity, Basis, LawSource, ModelUse, WINDOW_WORDS, applyEvent, basedOn, checkLine, basisText, clip, dataLine, duration,
   endActivity, friendly, judgeLine, mark, permission, sourcesNote, startActivity, stopSentence, summaryLine,
@@ -199,9 +199,14 @@ export default function Research() {
   const wantSession = useRef<string | null>(null)
   useEffect(() => {
     const st = (location.state as { prefill?: string; command?: string; arg?: string; sessionId?: string } | null) || {}
-    if (st.prefill) setInput(st.prefill)
+    if (st.prefill) { setInput(st.prefill); setTimeout(() => inputRef.current?.focus(), 0) }
     if (st.sessionId) { wantSession.current = st.sessionId; openConversation(st.sessionId) }
-    if (st.command) { const c = st.command; const a = st.arg || ''; setTimeout(() => commandsRef.current?.run(c, a), 0) }
+    if (st.command) {
+      const c = st.command; const a = st.arg || ''
+      // Argument commands (/draft …) fill the composer and wait — never run empty from elsewhere.
+      if (!a.trim() && needsArgumentCommand(c)) { setInput(commandPrefill(c)); setTimeout(() => inputRef.current?.focus(), 0) }
+      else setTimeout(() => commandsRef.current?.run(c, a), 0)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key])
 
@@ -312,6 +317,10 @@ export default function Research() {
         : t('tools.chooseDocs', 'Choose the documents to investigate (or a folder, or drop them here): then the investigation starts.'), 'info')
       ;(name === 'diligence' ? folderRef : fileRef).current?.click()
       return
+    }
+    if (name === 'draft' && !arg.trim() && !att.length) {
+      setInput('/draft ')
+      return sys(t('tools.draftHint', 'What should I draft? e.g. /draft a non-disclosure agreement between two companies, Austrian law — or attach a document to work on.'), 'info')
     }
     if (name === 'investigate' && !arg.trim()) {
       setInput('/investigate ')

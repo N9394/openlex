@@ -47,6 +47,15 @@ export function filterCommands(list: ChatCommand[], query: string): ChatCommand[
   return [...starts, ...rest]
 }
 
+/** Chat commands that need an argument (a question, an instruction, a document): opening them from elsewhere fills the composer instead of running them empty. */
+export const ARGUMENT_COMMANDS = new Set(['analyse', 'investigate', 'diligence', 'draft'])
+
+/** Does this command need an argument before it can run? */
+export const needsArgumentCommand = (name: string): boolean => ARGUMENT_COMMANDS.has(String(name || '').toLowerCase())
+
+/** The composer text that starts an argument command, ready for the argument. */
+export const commandPrefill = (name: string): string => `/${name} `
+
 /** "/model local" → { name: 'model', arg: 'local' }; anything else → null. */
 export function parseCommand(text: string): { name: string; arg: string } | null {
   const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
