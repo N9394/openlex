@@ -1975,6 +1975,12 @@ if (fs.existsSync(config.HTTPS_CERT) && fs.existsSync(config.HTTPS_KEY)) {
 }
 
 // Bind to loopback only — the add-in and sidecar are on the same machine.
+// Before serving, tighten client/secret paths an older version may have left
+// group/other-readable (a stale 0644 hub token stays the live auth secret).
+try {
+  const n = require('./private_fs').hardenDataDir(config.DATA_DIR)
+  if (n) console.log(`[modes] tightened ${n} client/secret path(s) under ${config.DATA_DIR}`)
+} catch (err) { console.warn('[modes] could not tighten the data dir:', err.message) }
 const server = httpsServer || http.createServer(handle)
 server.listen(config.PORT, '127.0.0.1', () => {
   // The AI record: seal lines written before tamper-evidence existed (once),
