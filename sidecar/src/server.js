@@ -1057,6 +1057,14 @@ async function handle(req, res) {
     if (req.method === 'POST' && p.startsWith('/api/matters')) {
       const body = await readBody(req)
       try {
+        // Purging is its own shape (a manifest, not a matter): dry-run unless
+        // the caller sends yes: true.
+        if (p === '/api/matters/purge') {
+          require('./workspace').setBase(require('./agent-config').load().workspace)
+          const r = require('./matter_purge').purge(body.id, { yes: body.yes === true })
+          if (r.purged) hub.publish('matter-changed', { matterId: body.id }, clientOf(req))
+          return sendJson(res, 200, r)
+        }
         let out
         if (p === '/api/matters') out = matters.create(body)
         else if (p === '/api/matters/update') out = matters.update(body.id, body.patch || {})

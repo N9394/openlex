@@ -81,6 +81,14 @@ function save(policy) {
   return clean
 }
 
+/** Forget one matter's rule (a deleted matter keeps none). */
+function removeRule(matterId) {
+  const p = load()
+  if (!p.matters[matterId]) return p
+  delete p.matters[matterId]
+  return save(p)
+}
+
 /** Set the rule for one matter (or the default when matterId is null). */
 function setRule(matterId, rule) {
   const p = load()
@@ -226,4 +234,4 @@ function auditStrict(entry) {
   appendAudit(entry)
 }
 
-module.exports = { load, save, setRule, ruleFor, check, withMatter, withRequest, withRedaction, redactionContext, observeModels, reportModel, currentMatter, hasMatterContext, audit, auditStrict, POLICY_PATH, AUDIT_PATH, MODES }
+module.exports = { load, save, setRule, removeRule, ruleFor, check, withMatter, withRequest, withRedaction, redactionContext, observeModels, reportModel, currentMatter, hasMatterContext, audit, auditStrict, POLICY_PATH, AUDIT_PATH, MODES }
