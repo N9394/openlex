@@ -1880,6 +1880,8 @@ async function handle(req, res) {
     // Conversations (session.js): listed per matter and read by every window;
     // /api/session/clear forgets one (this document's, or a window's sessionId).
     if (p === '/api/sessions' || p === '/api/session' || p === '/api/session/clear') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = req.method === 'POST' ? await readBody(req).catch(() => ({})) : {}
       const r = require('./session').handle(req.method, p, url.searchParams, body, { forDoc: matters.forDoc })
       return sendJson(res, r.status, r.json)
