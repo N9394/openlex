@@ -102,6 +102,92 @@ test('unlocking a tool appends to the tool index: the cached document prefix is 
   assert.ok(built.indexOf(context) < built.indexOf(indexBefore), 'the tool index must come after the document')
 })
 
+// ── cache-prefix invariants (audit 2026-12-17, §5) ──────────────────────────
+// A provider caches the text before CACHE_MARK. These tests pin the properties
+// that keep that prefix valid across turns, so a future prompt-ordering change
+// cannot silently invalidate it.
+
+const { CACHE_MARK } = require('../src/providers/common')
+
+// One representative message per intent class in the audit (§2).
+const MESSAGES = {
+  neutral: 'Is a two-year non-compete enforceable in Austria?',
+  rewrite: 'Rewrite the liability clause to favour the supplier',
+  suggest: 'Review this clause for risk',
+  research: 'Is § 16 GmbHG still in force?',
+  firm: 'What is our standard NDA clause?',
+  files: 'Export the checklist as CSV',
+  ranking: 'Rank the clauses by who they favour',
+}
+
+test('invariant: stable blocks always precede volatile blocks', () => {
+  const cases = []
+  for (const message of Object.values(MESSAGES)) {
+    for (const phase of ['planning', 'analyzing', 'writing']) {
+      for (const afterTool of [null, 'get_range_text', 'web_fetch']) {
+        for (const docFull of [true, false]) cases.push({ phase, message, afterTool, docFull })
+      }
+    }
+  }
+  cases.push({ phase: 'planning', message: 'hi', all: true })
+  const check = (t) => {
+    const b = prompts.build(t)
+    const declared = prompts.blocks()
+    const chosen = b.ids.map((id) => declared.find((x) => x.id === id))
+    // indexOf locates a block only when its text occurs exactly once.
+    const at = (x) => {
+      const i = b.text.indexOf(x.text)
+      assert.ok(i >= 0, `${x.id} not emitted`)
+      assert.strictEqual(b.text.indexOf(x.text, i + 1), -1, `${x.id} text is not unique`)
+      return i
+    }
+    const stable = chosen.filter((x) => !x.when)
+    const volatile = chosen.filter((x) => x.when)
+    if (stable.length && volatile.length) {
+      assert.ok(Math.max(...stable.map(at)) < Math.min(...volatile.map(at)),
+        `${t.phase}/${t.message}: a stable block is emitted after a volatile one`)
+    }
+  }
+  for (const t of cases) check(t)
+  // A firm block with no trigger is stable and leads; a removed trigger makes
+  // the block stable too.
+  writeUser({ prompts: { always: { text: 'FIRM-ALWAYS-MARKER' }, suggestions: { when: null } } })
+  try {
+    const b = prompts.build({ phase: 'planning', message: 'hi' })
+    const declared = prompts.blocks()
+    const chosen = b.ids.map((id) => declared.find((x) => x.id === id))
+    const stable = chosen.filter((x) => !x.when)
+    const volatile = chosen.filter((x) => x.when)
+    assert.ok(stable.some((x) => x.id === 'always'), 'a no-trigger firm block is stable')
+    assert.ok(stable.some((x) => x.id === 'suggestions'), 'a removed trigger makes a block stable')
+    const at = (x) => b.text.indexOf(x.text)
+    assert.ok(Math.max(...stable.map(at)) < Math.min(...volatile.map(at)),
+      'firm overrides: a stable block is emitted after a volatile one')
+  } finally { writeUser({}) }
+})
+
+test('invariant: the cache boundary is the stable/volatile boundary', () => {
+  const base = {
+    message: MESSAGES.research,
+    context: `DOCUMENT MAP: …${CACHE_MARK}`,
+    docFull: true,
+    toolIndex: prompts.toolIndex(prompts.stageTools({ intents: prompts.intentsOf(MESSAGES.research) })),
+  }
+  const prefix = (t) => prompts.build({ ...base, ...t }).text.split(CACHE_MARK)[0]
+  assert.strictEqual(prefix({ phase: 'planning' }), prefix({ phase: 'analyzing' }))
+  assert.strictEqual(prefix({ phase: 'analyzing' }), prefix({ phase: 'analyzing', afterTool: 'web_fetch' }))
+  assert.strictEqual(prefix({ phase: 'analyzing' }), prefix({ phase: 'writing' }))
+})
+
+test('invariant: unlocking a tool does not change the cached prefix', () => {
+  const intents = new Set(['research'])
+  const base = { phase: 'analyzing', message: MESSAGES.research, context: `DOCUMENT MAP: …${CACHE_MARK}`, docFull: true }
+  const prefix = (toolIndex) => prompts.build({ ...base, toolIndex }).text.split(CACHE_MARK)[0]
+  const before = prefix(prompts.toolIndex(prompts.stageTools({ intents })))
+  const after = prefix(prompts.toolIndex(prompts.stageTools({ intents, unlocked: new Set(['write_file']) })))
+  assert.strictEqual(after, before)
+})
+
 test('tools are staged by intent; loaded tools stay available; allow-lists still apply', () => {
   const base = prompts.stageTools({ intents: new Set() })
   assert.ok(base.offered.includes('search_law') && !base.offered.includes('search_ris') && base.deferred.includes('search_ris'))
