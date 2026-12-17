@@ -69,20 +69,24 @@ function readManifest(unpackedDir) {
   return m
 }
 
+/** sha256 of a file, streamed: a pack payload can be multi-GB and must not sit in memory. */
 function sha256OfFile(p) {
-  const h = crypto.createHash('sha256')
-  const buf = fs.readFileSync(p)
-  h.update(buf)
-  return h.digest('hex')
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256')
+    fs.createReadStream(p)
+      .on('error', reject)
+      .on('data', (d) => h.update(d))
+      .on('end', () => resolve(h.digest('hex')))
+  })
 }
 
-function verifyFiles(manifest, unpackedDir) {
+async function verifyFiles(manifest, unpackedDir) {
   for (const [name, info] of Object.entries(manifest.files)) {
     const p = path.join(unpackedDir, name)
     if (!fs.existsSync(p)) throw new Error(`missing ${name} from pack`)
     const stat = fs.statSync(p)
     if (stat.size !== info.size) throw new Error(`${name} size mismatch (${stat.size} vs ${info.size})`)
-    const actual = sha256OfFile(p)
+    const actual = await sha256OfFile(p)
     if (actual !== info.sha256) throw new Error(`${name} checksum mismatch`)
   }
 }
@@ -375,7 +379,7 @@ async function ingestPack(packPath, opts = {}) {
 
   const manifest = readManifest(workDir)
   console.log(`[pack_ingest] manifest: ${manifest.jurisdiction} v${manifest.pack_version} (${manifest.chunk_count} chunks)`)
-  verifyFiles(manifest, workDir)
+  await verifyFiles(manifest, workDir)
   verifySignature(manifest, workDir)
 
   await ensureCollection()
@@ -585,6 +589,7 @@ module.exports = {
   resolvePackSigningPublicKey,
   loadPinnedPublicKey,
   PINNED_PACK_SIGNING_PUBLIC_KEY_PEM,
+  sha256OfFile,
 }
 
 // NOTE: This file is shared with the Electron App (desktop/electron/sidecars/
