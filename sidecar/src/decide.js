@@ -127,6 +127,17 @@ async function systemOne({ state, questions, signal, task = null, use = null } =
   const p = descriptor(cfg)
   const matter = policy.currentMatter()
   if (p.gowa) return gowaCall({ state, qs, signal, task, matter })
+  // Fail closed like llm.prepare(): a non-local endpoint reached without an
+  // established matter context would be judged by the default rule (matter
+  // reads as null either way), so an entry point that forgot withMatter()
+  // could send another matter's text to the cloud. Local endpoints and
+  // GOWA never leave this machine and are unaffected.
+  if (!p.local && !policy.hasMatterContext()) {
+    policy.audit({ provider: 'decide', model: cfg.model, host: p.host, matter, call: 'systemone', decision: 'blocked', reason: 'no matter context established by the entry point' })
+    const err = new Error('Blocked by data policy: no matter context was established for this call, so OpenLex cannot tell whose data it is (fail-closed). This is an entry-point problem in OpenLex, not your settings — please report it.')
+    err.code = 'POLICY_BLOCKED'
+    throw err
+  }
   // An endpoint takes one state per request: questions with their own state go in groups.
   if (own) {
     const groups = new Map()

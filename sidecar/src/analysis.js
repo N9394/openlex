@@ -351,6 +351,10 @@ const safeBase = (f) => path.basename(f).replace(/\.[^.]+$/, '').replace(/[^\p{L
  * @returns {{ analyses: object[], files: string[], stats: object, summary: string }}
  */
 async function runAnalyse(o = {}) {
+  // The analysis knows its matter: establish the policy context here when
+  // the caller forgot to wrap, so the call is judged by this matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(o.matterId || null, () => runAnalyse(o))
   const inputs = []
   // Documents attached in a chat (attachments.js): read once, referred to by id.
   for (const a of Array.isArray(o.attachments) ? require('./attachments').load(o.attachments) : []) inputs.push({ name: a.name, text: a.text, meta: a.meta })
@@ -418,8 +422,11 @@ async function analyseOne({ matterId, file, text, name, meta = null, focus = '',
     if (!raw.summary && obj.summary && typeof obj.summary === 'object') raw.summary = obj.summary
     for (const k of ['key_terms', 'dates', 'obligations', 'risks', 'clauses', 'glossary']) raw[k].push(...arr(obj[k] ?? obj[k.replace('_', '')] ?? obj[k === 'key_terms' ? 'keyTerms' : k]))
   }
-  if (!raw.summary && !Object.values(raw).some((v) => Array.isArray(v) && v.length) && stats.errors.length) {
-    throw new Error(`${name}: the model gave no usable answer (${stats.errors[0]})`)
+  // Nothing usable at all ⇒ the run failed (F-06): never write an empty
+  // report and call it finished. A model that answered with an empty
+  // object is indistinguishable from one that gave no answer.
+  if (!raw.summary && !Object.values(raw).some((v) => Array.isArray(v) && v.length)) {
+    throw new Error(`${name}: the model gave no usable answer${stats.errors.length ? ` (${stats.errors[0]})` : ' (empty answer)'}`)
   }
 
   // ── verify: quotes, locations, dates, parties ──
@@ -632,8 +639,8 @@ const AN_ID = /^an_[a-f0-9]{16}$/
 
 function register(a) {
   try {
-    fs.mkdirSync(REG_DIR(), { recursive: true })
-    fs.writeFileSync(path.join(REG_DIR(), `${a.id}.json`), JSON.stringify(a))
+    fs.mkdirSync(REG_DIR(), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(path.join(REG_DIR(), `${a.id}.json`), JSON.stringify(a), { mode: 0o600 })
   } catch (err) { console.warn('[analysis] could not register', err.message) }
 }
 
@@ -865,10 +872,12 @@ const EXPORTS = {
 }
 
 /**
- * Export a stored analysis as Word, PDF or CSV into its matter folder.
+ * Export a stored analysis as Word, PDF or CSV. With opts.write === false
+ * nothing is written: `file` is the suggested path (matter folder) for the
+ * save dialog, which writes only on confirm (F-10/F-26 contract).
  * @returns {{ file, name, mime, bytes, data }} data = base64 (the window offers it to save)
  */
-function exportAnalysis(id, format) {
+function exportAnalysis(id, format, opts = {}) {
   const fmt = EXPORTS[String(format || '').toLowerCase()]
   if (!fmt) throw new Error('format must be docx, pdf, csv or md')
   const a = get(id)
@@ -876,6 +885,7 @@ function exportAnalysis(id, format) {
   const ws = require('./workspace')
   const folder = ws.matterFolder(wf.matterLabel(a.matterId))
   const name = `analysis-${safeBase(a.document.name)}.${fmt.ext}`
+  if (opts && opts.write === false) return { file: ws.resolve(`${folder}/${name}`), name, mime: fmt.mime, bytes: buf.length, data: buf.toString('base64'), written: false }
   const file = ws.writeFileBinary(`${folder}/${name}`, buf)
   return { file, name, mime: fmt.mime, bytes: buf.length, data: buf.toString('base64') }
 }

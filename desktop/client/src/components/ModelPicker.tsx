@@ -14,12 +14,14 @@
 // switches), a download sized to this computer through Ollama, or plain
 // install steps — OpenLex installs nothing itself.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Cloud, Cpu, Download, Settings2, Trash2, X } from 'lucide-react'
 import { engine } from '../lib/commands'
 import { hubBridge } from '../lib/hub'
 import { friendly } from '../lib/turn'
+import { healthFromStatus, healthDetail, singleActive, type ModelHealth } from '../lib/modelHealth'
 
 type Two = { en: string; de: string }
 type Lang = 'en' | 'de'
@@ -53,18 +55,24 @@ export interface PickerProvider {
 interface NoticeText { title: string; summary: string; usGateway: string | null; details: string[]; checksIntro: string; checks: string[]; closing: string; accept: string }
 interface Notice { provider: string; version: number; en: NoticeText; de: NoticeText }
 interface Spend {
-  month: string; total: number; cap: number | null; warnAt: number; locked: boolean; ratio: number; level: 'ok' | 'warn' | 'stop'
+  month: string; total: number; cap: number | null; warnAt: number; locked: boolean; ratio: number; level: 'ok' | 'warn' | 'stop' | 'error'; firmUnreadable?: boolean
   byModel: { provider: string; model: string | null; calls: number; inTokens: number; outTokens: number; cost: number; estimatedTokens: boolean; priceKnown: boolean; reported: boolean }[]
   byMatter: { matterId: string | null; cost: number }[]
   estimates: { note: string; usdToEur: number; asOf: string }
 }
 interface LocalModel { id: string; runtime: 'ollama' | 'gguf'; name: string; title: string; sizeGb: number | null; goodFor: Two; active: boolean }
 export interface Detect {
-  ollama: { installed: boolean; running: boolean; version: string | null; models: { name: string }[] }
+  ollama: { installed: boolean; running: boolean; version: string | null; owner?: string | null; models: { name: string }[] }
+  port11434Owner?: 'openlex' | 'ollama' | null
+  openlexModel?: { name: string; sizeGb: number | null } | null
+  gguf?: { name: string; title: string; sizeGb: number }[]
   llamacpp: { installed: boolean; running: boolean; command: string }
   ramGb: number
-  recommended: { name: string; title: string; sizeGb: number; installed: boolean }
-  options: { name: string; title: string; sizeGb: number; fits: boolean; installed: boolean }[]
+  vramGb?: number | null
+  task?: string
+  catalog?: { version: number; source: string }
+  recommended: { name: string; title: string; sizeGb: number | null; installed: boolean; gguf?: string | null; legal?: boolean; fitNote?: string; licence?: string; approx?: boolean; why?: { en: string; de: string } }
+  options: { name: string; title: string; sizeGb: number | null; fits: boolean; installed: boolean; downloadable?: boolean; legal?: boolean; fitNote?: string; licence?: string; approx?: boolean }[]
   install: { platform: string; ollama: string; llamacpp: string; brew: string | null }
 }
 
@@ -92,7 +100,8 @@ const changed = () => window.dispatchEvent(new CustomEvent('openlex:setup-change
 export function ModelLabel({ onOpen }: { onOpen: () => void }) {
   const { t } = useTranslation()
   const lang = useLang()
-  const [info, setInfo] = useState<{ display: PickerProvider['display']; active: string; spend: Spend | null } | null>(null)
+  const navigate = useNavigate()
+  const [info, setInfo] = useState<{ display: PickerProvider['display']; active: string; spend: Spend | null; health: ModelHealth | null } | null>(null)
   const [about, setAbout] = useState(false)
   const [spendOpen, setSpendOpen] = useState(false)
   const warned = useRef<string>('')
@@ -105,17 +114,18 @@ export function ModelLabel({ onOpen }: { onOpen: () => void }) {
       call('GET', '/api/spend').catch(() => null),
     ])
     const display = st?.model?.display || pv?.display
-    if (display) setInfo({ display, active: pv?.active || st?.model?.provider || 'local', spend: sp })
+    if (display) setInfo({ display, active: pv?.active || st?.model?.provider || 'local', spend: sp, health: healthFromStatus(st) })
   }, [])
 
   useEffect(() => {
     load()
     const on = () => load()
     window.addEventListener('openlex:setup-changed', on)
+    window.addEventListener('openlex:model-health', on)
     window.addEventListener('focus', on)
     hubBridge()?.onEvent((ev) => { if (ev.type === 'provider-changed') load() })
     const timer = setInterval(load, 60000)
-    return () => { window.removeEventListener('openlex:setup-changed', on); window.removeEventListener('focus', on); clearInterval(timer) }
+    return () => { window.removeEventListener('openlex:setup-changed', on); window.removeEventListener('openlex:model-health', on); window.removeEventListener('focus', on); clearInterval(timer) }
   }, [load])
 
   if (!info) return null
@@ -134,7 +144,7 @@ export function ModelLabel({ onOpen }: { onOpen: () => void }) {
         title={t('modelPicker.labelHint', 'Which AI answers, and where it runs. Click to change (/model).')}
         className="inline-flex items-center gap-1.5 rounded-button border border-tobacco px-2.5 py-1 text-parchment hover:border-accent hover:text-cream"
       >
-        {local ? <Cpu size={12} className="text-forest" /> : display.viaUs ? <AlertTriangle size={12} className="text-amber-400" /> : <Cloud size={12} className="text-antique" />}
+        {local && info.health && !info.health.reachable ? <AlertTriangle size={12} className="text-amber-400" /> : local ? <Cpu size={12} className="text-forest" /> : display.viaUs ? <AlertTriangle size={12} className="text-amber-400" /> : <Cloud size={12} className="text-antique" />}
         <span>{display[lang] || display.en}</span>
         <ChevronDown size={12} />
       </button>
@@ -145,10 +155,18 @@ export function ModelLabel({ onOpen }: { onOpen: () => void }) {
             ? t('modelPicker.spendOfCap', '{{spent}} of {{cap}} this month', { spent: euro(spend.total, lang), cap: euro(spend.cap, lang) })
             : t('modelPicker.spendNoCap', '{{spent}} this month', { spent: euro(spend?.total || 0, lang) })}
       </button>
+      {local && info.health && !info.health.reachable && (
+        <span role="status" className="text-amber-400">
+          {t('modelPicker.notReady', 'AI not ready')}: {healthDetail(info.health, lang)}{' '}
+          <button type="button" className="underline" onClick={() => navigate('/setup')}>{t('modelPicker.setupNow', 'Set it up now')}</button>
+        </span>
+      )}
       {!local && <button type="button" onClick={() => setAbout(true)} className="py-1 text-antique underline hover:text-cream">{t('modelPicker.aboutData', 'About data')}</button>}
       {showWarn && (
-        <span role="status" className={level === 'stop' ? 'text-red-400' : 'text-amber-400'}>
-          {level === 'stop'
+        <span role="status" className={level === 'stop' || level === 'error' ? 'text-red-400' : 'text-amber-400'}>
+          {level === 'error'
+            ? t('modelPicker.firmUnreadable', 'The firm\'s configuration cannot be read, so the monthly limit for online AI cannot be checked: online AI is paused. Fix the firm configuration file, or use the AI on this computer.')
+            : level === 'stop'
             ? t('modelPicker.capReached', 'This month\'s limit for online AI is reached: online AI is paused. Use the AI on this computer, or raise the limit.')
             : t('modelPicker.capNear', 'Most of this month\'s limit for online AI is used.')}{' '}
           <button type="button" className="underline" onClick={() => { warned.current = warnKey; setSpendOpen(true) }}>{t('modelPicker.details', 'Details')}</button>
@@ -184,9 +202,9 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
       <div ref={box} role="dialog" aria-modal="true" aria-label={title} className="relative w-full max-w-lg rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in">
         <div className="flex items-center justify-between px-4 py-3 border-b border-tobacco">
           <h2 className="font-serif text-lg text-parchment">{title}</h2>
-          <button type="button" onClick={onClose} className="text-antique hover:text-cream" aria-label={t('common.close', 'Close')}><X size={18} /></button>
+          <button type="button" onClick={onClose} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
         </div>
-        <div className="max-h-[65vh] overflow-y-auto p-4 text-sm">{children}</div>
+        <div className="max-h-[65vh] overflow-y-auto p-4 pb-7 text-sm scroll-fade-b">{children}</div>
       </div>
     </div>,
     document.body,
@@ -273,6 +291,12 @@ function SpendDetails({ onLocal }: { onLocal: () => void }) {
         {s.level === 'stop' && (
           <p className="mt-2 text-red-400">
             {t('modelPicker.capStopped', 'Online AI is paused until next month or until the limit is raised.')}{' '}
+            <button type="button" className="underline" onClick={onLocal}>{t('modelPicker.useLocal', 'Use the AI on this computer')}</button>
+          </p>
+        )}
+        {s.firmUnreadable && (
+          <p className="mt-2 text-red-400">
+            {t('modelPicker.firmUnreadable', 'The firm\'s configuration cannot be read, so the monthly limit for online AI cannot be checked: online AI is paused. Fix the firm configuration file, or use the AI on this computer.')}{' '}
             <button type="button" className="underline" onClick={onLocal}>{t('modelPicker.useLocal', 'Use the AI on this computer')}</button>
           </p>
         )}
@@ -421,7 +445,7 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
                 return (
                   <li key={p.id} className={`rounded ${isActive ? 'bg-accent/10' : ''}`}>
                     <div className="flex items-start gap-2 px-2 py-1.5">
-                      <button type="button" onClick={() => choose(p)} className="flex-1 flex items-start gap-2 text-left outline-none focus:underline">
+                      <button type="button" onClick={() => choose(p)} className="flex-1 flex items-start gap-2 text-left focus:underline">
                         {p.local ? <Cpu size={15} className="text-forest mt-0.5 shrink-0" /> : <Cloud size={15} className="text-antique mt-0.5 shrink-0" />}
                         <span className="flex-1">
                           <span className="text-cream">{nameOf(p)}</span>
@@ -435,7 +459,7 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
                         </span>
                       </button>
                       {p.kind !== 'local' && (
-                        <button type="button" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id} className="text-antique hover:text-cream p-1" title={t('modelPicker.setup', 'Key and settings')} aria-label={t('modelPicker.setupFor', 'Key and settings for {{name}}', { name: nameOf(p) })}>
+                        <button type="button" onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id} className="icon-hit shrink-0" title={t('modelPicker.setup', 'Key and settings')} aria-label={t('modelPicker.setupFor', 'Key and settings for {{name}}', { name: nameOf(p) })}>
                           <Settings2 size={14} />
                         </button>
                       )}
@@ -638,6 +662,7 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
   const lang = useLang()
   const [models, setModels] = useState<LocalModel[] | null>(null)
   const [det, setDet] = useState<Detect | null>(null)
+  const [health, setHealth] = useState<ModelHealth | null>(null)
   const [showDownload, setShowDownload] = useState(false)
   const [busy, setBusy] = useState('')
   const [pull, setPull] = useState<{ model: string; percent: number | null; status: string; id: string } | null>(null)
@@ -645,10 +670,32 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
   const [confirmRemove, setConfirmRemove] = useState<LocalModel | null>(null)
 
   const load = useCallback(async () => {
-    const [m, d] = await Promise.all([call('GET', '/api/local/models').catch(() => ({ models: [] })), call('GET', '/api/local/detect').catch(() => null)])
-    setModels(m.models || [])
+    const [m, d, st] = await Promise.all([call('GET', '/api/local/models').catch(() => ({ models: [] })), call('GET', '/api/local/detect').catch(() => null), call('GET', '/api/status').catch(() => null)])
+    const h = healthFromStatus(st)
+    setHealth(h)
+    let rows: LocalModel[] = m.models || []
+    if (h?.modelId && rows.some((r) => r.name === h.modelId)) rows = rows.map((r) => ({ ...r, active: r.name === h.modelId }))
+    setModels(singleActive(rows))
     setDet(d)
+    return d
   }, [])
+  const [checking, setChecking] = useState(false)
+  const recheckResult = (d: Detect | null): string => !d
+    ? t('modelPicker.nothingFound', 'no local AI program found on this computer')
+    : d.port11434Owner === 'openlex' || d.ollama.owner === 'openlex'
+      ? t('modelPicker.portOwnedByOpenLex', 'Port 11434 on this computer is held by OpenLex itself — its own local AI service, not Ollama. The model is already here; nothing needs to be downloaded.')
+      : d.ollama.running
+        ? t('modelPicker.ollamaRunning', 'Ollama is running on this computer.')
+        : d.ollama.installed
+          ? t('modelPicker.ollamaStopped', 'Ollama is installed but not running. Open the Ollama app, then click "Check again".')
+          : t('modelPicker.nothingFound', 'no local AI program found on this computer')
+  const recheck = async () => {
+    setChecking(true)
+    setMsg(null)
+    const d = await load().catch(() => null)
+    setMsg({ text: t('modelPicker.checkedNow', 'Checked just now: {{result}}', { result: recheckResult(d) }) })
+    setChecking(false)
+  }
   useEffect(() => { load() }, [load])
 
   const use = async (m: LocalModel) => {
@@ -704,6 +751,7 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
   if (!models) return null
   return (
     <div className="mt-2 ml-2 space-y-2">
+      {health && <p role="status" className="text-[11px] text-antique">{healthDetail(health, lang)}</p>}
       {models.length > 0 && (
         <div>
           <div className="text-[11px] text-antique mb-0.5">{t('modelPicker.installed', 'Models on this computer')}</div>
@@ -730,7 +778,9 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
       )}
       {confirmRemove && (
         <div role="alertdialog" className="rounded border border-red-500/40 bg-red-500/5 p-2 text-xs space-y-1">
-          <p className="text-parchment">{t('modelPicker.removeAsk', 'Remove {{name}} from this computer to free {{gb}} GB? You can download it again later.', { name: confirmRemove.title, gb: confirmRemove.sizeGb ?? '?' })}</p>
+          <p className="text-parchment">{confirmRemove.runtime === 'gguf'
+            ? t('modelPicker.removeAskFile', 'Remove {{name}} from this computer to free {{gb}} GB? This deletes the file on this computer.', { name: confirmRemove.title, gb: confirmRemove.sizeGb ?? '?' })
+            : t('modelPicker.removeAsk', 'Remove {{name}} from this computer to free {{gb}} GB? You can download it again later.', { name: confirmRemove.title, gb: confirmRemove.sizeGb ?? '?' })}</p>
           <div className="flex gap-2">
             <button type="button" className="btn-secondary !py-1 text-xs" onClick={() => remove(confirmRemove)}>{t('modelPicker.removeYes', 'Remove')}</button>
             <button type="button" className="text-antique underline" onClick={() => setConfirmRemove(null)}>{t('common.cancel', 'Cancel')}</button>
@@ -744,34 +794,43 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
           <button type="button" onClick={stopPull} className="underline text-antique hover:text-cream">{t('modelPicker.stop', 'Stop')}</button>
         </div>
       ) : (
-        <button type="button" disabled={!!busy} onClick={() => { setShowDownload(!showDownload); if (!showDownload) load() }} aria-expanded={showDownload} className="inline-flex items-center gap-1.5 text-xs text-accent hover:text-cream">
+        <button type="button" disabled={!!busy} onClick={() => { setShowDownload(!showDownload); if (!showDownload) load() }} aria-expanded={showDownload} className="inline-flex items-center gap-1.5 min-h-6 py-1 px-1 -mx-1 rounded text-xs text-accent hover:text-cream">
           <Download size={13} /> {t('modelPicker.downloadLocal', 'Download a local model')}
         </button>
       )}
-      {showDownload && !pull && det && <LocalDownload det={det} onDownload={download} onRecheck={load} />}
+      {showDownload && !pull && det && <LocalDownload det={det} onDownload={download} onRecheck={recheck} checking={checking} hasInstalled={(models?.length || 0) > 0} />}
       {busy && <p className="text-xs text-antique" aria-live="polite">{busy}</p>}
       {msg && <p className={`text-xs ${msg.bad ? 'text-red-400' : 'text-forest'}`}>{msg.text}</p>}
     </div>
   )
 }
 
-function LocalDownload({ det, onDownload, onRecheck }: { det: Detect; onDownload: (name: string) => void; onRecheck: () => void }) {
+function LocalDownload({ det, onDownload, onRecheck, checking = false, hasInstalled = false }: { det: Detect; onDownload: (name: string) => void; onRecheck: () => void; checking?: boolean; hasInstalled?: boolean }) {
   const { t } = useTranslation()
+  const lang = useLang()
   const rec = det.recommended
-  const others = det.options.filter((o) => o.name !== rec.name && o.fits && !o.installed)
+  const others = hasInstalled ? [] : det.options.filter((o) => o.name !== rec.name && o.fits && !o.installed && o.downloadable !== false)
+  const hereName = det.openlexModel?.name || det.gguf?.[0]?.title || rec.title
   return (
     <div className="rounded border border-tobacco/70 bg-ink/20 p-3 text-xs space-y-2">
       <p className="text-parchment">{t('modelPicker.memory', 'This computer has {{gb}} GB of memory. Suggested: {{name}} ({{size}} GB download).', { gb: det.ramGb, name: rec.title, size: rec.sizeGb })}</p>
-      {det.ollama.running ? (
+      {rec.why && <p className="text-antique">{rec.why[lang] || rec.why.en}</p>}
+      {rec.licence && rec.licence !== 'Apache-2.0' && <p className="text-antique">{t('modelPicker.licenceCheck', 'Licence: {{licence}} — please check the terms before downloading.', { licence: rec.licence })}</p>}
+      {det.ollama.owner === 'openlex' || det.port11434Owner === 'openlex' ? (
+        <>
+          <p className="text-forest">✓ {t('modelPicker.portOwnedByOpenLex', 'Port 11434 on this computer is held by OpenLex itself — its own local AI service, not Ollama. The model is already here; nothing needs to be downloaded.')}</p>
+          {(det.openlexModel || hasInstalled) && <p className="text-antique">{t('modelPicker.recInstalled', '{{name}} is already downloaded: choose it in the list above.', { name: hereName })}</p>}
+        </>
+      ) : det.ollama.running ? (
         <>
           <p className="text-forest">✓ {t('modelPicker.ollamaRunning', 'Ollama is running on this computer.')}</p>
-          {rec.installed
-            ? <p className="text-antique">{t('modelPicker.recInstalled', '{{name}} is already downloaded: choose it in the list above.', { name: rec.title })}</p>
-            : <button type="button" className="btn-primary !py-1.5 text-sm inline-flex items-center gap-1.5" onClick={() => onDownload(rec.name)}><Download size={14} /> {t('modelPicker.downloadRec', 'Download {{name}}', { name: rec.title })}</button>}
+          {rec.installed || hasInstalled
+            ? <p className="text-antique">{t('modelPicker.recInstalled', '{{name}} is already downloaded: choose it in the list above.', { name: rec.installed ? rec.title : hereName })}</p>
+            : <button type="button" className="btn-secondary !py-1.5 text-sm inline-flex items-center gap-1.5" onClick={() => onDownload(rec.name)}><Download size={14} /> {t('modelPicker.downloadRec', 'Download {{name}}', { name: rec.title })}</button>}
           {others.length > 0 && (
             <p className="text-antique">
               {t('modelPicker.orSmaller', 'Or:')}{' '}
-              {others.map((o, i) => <span key={o.name}>{i ? ', ' : ''}<button type="button" className="underline hover:text-cream" onClick={() => onDownload(o.name)}>{o.title} ({o.sizeGb} GB)</button></span>)}
+              {others.map((o, i) => <span key={o.name}>{i ? ', ' : ''}<button type="button" className="underline hover:text-cream" onClick={() => onDownload(o.name)}>{o.title} ({o.approx ? '~' : ''}{o.sizeGb} GB)</button></span>)}
             </p>
           )}
         </>
@@ -780,11 +839,17 @@ function LocalDownload({ det, onDownload, onRecheck }: { det: Detect; onDownload
       ) : null}
       {det.llamacpp.installed && (
         <div className="space-y-1">
-          <p className="text-forest">✓ {t('modelPicker.llamaInstalled', 'llama.cpp is installed. Start it in a terminal with this line, then choose "Ollama or llama.cpp on this computer" above and its llama.cpp address:')}</p>
-          <pre className="whitespace-pre-wrap break-all rounded bg-ink/60 p-2 text-[11px] text-cream select-all">{det.llamacpp.command}</pre>
+          {det.llamacpp.command ? (
+            <>
+              <p className="text-forest">✓ {t('modelPicker.llamaInstalled', 'llama.cpp is installed. Start it in a terminal with this line, then choose "Ollama or llama.cpp on this computer" above and its llama.cpp address:')}</p>
+              <pre className="whitespace-pre-wrap break-all rounded bg-ink/60 p-2 text-[11px] text-cream select-all">{det.llamacpp.command}</pre>
+            </>
+          ) : (
+            <p className="text-forest">✓ {t('modelPicker.llamaInstalledNoCmd', 'llama.cpp is installed. Start it in a terminal with this model, then choose "Ollama or llama.cpp on this computer" above and its llama.cpp address.')}</p>
+          )}
         </div>
       )}
-      {!det.ollama.installed && !det.llamacpp.installed && (
+      {!det.ollama.installed && !det.llamacpp.installed && det.ollama.owner !== 'openlex' && det.port11434Owner !== 'openlex' && (
         <div className="space-y-1">
           <p className="text-parchment">{t('modelPicker.installIntro', 'To run an AI on this computer, install a free AI program first. OpenLex does not install programs itself.')}</p>
           <ol className="list-decimal pl-5 space-y-0.5 text-parchment/90">
@@ -795,7 +860,7 @@ function LocalDownload({ det, onDownload, onRecheck }: { det: Detect; onDownload
           {det.install.brew && <p className="text-antique">{t('modelPicker.installBrew', 'If you use Homebrew, llama.cpp works too:')} <code className="text-cream select-all">{det.install.brew}</code></p>}
         </div>
       )}
-      <button type="button" className="underline text-antique hover:text-cream" onClick={onRecheck}>{t('modelPicker.checkAgain', 'Check again')}</button>
+      <button type="button" disabled={checking} aria-live="polite" className="underline text-antique hover:text-cream disabled:opacity-50" onClick={onRecheck}>{checking ? t('modelPicker.checking', 'Checking…') : t('modelPicker.checkAgain', 'Check again')}</button>
     </div>
   )
 }

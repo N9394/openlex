@@ -39,9 +39,24 @@ test.before(async () => {
   })
   await until(() => fs.existsSync(path.join(DATA, 'run', 'sidecar.json')))
 })
-test.after(() => { sidecar?.kill(); fs.rmSync(DATA, { recursive: true, force: true }) })
+// Windows: killing the sidecar is async — it holds its sqlite files open
+// until it actually exits, so removing DATA immediately races the exit and
+// fails with EBUSY (observed on windows-latest CI). Wait for exit (bounded),
+// then remove with retries, mirroring engine.test.js.
+async function stopSidecar() {
+  if (!sidecar || sidecar.exitCode !== null || sidecar.signalCode) return
+  sidecar.kill()
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 5000)
+    sidecar.once('exit', () => { clearTimeout(timer); resolve() })
+  })
+}
+test.after(async () => {
+  await stopSidecar()
+  fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+})
 
-const { HubClient, readSidecar } = require('../main/hub-client')
+const { HubClient, ensureToken, readSidecar } = require('../main/hub-client')
 
 function get(pathname, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -60,6 +75,18 @@ test('sidecar registers itself; hub refuses requests without the token', async (
   if (process.platform !== 'win32') assert.strictEqual(mode, 0o600) // no POSIX modes on Windows (profile ACL)
 })
 
+test('desktop ensureToken replaces a malformed hub token file instead of using it (#69)', () => {
+  // Same shared file the sidecar reads (it re-reads per request, so the
+  // later tests here are unaffected by the fresh token written below).
+  const tokenPath = path.join(DATA, 'run', 'hub.token')
+  fs.writeFileSync(tokenPath, 'garbage-token')
+  const t = ensureToken()
+  assert.match(t, /^[a-f0-9]{64}$/)
+  assert.strictEqual(fs.readFileSync(tokenPath, 'utf8').trim(), t)
+  fs.writeFileSync(tokenPath, '')
+  assert.match(ensureToken(), /^[a-f0-9]{64}$/, 'empty token file is replaced too')
+})
+
 test('app connects, sends text to Word, receives open-in-app', async () => {
   const events = []
   const app = new HubClient({ version: '9.9.9', backend: 'http://127.0.0.1:18000', onEvent: (e) => events.push(e) })
@@ -72,14 +99,21 @@ test('app connects, sends text to Word, receives open-in-app', async () => {
 
     // App → Word: a pane that subscribes later still gets the handoff.
     const sent = await app.send('insert-text', { text: '§ 1295 ABGB: Schadenersatz …', source: 'Research' })
+    // A real pane request carries the same-origin Origin the browser sets
+    // (the engine's pane check needs Origin + Sec-Fetch-Site, not either
+    // alone). Resolve on end too: a refused subscription must fail the
+    // assert below, not hang the suite until the job timeout.
+    const paneHeaders = { Origin: `http://127.0.0.1:${PORT}`, 'Sec-Fetch-Site': 'same-origin' }
     const pane = await new Promise((resolve) => {
-      const req = http.get({ host: '127.0.0.1', port: PORT, path: '/api/hub/events', headers: { 'Sec-Fetch-Site': 'same-origin' } }, (res) => {
+      const req = http.get({ host: '127.0.0.1', port: PORT, path: '/api/hub/events', headers: paneHeaders }, (res) => {
         let buf = ''
         res.on('data', (d) => {
           buf += d
           if (buf.includes('insert-text')) { req.destroy(); resolve(buf) }
         })
+        res.on('end', () => resolve(buf))
       })
+      req.on('error', () => resolve(''))
     })
     assert.ok(pane.includes(sent.event.id))
     assert.ok(pane.includes('1295 ABGB'))
@@ -87,7 +121,7 @@ test('app connects, sends text to Word, receives open-in-app', async () => {
     // Word → App
     await new Promise((resolve, reject) => {
       const body = JSON.stringify({ type: 'open-in-app', data: { view: 'research', query: 'Verjährung Schadenersatz' } })
-      const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/hub/events', method: 'POST', headers: { 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' } }, (res) => { res.resume(); res.on('end', resolve) })
+      const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/hub/events', method: 'POST', headers: { ...paneHeaders, 'Content-Type': 'application/json' } }, (res) => { res.resume(); res.on('end', resolve) })
       req.on('error', reject); req.end(body)
     })
     const ev = await until(() => events.find((e) => e.type === 'open-in-app'))

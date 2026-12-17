@@ -229,15 +229,15 @@ function withPlain(ev) {
  */
 function friendly(err) {
   const m = String(err?.message || err || '')
-  if (/Blocked by data policy|POLICY_BLOCKED|local-only|not on the allow-list/i.test(m)) return 'Your client-data rule does not allow sending this to the AI service. Change it in Settings → Where client data may go, or use the AI on this computer.'
+  if (/Blocked by data policy|POLICY_BLOCKED|local-only|not on the allow-list/i.test(m)) return 'Your client-data rule does not allow sending this to the AI service. Change it in Settings > Where client data may go, or use the AI on this computer.'
   if (/outside the approved regions|no pinned region/i.test(m)) return 'This AI service is not in an approved region (EU only). Pick an EU service in Settings, or change the client-data rule.'
-  if (/no API key|NO_KEY|no AWS credentials/i.test(m)) return 'There is no key for this AI service yet. Add it in Settings → Which AI.'
-  if (/401|403|invalid.*key|unauthori[sz]ed|authentication|permission denied/i.test(m)) return 'The AI service did not accept your key. Check the key in Settings → Which AI (copy it again from your account page).'
+  if (/no API key|NO_KEY|no AWS credentials/i.test(m)) return 'There is no key for this AI service yet. Add it in Settings > Which AI.'
+  if (/401|403|invalid.*key|unauthori[sz]ed|authentication|permission denied/i.test(m)) return 'The AI service did not accept your key. Check the key in Settings > Which AI (copy it again from your account page).'
   if (/429|rate limit|quota|insufficient/i.test(m)) return 'The AI service says the account has reached its limit. Try again in a minute, or check your plan with the provider of your key.'
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|timed? ?out|network|socket hang up/i.test(m) && !/engine/i.test(m)) return 'The AI service could not be reached. Check the internet connection (or that the firm server is running) and try again.'
   if (/cannot reach the engine|engine is not running|registry is stale|did not start/i.test(m)) return 'OpenLex is not running in the background. Restart this app; if it keeps happening, see the log file.'
-  if (/model not installed|local engine unavailable/i.test(m)) return 'No AI model is installed on this computer yet. Choose Settings → Which AI to set one up (or use your own key).'
-  if (/model unavailable|not loaded|no model|llama/i.test(m)) return 'The AI is not ready. Open Settings → Which AI to set it up.'
+  if (/model not installed|local engine unavailable/i.test(m)) return 'No AI model is installed on this computer yet. Choose Settings > Which AI to set one up (or use your own key).'
+  if (/model unavailable|not loaded|no model|llama/i.test(m)) return 'The AI is not ready. Open Settings > Which AI to set it up.'
   if (/not a folder|ENOENT|no such file/i.test(m)) return 'That file or folder was not found. Check the path.'
   if (/matter title is required/i.test(m)) return 'Please give the matter a name.'
   if (/privileged/i.test(m)) return 'This matter is privileged, so its documents stay on this computer. Turn "Privileged" off first if that is really intended.'

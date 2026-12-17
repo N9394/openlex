@@ -3,6 +3,7 @@
 // side), and checkpoint steps pause until the lawyer decides.
 import { useCallback, useEffect, useState } from 'react'
 import { Route as RouteIcon, Play, Check, X, Square, FileText } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 
 interface Engine {
   call: (method: string, path: string, body?: unknown) => Promise<any>
@@ -20,6 +21,7 @@ const ghost = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded border borde
 const STATUS_CLS: Record<string, string> = { done: 'text-forest', running: 'text-accent animate-pulse', waiting: 'text-amber-400', failed: 'text-red-400', skipped: 'text-antique line-through', pending: 'text-antique' }
 
 export default function Plans() {
+  const { t } = useTranslation()
   const e = engine()
   const [matter, setMatter] = useState('')
   const [plans, setPlans] = useState<any[]>([])
@@ -37,13 +39,13 @@ export default function Plans() {
   }, [e])
   useEffect(() => { loadList().catch((err) => setMsg(String(err.message || err))) }, [loadList])
 
-  if (!e) return <div className="p-8 text-antique">Plans are available in the desktop app.</div>
+  if (!e) return <div className="p-8 text-antique">{t('plans.desktopOnly')}</div>
 
   const open = async (id: string) => setPlan((await e.call('GET', `/api/plans/get?id=${encodeURIComponent(id)}`)).plan)
   const propose = async () => {
-    if (!matter) { setMsg('Pick a matter in the sidebar first: the plan works on its documents.'); return }
-    setBusy(true); setMsg('Planning…')
-    try { const r = await e.call('POST', '/api/plans', { goal, matterId: matter }); setPlan(r.plan); setMsg('Review the steps. Remove what you don\'t want, then approve.'); await loadList() } catch (err: any) { setMsg(err.message) }
+    if (!matter) { setMsg(t('plans.pickMatter')); return }
+    setBusy(true); setMsg(t('plans.planning'))
+    try { const r = await e.call('POST', '/api/plans', { goal, matterId: matter }); setPlan(r.plan); setMsg(t('plans.reviewPrompt')); await loadList() } catch (err: any) { setMsg(err.message) }
     setBusy(false)
   }
   const removeStep = async (id: string) => {
@@ -52,7 +54,7 @@ export default function Plans() {
   }
   const run = async () => {
     if (!plan) return
-    setBusy(true); setMsg('Running…')
+    setBusy(true); setMsg(t('plans.running'))
     try {
       if (plan.status === 'proposed') await e.call('POST', '/api/plans/approve', { id: plan.id })
       await e.stream('/api/plans/run', { id: plan.id }, (ev) => {
@@ -60,7 +62,7 @@ export default function Plans() {
           setPlan((p) => p && { ...p, steps: p.steps.map((s) => (s.id === ev.step ? { ...s, status: ev.status, ...(ev.summary ? { result: { summary: ev.summary, files: ev.files } } : {}), ...(ev.error ? { error: ev.error } : {}) } : s)) })
         } else if (ev.type === 'progress' && ev.text) setMsg(`${ev.step}: ${ev.text}`)
         else if (ev.type === 'error') setMsg(ev.message)
-        else if (ev.type === 'done') setMsg(ev.status === 'waiting' ? 'Waiting for your decision.' : ev.status === 'done' ? `Done. Report: ${ev.report}` : `Plan ${ev.status}.`)
+        else if (ev.type === 'done') setMsg(ev.status === 'waiting' ? t('plans.waiting') : ev.status === 'done' ? t('plans.doneReport', { report: ev.report || '' }) : t('plans.status', { status: ev.status || '' }))
       })
       await open(plan.id); await loadList()
     } catch (err: any) { setMsg(err.message) }
@@ -72,7 +74,7 @@ export default function Plans() {
       const r = await e.call('POST', '/api/plans/decide', { id: plan.id, stepId, decision, note })
       setPlan(r.plan); setNote('')
       if (decision === 'continue') await run()
-      else setMsg(`Stopped. Report: ${r.plan.report}`)
+      else setMsg(t('plans.doneReport', { report: r.plan.report || '' }))
     } catch (err: any) { setMsg(err.message) }
   }
 
@@ -80,22 +82,22 @@ export default function Plans() {
   return (
     <div className="flex gap-4 p-6">
       <aside className="w-60 shrink-0 space-y-2">
-        <h1 className="flex items-center gap-2 font-serif text-2xl text-parchment"><RouteIcon size={20} /> Plans</h1>
-        <p className="text-xs text-antique">Describe the goal; OpenLex proposes steps from what it can do (review, chronology, grid, translate, compare, research, skills). Nothing runs until you approve, and checkpoints wait for your decision.</p>
+        <h1 className="flex items-center gap-2 font-serif text-2xl text-parchment"><RouteIcon size={20} /> {t('plans.title')}</h1>
+        <p className="text-xs text-antique">{t('plans.description')}</p>
         <ul className="space-y-1">
           {plans.map((p) => (
             <li key={p.id}><button onClick={() => open(p.id)} className={`w-full text-left px-2 py-1.5 rounded text-sm ${plan?.id === p.id ? 'bg-deep-brown text-parchment' : 'text-cream hover:bg-deep-brown'}`}>
-              <span className="line-clamp-2">{p.goal}</span><span className="block text-xs text-antique">{p.status} · {p.steps} steps</span>
+              <span className="line-clamp-2">{p.goal}</span><span className="block text-xs text-antique">{p.status} · {t('plans.steps', { count: p.steps })}</span>
             </button></li>
           ))}
-          {!plans.length && <li className="text-xs text-antique">No plans for this matter yet.</li>}
+          {!plans.length && <li className="text-xs text-antique">{t('plans.noPlans')}</li>}
         </ul>
       </aside>
 
       <main className="flex-1 min-w-0 space-y-3 max-w-3xl">
         <div className={card + ' space-y-2'}>
-          <textarea className={input + ' min-h-[70px]'} placeholder="Goal, e.g. “Due diligence on the supplier contracts: find change-of-control and exclusivity issues, then a memo on what needs consent.”" value={goal} onChange={(ev) => setGoal(ev.target.value)} />
-          <button className={btn} disabled={busy || !goal.trim()} onClick={propose}>Propose a plan</button>
+          <textarea className={input + ' min-h-[70px]'} placeholder={t('plans.goalPlaceholder')} value={goal} onChange={(ev) => setGoal(ev.target.value)} />
+          <button className={btn} disabled={busy || !goal.trim()} onClick={propose}>{t('plans.propose')}</button>
         </div>
         {msg && <p className="text-sm text-antique">{msg}</p>}
 
@@ -104,7 +106,7 @@ export default function Plans() {
             <div className="flex items-center gap-2">
               <h2 className="font-serif text-lg text-parchment mr-auto">{plan.goal}</h2>
               <span className="text-xs text-antique">{plan.status}</span>
-              {(editable || plan.status === 'paused') && <button className={btn} disabled={busy} onClick={run}><Play size={14} /> {plan.status === 'proposed' ? 'Approve & run' : 'Run'}</button>}
+              {(editable || plan.status === 'paused') && <button className={btn} disabled={busy} onClick={run}><Play size={14} /> {plan.status === 'proposed' ? t('plans.approveRun') : t('plans.run')}</button>}
             </div>
             <ol className="space-y-2">
               {plan.steps.map((s, i) => (
@@ -112,7 +114,7 @@ export default function Plans() {
                   <div className="flex items-start gap-2">
                     <span className="text-antique text-xs w-5 shrink-0">{i + 1}.</span>
                     <div className="flex-1 min-w-0">
-                      <div className="text-cream text-sm">{s.title} <span className="text-xs text-antique">· {s.kind}{s.dependsOn.length ? ` · after ${s.dependsOn.join(', ')}` : ''}</span></div>
+                      <div className="text-cream text-sm">{s.title} <span className="text-xs text-antique">· {s.kind}{s.dependsOn.length ? ` · ${t('plans.after', { deps: s.dependsOn.join(', ') })}` : ''}</span></div>
                       {s.kind === 'checkpoint' && <div className="text-sm text-amber-400">{s.args.question}</div>}
                       {s.result?.summary && <div className="text-xs text-antique mt-1">{s.result.summary}</div>}
                       {s.error && <div className="text-xs text-red-400 mt-1">{s.error}</div>}
@@ -120,20 +122,20 @@ export default function Plans() {
                       {s.result?.files?.map((f) => <div key={f} className="text-xs text-antique break-all flex items-center gap-1"><FileText size={11} /> {f}</div>)}
                       {s.status === 'waiting' && (
                         <div className="mt-2 flex gap-2 items-center">
-                          <input className={input} placeholder="Note for the next steps (optional)" value={note} onChange={(ev) => setNote(ev.target.value)} />
-                          <button className={btn} disabled={busy} onClick={() => decide(s.id, 'continue')}><Check size={14} /> Continue</button>
-                          <button className={ghost} disabled={busy} onClick={() => decide(s.id, 'stop')}><Square size={14} /> Stop</button>
+                          <input className={input} placeholder={t('plans.notePlaceholder')} value={note} onChange={(ev) => setNote(ev.target.value)} />
+                          <button className={btn} disabled={busy} onClick={() => decide(s.id, 'continue')}><Check size={14} /> {t('plans.continue')}</button>
+                          <button className={ghost} disabled={busy} onClick={() => decide(s.id, 'stop')}><Square size={14} /> {t('plans.stop')}</button>
                         </div>
                       )}
                     </div>
                     <span className={`text-xs ${STATUS_CLS[s.status] || 'text-antique'}`}>{s.status}</span>
-                    {editable && <button className="text-antique hover:text-accent" title="Remove step" onClick={() => removeStep(s.id)}><X size={14} /></button>}
+                    {editable && <button className="text-antique hover:text-accent" title={t('plans.removeStep')} onClick={() => removeStep(s.id)}><X size={14} /></button>}
                   </div>
                 </li>
               ))}
             </ol>
             {!!plan.notes?.length && <ul className="text-xs text-antique list-disc ml-4">{plan.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
-            {plan.report && <p className="text-xs text-antique break-all">Report: {plan.report}</p>}
+            {plan.report && <p className="text-xs text-antique break-all">{t('plans.report', { path: plan.report })}</p>}
           </div>
         )}
       </main>

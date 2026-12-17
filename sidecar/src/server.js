@@ -11,6 +11,7 @@
  * Only the license watchdog touches the network.
  */
 
+require('./tls_policy') // first: fail-closed TLS policy before any client module loads (620c8e778523)
 const http = require('http')
 const fs = require('fs')
 const path = require('path')
@@ -166,12 +167,19 @@ if (process.platform === 'win32' && !process.env.LEXVAULT_KEEPALIVE) {
 // ── helpers ────────────────────────────────────────────────────────────────
 // Which requests are answered at all (request_guard.js): addressed to this
 // machine's loopback on our port (no DNS rebinding), no foreign Origin, no
-// cross-site browser request. Settings that decide where client data goes
-// may therefore only be changed by the panes or a local process.
+// cross-site browser request. Changing anything (every POST) additionally
+// needs the hub token (hub.js) — or to be one of the panes: a browser sends
+// a same-origin Origin and Sec-Fetch-Site that a page cannot forge, while a
+// local program that wants to change settings must hold the token file.
 const requestGuard = require('./request_guard')
 const TRUSTED_ORIGINS = requestGuard.trustedOrigins()
 /** The add-in's own files (served to the Word and Outlook panes). */
 const isPaneFile = (p) => p === '/' || p.startsWith('/taskpane') || p.startsWith('/commands') || p.startsWith('/assets/') || p.startsWith('/lib/') || p.startsWith('/outlook')
+/** A browser request from the panes themselves (or an explicitly trusted dev origin): Origin + fetch metadata a web page cannot forge. */
+const isPaneRequest = (req) => {
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase()
+  return !!req.headers.origin && requestGuard.originOk(req.headers.origin, config.PORT, TRUSTED_ORIGINS) && (site === 'same-origin' || site === 'same-site')
+}
 // Who may show the pane in a frame: the desktop hosts load it directly;
 // Office on the web and the new Outlook frame it from Microsoft's sites.
 // No other site may frame it (clickjacking the Allow buttons).
@@ -343,12 +351,12 @@ function readBody(req, limitMb = 5) {
     let size = 0
     req.on('data', (c) => {
       size += c.length
-      if (size > limitMb * 1024 * 1024) { reject(new Error('body too large')); req.destroy() }
+      if (size > limitMb * 1024 * 1024) { const e = new Error('body too large'); e.status = 413; reject(e); req.pause() } // pause, not destroy: outer catch must still be able to send the 413 response
       else chunks.push(c)
     })
     req.on('end', () => {
       try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}) }
-      catch { reject(new Error('invalid JSON')) }
+      catch { const e = new Error('invalid JSON'); e.status = 400; reject(e) }
     })
     req.on('error', reject)
   })
@@ -387,18 +395,36 @@ async function handle(req, res) {
   // checks destroyed/writableEnded before each write).
   res.on('error', () => {})
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end() }
+  // Changing anything needs the hub token (~/.lexvault/run/hub.token, 0600,
+  // same OS user) unless the request comes from a pane in the browser.
+  // Reads (GET) stay open to local programs; the panes and the desktop app
+  // (hub-client.js sends the token) are unaffected. The two GETs that do
+  // work instead of only reading — a recall summary (runs the model) and
+  // the decide-config keychain lookup (spawns a helper) — gate themselves
+  // the same way at their routes below.
+  if (req.method === 'POST' && p.startsWith('/api/') && !isPaneRequest(req) && !hub.tokenOk(req)) {
+    return sendJson(res, 401, { error: 'hub token required' })
+  }
 
   try {
     // Static add-in assets
     if (isPaneFile(p)) {
       const file = p === '/' ? '/taskpane.html' : p
-      const fp = path.normalize(path.join(config.ADDIN_ROOT, file))
-      if (!fp.startsWith(path.resolve(config.ADDIN_ROOT) + path.sep) || /[\\/]\./.test(fp.slice(path.resolve(config.ADDIN_ROOT).length))) return sendJson(res, 403, { error: 'forbidden' }) // inside the add-in folder, no dot-files (.git)
-      if (!fs.existsSync(fp)) return sendJson(res, 404, { error: 'not found' })
-      const ext = path.extname(fp)
+      const root = path.resolve(config.ADDIN_ROOT)
+      const fp = path.normalize(path.join(root, file))
+      if (!fp.startsWith(root + path.sep) || /[\\/]\./.test(fp.slice(root.length))) return sendJson(res, 403, { error: 'forbidden' }) // inside the add-in folder, no dot-files (.git)
+      let rootReal = root
+      try { rootReal = fs.realpathSync(root) } catch { /* keep resolved */ }
+      let real
+      try { real = fs.realpathSync(fp) } catch { return sendJson(res, 404, { error: 'not found' }) }
+      if (!real.startsWith(rootReal + path.sep) && real !== rootReal) return sendJson(res, 403, { error: 'forbidden' }) // symlink escape
+      let st
+      try { st = fs.statSync(real) } catch { return sendJson(res, 404, { error: 'not found' }) }
+      if (!st.isFile()) return sendJson(res, 404, { error: 'not found' })
+      const ext = path.extname(real)
       const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.xml': 'text/xml' }
       res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...(ext === '.html' ? { 'Content-Security-Policy': PANE_FRAME_ANCESTORS } : {}) })
-      return fs.createReadStream(fp).pipe(res)
+      return fs.createReadStream(real).pipe(res)
     }
 
     if (req.method === 'GET' && p === '/health') {
@@ -407,10 +433,13 @@ async function handle(req, res) {
 
     if (req.method === 'GET' && p === '/api/status') {
       const llm = await llmPing()
+      // One health object for chip/chat/dialog/Diagnose (F-04/F-05/F-23):
+      // selected model, size, port owner, reachability and reason.
+      const modelHealth = await localModels.health(llm).catch(() => null)
       const qd = await qdrantPing()
       const embHealth = await embeddings.appHealth()
       return sendJson(res, 200, {
-        model: { loaded: llm.ok, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: activeProvider().id, local: !!activeProvider().local, region: activeProvider().region || null, display: describeProvider.label({ ...activeProvider(), model: activeProvider().model || activeProvider().defaultModel || null }, { localModel: localModels.currentName() }) },
+        model: { loaded: llm.ok, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: activeProvider().id, local: !!activeProvider().local, region: activeProvider().region || null, display: describeProvider.label({ ...activeProvider(), model: activeProvider().model || activeProvider().defaultModel || null }, { localModel: modelHealth?.modelId || localModels.currentName() }), health: modelHealth },
         llamaState,
         modelFile: resolveModelPath(),
         qdrant: qd,
@@ -425,9 +454,14 @@ async function handle(req, res) {
     // Setup state for the first-run flow: token, model, packs.
     // ── Hub: offline link with the desktop app ──────────────────────────
     // Pane (same origin, browser sets Sec-Fetch-Site) or a local process
-    // holding ~/.lexvault/run/hub.token.
+    // holding ~/.lexvault/run/hub.token. The hub/events stream is an
+    // EventSource GET: Chromium sends Sec-Fetch-Site but no Origin on
+    // same-origin EventSource connections, so a GET pane is recognised by
+    // the fetch metadata request_guard already validated (a foreign Origin
+    // is refused there, before routing). POSTs keep the full
+    // isPaneRequest test above.
     if (p.startsWith('/api/hub/')) {
-      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      const pane = isPaneRequest(req) || (req.method === 'GET' && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin')
       if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const from = pane ? 'word' : String(req.headers['x-openlex-client'] || 'local').slice(0, 20)
       if (req.method === 'GET' && p === '/api/hub/info') {
@@ -840,7 +874,8 @@ async function handle(req, res) {
         const ready = await engineReady()
         if (!ready?.ok) return sendJson(res, 503, { error: `model unavailable: ${ready.reason}` })
         const matterId = body.matterId || null
-        return sendJson(res, 200, await policy.withMatter(matterId, () => require('./workflows').draftPlaybook({ ...body, matterId })))
+        const folderDir = folderFor(body)
+        return sendJson(res, 200, await require('./folder').run(folderDir, () => policy.withMatter(matterId, () => require('./workflows').draftPlaybook({ ...body, matterId }))))
       } catch (err) {
         return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message })
       }
@@ -855,7 +890,10 @@ async function handle(req, res) {
       const decide = require('./decide')
       try {
         if (req.method === 'GET' && p === '/api/decide/config') {
-          return sendJson(res, 200, { config: decide.loadConfig(), endpoint: decide.descriptor(), hasKey: await secrets.hasKey('decide') })
+          // An unauthenticated read must not spawn the keychain helper: answer
+          // hasKey from env/cache only. Pane and hub-token requests may read the store.
+          const authed = isPaneRequest(req) || hub.tokenOk(req)
+          return sendJson(res, 200, { config: decide.loadConfig(), endpoint: decide.descriptor(), hasKey: authed ? await secrets.hasKey('decide') : secrets.hasKeyLocal('decide') })
         }
         // GOWA (OpenLex's own decision model) and the task switches.
         if (req.method === 'GET' && p === '/api/decide/gowa') return sendJson(res, 200, { model: require('./gowa').status() })
@@ -995,6 +1033,15 @@ async function handle(req, res) {
     }
     // Matter overview, recall and the matter memo (overview.js) — what is stored, readable.
     if (p === '/api/matters/overview' || p === '/api/matters/recall' || p === '/api/matters/overview/export') {
+      // A recall summary runs the model (compute — and recall notes may egress
+      // to a hosted provider), unlike the other reads: gate it like the POSTs,
+      // pane or hub token. The CLI sends the token on every request
+      // (bin/client.js) and the panes are same-origin; plain recall stays open.
+      if (req.method === 'GET' && p === '/api/matters/recall'
+        && (url.searchParams.get('summary') === '1' || url.searchParams.get('summary') === 'true')
+        && !isPaneRequest(req) && !hub.tokenOk(req)) {
+        return sendJson(res, 401, { error: 'hub token required' })
+      }
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./overview').handle(req.method, p, url.searchParams, body)
@@ -1048,7 +1095,7 @@ async function handle(req, res) {
         })
       }
       const act = list.find((x) => x.id === cur.active)
-      return sendJson(res, 200, { active: cur.active, groups: PROVIDER_GROUPS, providers: list, display: act ? act.display : null })
+      return sendJson(res, 200, { active: cur.active, ...(cur.unreadable ? { unreadable: true } : {}), groups: PROVIDER_GROUPS, providers: list, display: act ? act.display : null })
     }
 
     // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): check, or switch on.
@@ -1109,7 +1156,7 @@ async function handle(req, res) {
 
     // "Download a local model": Ollama / llama.cpp on this computer (local_models.js).
     if (req.method === 'GET' && p === '/api/local/detect') {
-      return sendJson(res, 200, await localModels.detect())
+      return sendJson(res, 200, await localModels.detect(new URL(req.url, 'http://127.0.0.1').searchParams.get('task')))
     }
     if (req.method === 'GET' && p === '/api/local/models') {
       return sendJson(res, 200, await localModels.installed())
@@ -1561,8 +1608,6 @@ async function handle(req, res) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       let folderDir
       try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
-      const ready = await engineReady()
-      if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       const matterId = body.matterId || null
@@ -1587,12 +1632,28 @@ async function handle(req, res) {
         sendSse(res, e)
       }
       const steps = require('./analysis').stepWords
+      // The record starts before the engine check so a dead engine lands
+      // in it as failed — panel and KI-Protokoll must agree (F-06).
+      const ready = await engineReady()
+      if (!ready?.ok) {
+        const msg = `model unavailable: ${ready.reason}`
+        out({ type: 'error', message: msg })
+        rec.finish({ error: msg })
+        return res.end()
+      }
       try {
         const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterId, () => require('./analysis').runAnalyse({
           matterId, attachments, files, text: body.text, name: body.name, focus: body.focus, signal: ac.signal,
           onProgress: (ev) => out({ type: 'step', kind: 'analyse', plain: steps(ev), ...ev }),
         })))))))
         for (const a of r.analyses) out({ type: 'analysis', analysis: a })
+        // Zero analyses rendered ⇒ honest failure, never a bare `done` (F-06).
+        if (!r.analyses.length && !ac.signal.aborted) {
+          const msg = 'The analysis produced no findings — the model gave no usable answer. No report was written.'
+          out({ type: 'error', message: msg })
+          rec.finish({ error: msg })
+          return res.end()
+        }
         const text = r.analyses.map((a) => require('./analysis').brief(a)).join('\n\n')
         if (body.sessionId && r.analyses.length) {
           const { Session } = require('./session')
@@ -1601,8 +1662,10 @@ async function handle(req, res) {
         out({ type: 'done', stopped: ac.signal.aborted, files: r.files, stats: r.stats })
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
       } catch (err) {
-        out({ type: 'error', message: err.message })
-        rec.finish({ error: err.message })
+        // User stop mid-analysis is 'stopped' in panel and record alike —
+        // never reclassify it as a failure (F-06 review major).
+        if (ac.signal.aborted) rec.finish({ aborted: true })
+        else { out({ type: 'error', message: err.message }); rec.finish({ error: err.message }) }
       }
       return res.end()
     }
@@ -1613,7 +1676,7 @@ async function handle(req, res) {
       const body = await readBody(req)
       try {
         require('./workspace').setBase(require('./agent-config').load().workspace)
-        return sendJson(res, 200, require('./analysis').exportAnalysis(body.id, body.format))
+        return sendJson(res, 200, require('./analysis').exportAnalysis(body.id, body.format, { write: body.write !== false }))
       } catch (err) { return sendJson(res, 400, { error: err.message }) }
     }
     if (p === '/api/config/local-memory') {
@@ -1628,13 +1691,17 @@ async function handle(req, res) {
       const body = req.method === 'POST' ? await readBody(req, 20) : {}
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const mod = p === '/api/find' ? require('./find') : p.startsWith('/api/saved') ? require('./saved') : p.startsWith('/api/investigat') ? require('./investigate') : p.startsWith('/api/diligence') ? require('./diligence') : require('./draft')
-      const r = await mod.handle(req.method, p, url.searchParams, body)
+      let folderDir = null
+      try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      const r = await require('./folder').run(folderDir, () => mod.handle(req.method, p, url.searchParams, body))
       if (r) return sendJson(res, r.status, r.json)
     }
     if (p === '/api/batches' || p === '/api/batch' || p.startsWith('/api/batch/')) {
       const body = req.method === 'POST' ? await readBody(req) : {}
       require('./workspace').setBase(require('./agent-config').load().workspace)
-      const r = await require('./batch').handle(req.method, p, url.searchParams, body)
+      let folderDir = null
+      try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      const r = await require('./folder').run(folderDir, () => require('./batch').handle(req.method, p, url.searchParams, body))
       if (r) return sendJson(res, r.status, r.json)
     }
 
@@ -1822,7 +1889,7 @@ async function handle(req, res) {
       })
     }
     if (req.method === 'POST' && p === '/api/workspace/reveal') {
-      const body = await readBody(req).catch(() => ({}))
+      const body = await readBody(req)
       const ws = require('./workspace')
       const { load } = require('./agent-config')
       ws.setBase(load().workspace)
@@ -1830,13 +1897,15 @@ async function handle(req, res) {
       if (body.path) {
         try { target = ws.resolve(body.path) } catch { /* keep base */ }
       }
+      // A draft's folder may not exist yet (nothing exported): create it so Open folder lands somewhere real.
+      try { require('fs').mkdirSync(target, { recursive: true }) } catch { /* the reveal below is best-effort */ }
       const { execFile } = require('child_process')
       if (process.platform === 'darwin') execFile('open', ['-R', target], () => {})
       else execFile('explorer.exe', ['/select,', target], () => {})
       return sendJson(res, 200, { ok: true, revealed: target })
     }
     if (req.method === 'POST' && p === '/api/config/workspace') {
-      const body = await readBody(req).catch(() => ({}))
+      const body = await readBody(req)
       const ws = require('./workspace')
       const { save } = require('./agent-config')
       ws.setBase(body.path)
@@ -1860,11 +1929,11 @@ async function handle(req, res) {
       return sendJson(res, 200, require('./calendar').providerConfig())
     }
     if (req.method === 'POST' && p === '/api/calendar/config') {
-      const body = await readBody(req).catch(() => ({}))
+      const body = await readBody(req)
       return sendJson(res, 200, require('./calendar').setProviderConfig(body))
     }
     if (req.method === 'POST' && p === '/api/workspace/open-ics') {
-      const body = await readBody(req).catch(() => ({}))
+      const body = await readBody(req)
       const ws = require('./workspace')
       const { load } = require('./agent-config')
       ws.setBase(load().workspace)
@@ -1880,14 +1949,14 @@ async function handle(req, res) {
     // Conversations (session.js): listed per matter and read by every window;
     // /api/session/clear forgets one (this document's, or a window's sessionId).
     if (p === '/api/sessions' || p === '/api/session' || p === '/api/session/clear') {
-      const body = req.method === 'POST' ? await readBody(req).catch(() => ({})) : {}
+      const body = req.method === 'POST' ? await readBody(req) : {}
       const r = require('./session').handle(req.method, p, url.searchParams, body, { forDoc: matters.forDoc })
       return sendJson(res, r.status, r.json)
     }
 
     return sendJson(res, 404, { error: 'not found', path: p })
   } catch (err) {
-    if (!res.headersSent) sendJson(res, 500, { error: err.message })
+    if (!res.headersSent) sendJson(res, err.status || 500, { error: err.message })
     else res.end()
   }
 }

@@ -12,6 +12,8 @@
  * - Provenance: saveToMatter() writes the page text, a screenshot and a
  *   provenance record (URL, time, SHA-256 of both) into the matter folder.
  * - Every URL passes web/guard.js (public hosts only, data policy, audit).
+ *   See the DNS-pinning limitation noted at context() below: guard checks
+ *   are re-run per request, but Chromium's connect cannot be IP-pinned.
  */
 
 const fs = require('fs')
@@ -33,7 +35,9 @@ function launchOptions(headless) {
 
 async function launch(headless) {
   const { chromium } = require('playwright-core')
-  fs.mkdirSync(PROFILE_DIR, { recursive: true })
+  // Owner-only: the profile holds the lawyer's browser cookies/logins.
+  // Chromium creates the files inside itself; the 0700 dir is the barrier.
+  fs.mkdirSync(PROFILE_DIR, { recursive: true, mode: 0o700 })
   const base = launchOptions(headless)
   if (base.executablePath) return chromium.launchPersistentContext(PROFILE_DIR, base)
   // The lawyer's installed browser first (Edge ships with Windows), then
@@ -53,6 +57,17 @@ async function context(headless = true) {
   ctxHeadless = headless
   ctx.on('close', () => { ctx = null })
   // Re-check every navigation the page makes (redirects, scripted jumps).
+  // NAMED LIMITATION (DNS pinning): Chromium runs its own resolver, so —
+  // unlike guard.safeFetch, which resolves once and pins the socket to the
+  // validated IP — this route check cannot pin the browser's connect to
+  // the checked answer. A hostile authoritative DNS could flip between
+  // this check and Chromium's connect (rebinding). Playwright has no
+  // per-request resolver hook short of recreating contexts with
+  // --host-resolver-rules per host, which would break the persistent
+  // login profile this context exists for. Accepted residual risk: the
+  // browser profile holds no local-service credentials, and the sidecar
+  // itself refuses non-host requests (request_guard), so the reachable
+  // surface is other loopback/LAN services, not OpenLex credentials.
   await ctx.route('**/*', async (route) => {
     try { await assertPublicUrl(route.request().url()); await route.continue() } catch { await route.abort('blockedbyclient') }
   })

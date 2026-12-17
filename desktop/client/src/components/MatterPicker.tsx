@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, Folder, Link2, Lock, Plus, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Folder, FolderOpen, Link2, Lock, Plus, Search, SearchX, X } from 'lucide-react'
+import EmptyState from './EmptyState'
 import { hubBridge, useWordLink } from '../lib/hub'
 
 export interface Matter {
@@ -32,6 +33,8 @@ export const mattersBridge = (): MattersBridge | null =>
 export const matterName = (m: Matter) => `${m.number ? `${m.number} · ` : ''}${m.title}`
 
 /** The matters and the active one, kept fresh (Word, /matter, the palette). */
+const LAST_MATTER_KEY = 'openlex:lastMatterId'
+
 export function useMatters() {
   const [matters, setMatters] = useState<Matter[]>([])
   const [active, setActive] = useState<string>('')
@@ -40,8 +43,20 @@ export function useMatters() {
     if (!b) return
     try {
       const r = await b.list()
-      setMatters(r.matters || [])
-      setActive(r.active || '')
+      const list = r.matters || []
+      setMatters(list)
+      let next = r.active || ''
+      if (!next) {
+        try {
+          const last = localStorage.getItem(LAST_MATTER_KEY) || ''
+          if (last && list.some((m: Matter) => m.id === last)) {
+            next = last
+            await b.setActive(last)
+          }
+        } catch { /* ignore */ }
+      }
+      if (next) { try { localStorage.setItem(LAST_MATTER_KEY, next) } catch { /* ignore */ } }
+      setActive(next)
     } catch { /* engine not ready */ }
   }, [])
   useEffect(() => {
@@ -52,6 +67,7 @@ export function useMatters() {
   }, [refresh])
   const choose = useCallback(async (id: string | null) => {
     setActive(id || '')
+    try { if (id) localStorage.setItem(LAST_MATTER_KEY, id); else localStorage.removeItem(LAST_MATTER_KEY) } catch { /* ignore */ }
     await mattersBridge()?.setActive(id)
     window.dispatchEvent(new CustomEvent('openlex:matter-changed'))
   }, [])
@@ -71,12 +87,14 @@ export function MatterList({ matters, active, onChoose, autoFocus = true, showNo
   }, [matters, q])
   useEffect(() => setPick(0), [q])
   const listRef = useRef<HTMLUListElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { listRef.current?.querySelector(`[data-i="${pick}"]`)?.scrollIntoView({ block: 'nearest' }) }, [pick])
   return (
     <div className="space-y-2">
       <label className="flex items-center gap-2 rounded-button border border-tobacco bg-deep-brown px-3 py-2">
         <Search size={15} className="text-antique shrink-0" />
         <input
+          ref={inputRef}
           autoFocus={autoFocus}
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -86,14 +104,14 @@ export function MatterList({ matters, active, onChoose, autoFocus = true, showNo
             else if (e.key === 'Enter' && shown[pick]) { e.preventDefault(); onChoose(shown[pick]) }
           }}
           placeholder={t('matters.search', 'Search by name, number or client')}
-          className="flex-1 min-w-0 bg-transparent outline-none text-sm text-cream placeholder:text-antique"
+          className="flex-1 min-w-0 bg-transparent text-sm text-cream placeholder:text-antique min-h-6 py-1"
           aria-label={t('matters.search', 'Search by name, number or client')}
           data-testid="matter-search"
         />
       </label>
       <ul ref={listRef} className="max-h-[50vh] overflow-y-auto space-y-0.5" role="listbox" aria-label={t('matters.title', 'Matters')}>
-        {!matters.length && <li className="px-2 py-2 text-sm text-antique">{t('matters.none', 'No matters yet. Start one with “New matter”.')}</li>}
-        {matters.length > 0 && !shown.length && <li className="px-2 py-2 text-sm text-antique">{t('matters.nothing', 'No matter matches “{{q}}”.', { q })}</li>}
+        {!matters.length && <li><EmptyState compact icon={FolderOpen} title={t('matters.title', 'Matters')} body={t('matters.none', 'No matters yet. Start one with “New matter”.')} /></li>}
+        {matters.length > 0 && !shown.length && <li><EmptyState compact icon={SearchX} title={t('matters.nothing', 'No matter matches “{{q}}”.', { q })} action={<button type="button" className="btn-secondary !py-1 text-xs" onClick={() => { setQ(''); inputRef.current?.focus() }}>{t('common.clearSearch', 'Clear search')}</button>} /></li>}
         {shown.map((m, i) => (
           <li key={m.id}>
             <button
@@ -148,7 +166,7 @@ export function NewMatterForm({ onDone, onCancel }: { onDone: (m: Matter) => voi
   const field = 'input w-full !py-2 text-sm'
   return (
     <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); create() }} data-testid="new-matter-form">
-      <input autoFocus className={field} placeholder={t('matters.name', 'Name of the matter')} aria-label={t('matters.name', 'Name of the matter')} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+      <input autoFocus className={field} placeholder={t('matters.name', 'Name of the matter')} aria-label={t('matters.name', 'Name of the matter')} value={form.title} onChange={(e) => { setForm({ ...form, title: e.target.value }); if (error) setError('') }} />
       <input className={field} placeholder={t('matters.client', 'Client (optional)')} aria-label={t('matters.client', 'Client (optional)')} value={form.client} onChange={(e) => setForm({ ...form, client: e.target.value })} />
       <input className={field} placeholder={t('matters.number', 'Matter number (optional)')} aria-label={t('matters.number', 'Matter number (optional)')} value={form.number} onChange={(e) => setForm({ ...form, number: e.target.value })} />
       <input className={field} placeholder={t('matters.hide', 'Names to hide from online AI (optional, comma-separated)')} aria-label={t('matters.hide', 'Names to hide from online AI (optional, comma-separated)')} value={form.hide} onChange={(e) => setForm({ ...form, hide: e.target.value })} />
@@ -179,9 +197,9 @@ export function SmallDialog({ title, onClose, children, wide = false }: { title:
       <div role="dialog" aria-modal="true" aria-label={title} className={`relative w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in`}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-tobacco">
           <h2 className="font-serif text-lg text-parchment">{title}</h2>
-          <button type="button" onClick={onClose} className="p-1 text-antique hover:text-cream" aria-label={t('common.close', 'Close')}><X size={18} /></button>
+          <button type="button" onClick={onClose} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
         </div>
-        <div className="max-h-[78vh] overflow-y-auto p-4 text-sm">{children}</div>
+        <div className="max-h-[calc(100dvh-16vh)] overflow-y-auto p-4 pb-7 text-sm scroll-fade-b">{children}</div>
       </div>
     </div>,
     document.body,

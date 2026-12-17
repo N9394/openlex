@@ -41,6 +41,7 @@ const https = require('https')
 const http = require('http')
 const crypto = require('crypto')
 const { spawn } = require('child_process')
+const { tlsRejectUnauthorized } = require('./tls-policy')
 
 const POLL_INTERVAL_MS = 60 * 60 * 1000   // hourly after first 30s check
 const FIRST_CHECK_DELAY_MS = 30 * 1000
@@ -83,7 +84,7 @@ function fetchBuffer(url, headers, onProgress, hops = 0) {
   return new Promise((resolve, reject) => {
     if (!transportOk(url)) return reject(new Error(`refusing insecure update URL ${String(url).slice(0, 80)}`))
     const lib = url.startsWith('https://') ? https : http
-    const req = lib.get(url, { headers }, res => {
+    const req = lib.get(url, { headers, rejectUnauthorized: tlsRejectUnauthorized() }, res => {
       if (res.statusCode === 301 || res.statusCode === 302 || res.statusCode === 307 || res.statusCode === 308) {
         res.resume()
         if (hops >= 5) return reject(new Error('too many redirects'))
@@ -118,12 +119,15 @@ function fetchBuffer(url, headers, onProgress, hops = 0) {
 // the buffer doesn't have to fit in RAM, and uses Range requests on retry
 // to skip already-downloaded bytes — useful for the App installer (350 MB)
 // over flaky connections.
-async function downloadResumable(url, headers, destPath, onProgress) {
+async function downloadResumable(url, headers, destPath, onProgress, expectedSha512) {
   const fs = require('fs')
   const path = require('path')
   fs.mkdirSync(path.dirname(destPath), { recursive: true })
   const partPath = destPath + '.part'
   const maxAttempts = 4
+
+  // Fail closed by construction: no caller may promote unverified bytes.
+  if (!expectedSha512) throw new Error('downloadResumable requires an expected SHA512')
 
   if (!transportOk(url)) throw new Error(`refusing insecure update URL ${String(url).slice(0, 80)}`)
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -134,7 +138,7 @@ async function downloadResumable(url, headers, destPath, onProgress) {
         const lib = url.startsWith('https://') ? https : http
         const reqHeaders = { ...headers }
         if (startBytes > 0) reqHeaders['Range'] = `bytes=${startBytes}-`
-        const req = lib.get(url, { headers: reqHeaders }, res => {
+        const req = lib.get(url, { headers: reqHeaders, rejectUnauthorized: tlsRejectUnauthorized() }, res => {
           if (res.statusCode === 301 || res.statusCode === 302) {
             return reject(new Error(`unexpected redirect to ${res.headers.location}`))
           }
@@ -161,10 +165,25 @@ async function downloadResumable(url, headers, destPath, onProgress) {
         req.on('error', reject)
         req.setTimeout(5 * 60_000, () => req.destroy(new Error('idle timeout')))
       })
+      // Verify before promotion: the unverified bytes stay under `.part`
+      // (never the final path) until the checksum matches. A mismatch is
+      // tampering or corruption, not a resumable truncation — delete the
+      // part and fail at once rather than resuming onto bad bytes.
+      const actual = await sha512Base64OfFile(partPath)
+      if (actual !== expectedSha512) {
+        try { fs.unlinkSync(partPath) } catch {}
+        const err = new Error(`SHA512 mismatch — got ${actual.slice(0, 16)}…, expected ${expectedSha512.slice(0, 16)}…`)
+        err.code = 'E_SHA512_MISMATCH'
+        throw err
+      }
       // Success — move part → final
       fs.renameSync(partPath, destPath)
       return
     } catch (err) {
+      if (err.code === 'E_SHA512_MISMATCH') {
+        console.warn(`[updater] ${err.message} — refusing update`)
+        throw err
+      }
       const isLast = attempt === maxAttempts
       console.warn(`[updater] download attempt ${attempt}/${maxAttempts} failed: ${err.message}${isLast ? '' : ' — retrying'}`)
       if (isLast) throw new Error(`download failed after ${maxAttempts} attempts: ${err.message}`)
@@ -249,8 +268,15 @@ function artifactLocation(feedBaseUrl, url) {
   return { name, href }
 }
 
-function sha512Base64(buf) {
-  return crypto.createHash('sha512').update(buf).digest('base64')
+/** SHA512 (base64) of a file, streamed so a ~350 MB artifact is not buffered whole. */
+function sha512Base64OfFile(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha512')
+    const stream = fs.createReadStream(file)
+    stream.on('error', reject)
+    stream.on('data', (c) => hash.update(c))
+    stream.on('end', () => resolve(hash.digest('base64')))
+  })
 }
 
 // ── macOS: replace the installed OpenLex.app ────────────────────────────
@@ -426,16 +452,10 @@ class Updater {
           lastEmitPct = pct
           this.emit({ kind: 'downloading', remoteVersion, pct, received: got, total })
         }
-      })
+      }, expectedSha)
 
-      if (expectedSha) {
-        const buf = fs.readFileSync(artifactPath)
-        const actual = sha512Base64(buf)
-        if (actual !== expectedSha) {
-          fs.unlinkSync(artifactPath)
-          throw new Error(`SHA512 mismatch — got ${actual.slice(0, 16)}…, expected ${expectedSha.slice(0, 16)}…`)
-        }
-      }
+      // SHA512 was verified on the `.part` file inside downloadResumable,
+      // before promotion to artifactPath — reaching here means it matched.
       console.log('[updater] download verified, prompting user')
       this.emit({ kind: 'ready', remoteVersion, artifactPath })
       this.pendingArtifactPath = artifactPath
@@ -457,9 +477,9 @@ class Updater {
     } catch (err) {
       this.lastError = err.message
       console.warn('[updater] error:', err.message)
-      this.emit({ kind: 'error', error: err.message })
+      this.emit({ kind: 'error', error: err.message, ...(err.code ? { code: err.code } : {}) })
       if (!silent) throw err
-      return { state: 'error', error: err.message }
+      return { state: 'error', error: err.message, ...(err.code ? { code: err.code } : {}) }
     } finally {
       this.checking = false
     }

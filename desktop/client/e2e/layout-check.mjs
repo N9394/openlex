@@ -2,13 +2,16 @@
 // at 1366×768, 1024×768 and 800×900, English and German, the page never
 // scrolls sideways, the last sidebar entry is reachable, the question field
 // is at least 320 px wide, the window cannot be shifted up by script, and
-// Settings, More tools and Help fit. Needs a built client (npm run build) and
+// Settings, More tools and Help fit, and no primary control is under a
+// 24 px hit area (dense inline text links excluded, see audit-lib.mjs).
+// Needs a built client (npm run build) and
 // the engine's dependencies (sidecar: npm ci). Exits 1 on a failure.
 //   node e2e/layout-check.mjs
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import http from 'node:http'
 import { startStack, BRIDGE, WEB_PORT, ROOT } from './stack.mjs'
+import { CHECK_JS } from './audit-lib.mjs'
 
 const require = createRequire(path.join(ROOT, 'sidecar', 'package.json'))
 const { chromium } = require('playwright-core')
@@ -54,6 +57,10 @@ try {
         return { hScroll: d.scrollWidth > innerWidth + 1, lastOk, lastLabel: last?.textContent?.trim() || '', q: q ? Math.round(q.getBoundingClientRect().width) : 0, shifted }
       })
       if (r.hScroll) fail(where, 'the chat page scrolls sideways')
+      // Primary controls keep a >=24 px hit area (UI audit 2026-12-13);
+      // dense inline text links are reported as kind=inline and kept.
+      const chatCheck = await page.evaluate(CHECK_JS)
+      for (const t of chatCheck.tiny.filter((x) => x.kind === 'primary')) fail(where, `primary target under 24px: ${t.label} ${t.w}×${t.h}`)
       if (!r.lastOk) fail(where, `the last sidebar entry (${r.lastLabel}) is not reachable`)
       if (r.q < 320) fail(where, `the question field is ${r.q} px wide (< 320)`)
       if (r.shifted) fail(where, 'the window shifted up after scrollIntoView')
@@ -62,6 +69,8 @@ try {
         await page.waitForTimeout(500)
         const hs = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1 || [...document.querySelectorAll('main *')].some((e) => e.scrollWidth > e.clientWidth + 8 && /auto|scroll/.test(getComputedStyle(e).overflowX) && e.tagName !== 'TEXTAREA' && !e.classList.contains('table-wrap')))
         if (hs) fail(`${where} ${route}`, 'scrolls sideways')
+        const routeCheck = await page.evaluate(CHECK_JS)
+        for (const t of routeCheck.tiny.filter((x) => x.kind === 'primary')) fail(`${where} ${route}`, `primary target under 24px: ${t.label} ${t.w}×${t.h}`)
       }
       await page.evaluate(() => { history.pushState({}, '', '/research'); dispatchEvent(new PopStateEvent('popstate')) })
       await page.waitForSelector('[data-testid=question]', { timeout: 10000 })

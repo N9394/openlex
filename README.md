@@ -7,13 +7,23 @@ Open-source, local-first legal AI. OpenLex reads contracts, searches the law and
 > **Status: early release, not yet independently audited.** Use it with care on client matters, and report security issues as described in [SECURITY.md](SECURITY.md).
 
 - Website and downloads: https://openlex.pinemarshlands.com
-- Releases: https://github.com/N9394/openlex/releases ([verify your download](docs/VERIFY.md))
+- Current public release: **0.3.0** (2026-10-30) — [Releases](https://github.com/N9394/openlex/releases) ([verify your download](docs/VERIFY.md))
 - Licence: Apache-2.0 · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ```sh
 curl -fsSL https://openlex.pinemarshlands.com/install | bash    # or: brew install n9394/openlex/openlex
 openlex serve
 ```
+
+## What it looks like
+
+![Chat answer with table and data line](docs/images/chat-answer.png)
+
+![Word pane with answer](docs/images/word-pane.png)
+
+More screens (data rules, law sources, settings, command palette):
+[screenshots gallery](docs/screenshots.md) — test-harness captures with a
+fake model; answers shown are illustrative, not legal advice.
 
 ## Guides
 
@@ -46,7 +56,7 @@ Start with [Getting started](docs/guides/getting-started.md). All guides: [docs/
 
 Type `openlex` (no arguments) in a terminal and a full-screen app opens: no commands to learn. It starts OpenLex in the background if needed, walks you through choosing where the AI runs and where client data may go, and then shows your matters. In a matter you can ask questions (answers come with what they are based on and proposed changes, each marked as checked or not), drag files into a question to ask about them, add documents, and run the larger tasks: checklist review, chronology, translation, comparing two versions, a review grid, or a plan you approve step by step. While it works you see each step in plain words, how far it is and how long is left, and where your data went ("Stayed on this computer" or "Sent to: Claude (Anthropic, EU) — names hidden"); Recent activity lists every request. The bar at the bottom always shows the matter, the folder it works in, the AI and where client data may go. Arrow keys and Enter to choose, Esc to go back, `?` for help, Ctrl+K for every command; a short tour on first start and examples wherever a screen is empty.
 
-**Work in a folder.** Start it in a client's folder (`cd ~/Clients/Alpine && openlex`, or `--folder`) and OpenLex works there, the way a coding assistant works in its folder: it reads the Word, PDF and text files there when a question needs them, asks before it saves, renames or deletes anything (*"OpenLex wants to **save** obligations.csv in this folder: ~/Clients/Alpine. Allow?"* — once, always for this folder, or no; deleting is asked every time and keeps a copy), and refuses everything outside that folder and your matter folders without asking. The whole home folder is never used without a warning. `openlex ask` does the same, with the same plain sentences while it works and where the data went at the end. Screen-reader mode, reduced motion, no-colour and plain-ASCII settings are under Settings → Accessibility. See [docs/guides/terminal-app.md](docs/guides/terminal-app.md).
+**Work in a folder.** Start it in a client's folder (`cd ~/Clients/Alpine && openlex`, or `--folder`) and OpenLex works there, the way a coding assistant works in its folder: it reads the Word, PDF and text files there when a question needs them, and its file tools ask before they save, rename or delete anything there (*"OpenLex wants to **save** obligations.csv in this folder: ~/Clients/Alpine. Allow?"* — once, always for this folder, or no; deleting is asked every time and keeps a copy), and refuses everything outside that folder and your matter folders without asking. One built-in exception to "writes ask first", anywhere: analysing a document saves its own report files into the matter folder without asking; it can be set to ask in the permission rules (see [docs/HARNESS.md](docs/HARNESS.md#permissions-what-the-agent-may-do-without-asking)). Saving a note to the agent's memory (`remember`) also asks first. The whole home folder is never used without a warning. `openlex ask` does the same, with the same plain sentences while it works and where the data went at the end. Screen-reader mode, reduced motion, no-colour and plain-ASCII settings are under Settings → Accessibility. See [docs/guides/terminal-app.md](docs/guides/terminal-app.md).
 
 ## Install
 

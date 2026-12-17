@@ -25,6 +25,18 @@ const { agentBudget } = require('./agent-config')
 
 const MODELS_DIR = path.join(DATA_DIR, 'models')
 
+function safeJoin(base, name) {
+  const raw = String(name ?? '')
+  const baseName = path.basename(raw)
+  if (!raw || !baseName || baseName === '.' || baseName === '..' || baseName !== raw || raw.includes('\0') || raw.includes('/') || raw.includes('\\')) {
+    throw new Error(`unsafe filename: ${JSON.stringify(raw)}`)
+  }
+  const dest = path.resolve(base, baseName)
+  const root = path.resolve(base) + path.sep
+  if (!dest.startsWith(root)) throw new Error(`unsafe filename escapes directory: ${JSON.stringify(raw)}`)
+  return dest
+}
+
 let proc = null
 let started = false
 
@@ -160,7 +172,8 @@ function resolveModelPath() {
     if (chosen) return chosen
   }
   const info = modelInfo(LLM_MODEL)
-  const p = info ? path.join(MODELS_DIR, info.filename) : path.join(MODELS_DIR, `${LLM_MODEL}.gguf`)
+  const name = info ? info.filename : `${LLM_MODEL}.gguf`
+  const p = safeJoin(MODELS_DIR, name)
   return fs.existsSync(p) ? p : null
 }
 
@@ -415,4 +428,4 @@ function stop() {
   }
 }
 
-module.exports = { ensureLlama, isOwned, stop, resolveModelPath, serverBuild, tierConfig, switchModel }
+module.exports = { ensureLlama, isOwned, stop, resolveModelPath, serverBuild, tierConfig, switchModel, safeJoin }

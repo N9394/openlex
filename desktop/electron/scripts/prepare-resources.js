@@ -15,8 +15,9 @@
  *                          (scripts/fetch-sidecars.js)
  *
  * Outputs:
- *   resources/engine/      engine src + playbooks + skills + production node_modules,
- *                          plus the ONNX runtime for this target only
+ *   resources/engine/      engine src + bin + tui + playbooks + skills +
+ *                          production node_modules, plus the ONNX runtime
+ *                          for this target only
  *                          (scripts/stage-onnx.js: onnxruntime-node + tokenizer,
  *                          for the redaction check's name finder)
  *   resources/client/      the built UI
@@ -95,6 +96,27 @@ function findFiles(dir, test, out = []) {
   return out
 }
 
+/**
+ * Copy the engine's own files into the staged engine dir: src, bin/*.js
+ * (the `openlex` CLI), tui/ (the terminal app the CLI launches and borrows
+ * its printers from), playbooks, skills, package files and the Word add-in
+ * files the engine serves. Like the CLI tarball (scripts/package-cli.sh)
+ * in the parts that matter at runtime — the tarball also carries the
+ * engine README and selects add-in files instead of copying the tree.
+ * Leaving tui/ out shipped an installed app whose `openlex tui` could
+ * never start and whose ask/record commands crashed on the missing
+ * module (audit F-34/F-35).
+ */
+function copyEngineFiles(sidecarDir, engineDir, repoDir) {
+  copyDir(path.join(sidecarDir, 'src'), path.join(engineDir, 'src'))
+  copyDir(path.join(sidecarDir, 'bin'), path.join(engineDir, 'bin'), { filter: (n) => n.endsWith('.js') })
+  copyDir(path.join(sidecarDir, 'tui'), path.join(engineDir, 'tui'))
+  copyDir(path.join(sidecarDir, 'playbooks'), path.join(engineDir, 'playbooks'))
+  copyDir(path.join(sidecarDir, 'skills'), path.join(engineDir, 'skills'))
+  for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(sidecarDir, f), path.join(engineDir, f))
+  copyDir(path.join(repoDir, 'add-in'), path.join(engineDir, 'add-in'), { filter: (n) => n !== 'node_modules' })
+}
+
 async function step(label, fn) {
   process.stdout.write(`▸ ${label} … `)
   const t = Date.now()
@@ -136,14 +158,14 @@ async function main() {
   // dependencies, no optional native modules, no install scripts — plus the
   // ONNX runtime for this one platform (next step).
   await step('stage engine', () => {
-    copyDir(path.join(SIDECAR, 'src'), path.join(RES_ENGINE, 'src'))
-    copyDir(path.join(SIDECAR, 'playbooks'), path.join(RES_ENGINE, 'playbooks'))
-    copyDir(path.join(SIDECAR, 'skills'), path.join(RES_ENGINE, 'skills'))
-    copyDir(path.join(SIDECAR, 'bin'), path.join(RES_ENGINE, 'bin'), { filter: (n) => n.endsWith('.js') })
-    for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(SIDECAR, f), path.join(RES_ENGINE, f))
-    copyDir(path.join(REPO, 'add-in'), path.join(RES_ENGINE, 'add-in'), { filter: (n) => n !== 'node_modules' })
+    copyEngineFiles(SIDECAR, RES_ENGINE, REPO)
     execSync('npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --loglevel=error', { cwd: RES_ENGINE, stdio: 'inherit' })
     rmRf(path.join(RES_ENGINE, 'node_modules', '.bin'))
+    // Trim pdfjs-dist to the only build we ship (legacy/build/pdf.mjs). See
+    // scripts/package-cli.sh for rationale (~14 MB unpacked saved).
+    for (const sub of ['build', 'web', 'types', 'image_decoders']) {
+      rmRf(path.join(RES_ENGINE, 'node_modules', 'pdfjs-dist', sub))
+    }
     const native = findFiles(path.join(RES_ENGINE, 'node_modules'), (n) => n.endsWith('.node'))
     if (native.length) throw new Error(`native module in the engine's node_modules (it runs on Electron's Node, every platform):\n  ${native.join('\n  ')}`)
   })
@@ -243,4 +265,4 @@ if (require.main === module) {
   main().catch((err) => { console.error(err.stack || err.message); process.exit(1) })
 }
 
-module.exports = { packageTarget }
+module.exports = { packageTarget, copyEngineFiles }

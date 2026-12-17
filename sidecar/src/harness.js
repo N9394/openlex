@@ -32,7 +32,12 @@
  *
  * Files are re-read when they change (mtime), so edits apply without a
  * restart. Invalid JSON never takes the engine down: that layer is
- * skipped and reported by errors().
+ * skipped and reported by errors(). One exception, fail-closed: when the
+ * FIRM layer cannot be read, the gated sections (redaction, spending —
+ * the ones whose firm lock protects client data and the monthly limit)
+ * are treated as locked, because the lock list itself is unknown
+ * (backlog item 47). Writes to the user layer are refused while either
+ * layer is unreadable, so a corrupt read can never overwrite the file.
  */
 
 const fs = require('fs')
@@ -41,6 +46,10 @@ const { DATA_DIR } = require('./config')
 
 const USER_PATH = path.join(DATA_DIR, 'openlex.json')
 const SECTIONS = ['routes', 'hooks', 'agents', 'features', 'sources', 'models', 'prompts', 'permissions', 'spending', 'judge', 'panel', 'prices', 'redaction', 'decide']
+// Sections treated as firm-locked when the firm layer cannot be read
+// (its own "lock" list is unknown then): the redaction check and the
+// spending cap. Absent firm file is NOT an error and locks nothing.
+const FAIL_CLOSED_ON_FIRM_ERROR = ['redaction', 'spending']
 
 const DEFAULTS = {
   routes: { roles: {}, rules: [], fallback: [] },
@@ -117,7 +126,8 @@ function mergeSection(base, over, section) {
 function load() {
   const firm = readLayer(firmPath())
   const user = readLayer(USER_PATH)
-  const locked = Array.isArray(firm.data?.lock) ? firm.data.lock.filter((s) => SECTIONS.includes(s)) : []
+  const firmLocked = Array.isArray(firm.data?.lock) ? firm.data.lock.filter((s) => SECTIONS.includes(s)) : []
+  const locked = firm.error ? [...new Set([...firmLocked, ...FAIL_CLOSED_ON_FIRM_ERROR])] : firmLocked
   const out = { origins: {}, locked }
   for (const s of SECTIONS) {
     let v = DEFAULTS[s]
@@ -143,15 +153,22 @@ function layers() {
   return { firm: { path: firmPath(), ...readLayer(firmPath()) }, user: { path: USER_PATH, ...readLayer(USER_PATH) } }
 }
 
-/** Write one section of the user layer (the firm layer is edited as a file, under the firm's control). */
+/**
+ * Write one section of the user layer (the firm layer is edited as a file,
+ * under the firm's control). Refused — file untouched — while either layer
+ * cannot be read: writing from a corrupt read would silently drop every
+ * other section (the mirror of the firm setter's guard below).
+ */
 function setUserSection(section, value) {
   if (!SECTIONS.includes(section)) throw new Error(`unknown section "${section}" (${SECTIONS.join(', ')})`)
+  if (readLayer(firmPath()).error) throw new Error('the firm\'s openlex.json cannot be read; fix it first')
+  if (readLayer(USER_PATH).error) throw new Error('your openlex.json cannot be read; fix it first')
   if (load().locked.includes(section)) throw new Error(`the firm has locked "${section}"`)
   const cur = readLayer(USER_PATH).data || {}
   if (value === null) delete cur[section]
   else cur[section] = value
-  fs.mkdirSync(path.dirname(USER_PATH), { recursive: true })
-  fs.writeFileSync(USER_PATH, JSON.stringify(cur, null, 2))
+  fs.mkdirSync(path.dirname(USER_PATH), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(USER_PATH, JSON.stringify(cur, null, 2), { mode: 0o600 })
   cache.delete(USER_PATH)
   return load()
 }

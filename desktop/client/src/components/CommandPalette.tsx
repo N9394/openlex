@@ -8,7 +8,7 @@ import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { createPortal } from 'react-dom'
 import { HelpCircle, Archive, Briefcase, ClipboardList, FileSearch, FileText, Folder, LayoutDashboard, MessageSquare, ScanSearch, Search, Settings, Slash, Wrench } from 'lucide-react'
-import { ChatCommand, engine, loadCommands } from '../lib/commands'
+import { ChatCommand, commandPrefill, engine, fallbackCommands, loadCommands, needsArgumentCommand } from '../lib/commands'
 
 interface Target { page?: string; matterId?: string | null; sessionId?: string; id?: string; draftId?: string; command?: string; file?: string }
 interface Entry { key: string; group: string; title: string; detail?: string; icon: React.ReactNode; target: Target }
@@ -45,11 +45,14 @@ export default function CommandPalette() {
   ], [t])
 
   // The chat's "/" commands (the engine's one list): typing "/" or a word finds them.
-  const [cmds, setCmds] = useState<ChatCommand[]>([])
+  // The fallback list until the engine's arrives, so the palette lists commands from the first open.
+  const [cmds, setCmds] = useState<ChatCommand[]>(() => fallbackCommands(/^de/i.test(i18n.language || '') ? 'de' : 'en'))
+  const cmdsLoaded = useRef(false)
   useEffect(() => {
-    if (!isOpen || cmds.length || !engine()) return
-    loadCommands(/^de/i.test(i18n.language || '') ? 'de' : 'en').then(setCmds).catch(() => {})
-  }, [isOpen, cmds.length, i18n.language])
+    if (!isOpen || cmdsLoaded.current || !engine()) return
+    const lang = /^de/i.test(i18n.language || '') ? 'de' : 'en'
+    loadCommands(lang).then((r) => { cmdsLoaded.current = true; setCmds(r.length ? r : fallbackCommands(lang)) }).catch(() => {})
+  }, [isOpen, i18n.language])
   const shownPages = useMemo(() => {
     const q = query.trim().toLowerCase()
     return q ? pages.filter((p) => `${p.title} ${p.detail || ''}`.toLowerCase().includes(q)) : pages
@@ -110,7 +113,10 @@ export default function CommandPalette() {
       try { await mattersBridge()?.setActive(tg.matterId); window.dispatchEvent(new CustomEvent('openlex:matter-changed')) } catch { /* keep */ }
     }
     if (tg.file) { engine()?.call('POST', '/api/workspace/reveal', { path: tg.file }).catch(() => {}); return }
-    const state = tg.command ? { command: tg.command } : tg.sessionId ? { sessionId: tg.sessionId } : tg.id || tg.draftId ? { id: tg.id, draftId: tg.draftId } : undefined
+    // An argument command (/draft …) only fills the chat composer — it never runs empty.
+    const state = tg.command && needsArgumentCommand(tg.command)
+      ? { prefill: commandPrefill(tg.command) }
+      : tg.command ? { command: tg.command } : tg.sessionId ? { sessionId: tg.sessionId } : tg.id || tg.draftId ? { id: tg.id, draftId: tg.draftId } : undefined
     navigate(tg.page || '/research', state ? { state } : undefined)
   }, [navigate])
 
@@ -136,7 +142,7 @@ export default function CommandPalette() {
             <Search size={20} className="text-antique flex-shrink-0" />
             <input ref={inputRef} type="text" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKeyDown}
               placeholder={t('palette.placeholder', 'Search matters, conversations, saved items, documents, commands')}
-              className="flex-1 bg-transparent text-cream outline-none text-base placeholder:text-antique" data-testid="palette-input" />
+              className="flex-1 bg-transparent text-cream text-base placeholder:text-antique" data-testid="palette-input" />
             {searching && <div className="w-5 h-5 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />}
           </div>
           <div ref={listRef} className="max-h-96 overflow-y-auto py-2">
@@ -148,7 +154,7 @@ export default function CommandPalette() {
                   const i = results.indexOf(item)
                   return (
                     <button key={item.key} type="button" data-index={i} onClick={() => go(item)} onMouseMove={() => setSelected(i)}
-                      className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors ${i === selected ? 'bg-accent/10' : 'hover:bg-leather/30'}`} data-testid="palette-item">
+                      className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors border-l-[3px] ${i === selected ? 'bg-accent/10 border-accent' : 'border-transparent hover:bg-leather/30'}`} data-testid="palette-item" data-selected={i === selected || undefined}>
                       <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${i === selected ? 'bg-accent/20 text-accent' : 'bg-obsidian text-antique'}`}>{item.icon}</div>
                       <div className="flex-1 min-w-0">
                         <div className="text-sm font-medium text-cream truncate">{item.title}</div>
@@ -160,7 +166,8 @@ export default function CommandPalette() {
               </div>
             ))}
           </div>
-          <div className="px-4 py-2.5 border-t border-tobacco bg-obsidian/30 text-xs text-antique/60">{t('palette.keys', '↑↓ choose · ↵ open · esc close')}</div>
+          <div aria-live="polite" role="status" className="sr-only" data-testid="palette-count">{results.length ? t('palette.count', '{{count}} results', { count: results.length }) : t('palette.nothingShort', 'No results')}</div>
+          <div className="px-4 py-2.5 border-t border-tobacco bg-obsidian/30 text-xs text-antique/60">{t('palette.keys', '↑↓ move · Enter open · Esc close')}</div>
         </div>
       </div>
     </div>,

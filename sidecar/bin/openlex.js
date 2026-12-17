@@ -49,15 +49,39 @@
  * Working folder: `openlex` and `openlex ask` work in the folder they are
  * started in (--folder DIR another one, --no-folder none): OpenLex may read
  * the files there and asks before it changes anything. The whole home
- * folder is never used without asking. --ascii: plain ASCII symbols.
+ * folder is never used without asking. --ascii: strictly plain ASCII output. --lang de|en sets the language of status/providers/test/policy.
  */
 
 const fs = require('fs')
 const path = require('path')
 const { engine, request, DATA_DIR } = require('./client')
 const { friendly } = require('./friendly')
+const { assessReadiness, resolveLanguage, guardAsciiStreams } = require('./readiness')
 
 const esm = (f) => import(require('url').pathToFileURL(path.join(__dirname, '..', 'tui', f)).href)
+
+/**
+ * The terminal app's plain-command printers (tui/cli.mjs), when the TUI
+ * shipped with this engine. The plain commands must never *require* the
+ * TUI (audit F-35: an install without tui/ crashed ask/review/analyse/
+ * record on the missing module): when cli.mjs is absent — or present but
+ * fails to load for any reason — the plain fallback printers
+ * (bin/printers.js) take over and the commands simply work with plainer wording.
+ */
+const plainPrinters = require('./printers')
+let cliModuleCache
+async function cliModule() {
+  if (cliModuleCache !== undefined) return cliModuleCache
+  if (!fs.existsSync(path.join(__dirname, '..', 'tui', 'cli.mjs'))) return (cliModuleCache = null)
+  try { cliModuleCache = await esm('cli.mjs') } catch (err) {
+    // Present but unloadable (a piece of tui/ missing, a broken printer
+    // module): the plain commands must not die with the TUI's printers —
+    // note it on stderr (stdout stays clean) and use the plain fallback.
+    process.stderr.write(`note: could not load the terminal printers (${String(err.message || err).split('\n')[0]}); using plain output.\n`)
+    cliModuleCache = null
+  }
+  return cliModuleCache
+}
 
 function parseArgs(argv) {
   const out = { _: [] }
@@ -109,7 +133,8 @@ async function readFileText(file) {
 
 async function runWorkflow(type, body, opts) {
   let result = null
-  const printer = opts.json ? null : (await esm('cli.mjs')).workPrinter(type)
+  const cli = opts.json ? null : await cliModule()
+  const printer = opts.json ? null : (cli ? cli.workPrinter(type) : plainPrinters.workPrinter(type))
   await request('POST', '/api/workflows/run', { type, ...body }, {
     onEvent: (ev) => {
       if (opts.json) { console.log(JSON.stringify(ev)); return }
@@ -208,13 +233,109 @@ function printPermissions(r) {
 
 const USAGE = (() => { const lines = fs.readFileSync(__filename, 'utf8').split('\n'); const end = lines.findIndex((l) => l.includes('Finds the engine')) - 1; return lines.slice(3, end).map((l) => l.replace(/^ \* ?/, '')).join('\n') })()
 
+const TUI_ENTRY = path.join(__dirname, '..', 'tui', 'index.mjs')
+
+/**
+ * Why the terminal app cannot start, in plain German, naming the missing
+ * component and the repair step (audit F-34). Deliberately ASCII-only: Umlauts
+ * and typographic punctuation mojibake on legacy-codepage Windows consoles,
+ * and a failure message nobody can read helps nobody.
+ */
+function tuiMissingMessage() {
+  return [
+    'Die Terminal-App (TUI) fehlt in dieser Installation: die Datei tui/index.mjs wurde nicht mitgeliefert.',
+    'Reparatur: OpenLex neu installieren - die TUI-Dateien gehoeren zum Installer und werden dann mit installiert.',
+    'Die Textbefehle gehen auch ohne TUI, zum Beispiel: openlex ask "...", openlex record, openlex analyse DATEI.',
+  ].join('\n')
+}
+
 /** The terminal app (tui/, ES modules: Ink + React) loaded on demand. */
-async function startTui(a = {}) {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('the terminal app needs an interactive terminal — run `openlex help` for the commands')
-  const { run } = await esm('index.mjs')
-  // The working folder: --folder DIR, else the folder the app was started in (checked in the app).
-  const folder = a.folder === false ? null : path.resolve(typeof a.folder === 'string' ? a.folder : process.cwd())
-  await run({ folder })
+async function startTui(a = {}, io = {}) {
+  const stdin = io.stdin || process.stdin
+  const stdout = io.stdout || process.stdout
+  const stderr = io.stderr || process.stderr
+  if (!stdin.isTTY || !stdout.isTTY) throw new Error('the terminal app needs an interactive terminal — run `openlex help` for the commands')
+  // In a terminal the answer to "the TUI is not here" is this message —
+  // never a help dump (audit F-34). (io.entry overrides only this existence
+  // check — the tests' seam for the missing-TUI path; esm() below still
+  // loads the real entry.)
+  if (!fs.existsSync(io.entry || TUI_ENTRY)) {
+    stderr.write(`openlex: ${tuiMissingMessage()}\n`)
+    process.exitCode = 1
+    return
+  }
+  try {
+    const { run } = await esm('index.mjs')
+    // The working folder: --folder DIR, else the folder the app was started in (checked in the app).
+    const folder = a.folder === false ? null : path.resolve(typeof a.folder === 'string' ? a.folder : process.cwd())
+    await run({ folder })
+  } catch (err) {
+    // Missing pieces of the TUI → the repair message. A TUI that is present
+    // but broken rethrows to the generic friendly() line in main(): that
+    // failure is a bug to see, not a packaging gap to paper over (unlike
+    // the printers above, whose absence must never kill a plain command).
+    if (err.code !== 'ERR_MODULE_NOT_FOUND') throw err
+    stderr.write(`openlex: ${tuiMissingMessage()}\n`)
+    process.exitCode = 1
+  }
+}
+
+// User-visible words for the readiness commands (status/providers/test/
+// policy), localized by the app's UI language setting (F-36). --json
+// output is untouched; the remaining commands stay English for now.
+const CLI_STR = {
+  en: {
+    engine: 'engine', version: 'version', model: 'model', local: 'local', cloud: 'cloud',
+    ready: 'ready', notReady: 'not ready', failed: 'failed',
+    onThisMachine: 'on this machine', keySet: 'key set', noKey: 'no key', modelWord: 'model', regionWord: 'region',
+    activeNote: '* active.  openlex use PROVIDER[:MODEL] · openlex key PROVIDER · openlex policy allow PROVIDER',
+    defaultLabel: 'default', auditLog: 'audit log',
+    cloudAllowed: (ps) => `cloud allowed: ${ps || 'none'}`, regions: 'regions', redacted: 'names redacted before sending',
+    localOnly: 'local only (nothing leaves this machine)',
+  },
+  de: {
+    engine: 'Engine', version: 'Version', model: 'Modell', local: 'lokal', cloud: 'Cloud',
+    ready: 'bereit', notReady: 'nicht bereit', failed: 'fehlgeschlagen',
+    onThisMachine: 'auf diesem Computer', keySet: 'Schlüssel gespeichert', noKey: 'kein Schlüssel', modelWord: 'Modell', regionWord: 'Region',
+    activeNote: '* aktiv.  openlex use PROVIDER[:MODEL] · openlex key PROVIDER · openlex policy allow PROVIDER',
+    defaultLabel: 'Standard', auditLog: 'Audit-Protokoll',
+    cloudAllowed: (ps) => `Cloud erlaubt: ${ps || 'keine'}`, regions: 'Regionen', redacted: 'Namen vor dem Senden geschwärzt',
+    localOnly: 'nur lokal (nichts verlässt diesen Computer)',
+  },
+}
+
+let langCache = null
+
+/** The CLI language for this run: --lang, OPENLEX_LANG, the app setting, the locale, else German (readiness.js). */
+async function cliLang(a = {}) {
+  if (a.lang === 'de' || a.lang === 'en') return a.lang
+  if (langCache) return langCache
+  let uiLang = null
+  try { uiLang = (await request('GET', '/api/config/agent'))?.uiLang || null } catch { /* setting unreachable: env/locale/default decide */ }
+  langCache = resolveLanguage({ envLang: process.env.OPENLEX_LANG, uiLang, locale: process.env.LC_ALL || process.env.LANG || '' })
+  return langCache
+}
+
+/** The real probe behind `openlex test` for the active provider; never throws. */
+async function probeActive() {
+  try {
+    const r = await request('POST', '/api/providers/test', {})
+    return { ok: r?.ok === true, error: r?.error || null }
+  } catch (err) {
+    return { ok: false, error: err.message }
+  }
+}
+
+/**
+ * The one verdict for status/providers (F-36): the health object plus the
+ * real probe. The probe always runs (same source of truth as `openlex
+ * test`) so status/providers can never claim ready when the probe fails
+ * and can never claim not-ready when the probe passes.
+ */
+async function readinessFor(model) {
+  const m = model || {}
+  const probe = await probeActive()
+  return assessReadiness({ health: m.health, loaded: m.loaded, error: m.error, probe })
 }
 
 async function main() {
@@ -222,7 +343,10 @@ async function main() {
   // `openlex --folder DIR` (the app) and `openlex --ascii`: options without a command.
   const [cmd, ...rest] = argv[0] && argv[0].startsWith('--') ? [undefined, ...argv] : argv
   const a = parseArgs(rest)
-  if (a.ascii) process.env.OPENLEX_ASCII = '1'
+  // --ascii is strict (F-36): every byte that reaches stdout/stderr is
+  // plain ASCII. In --json mode we escape non-ASCII as \uXXXX so the
+  // payload stays valid JSON (never transliterate quotes/structure).
+  if (a.ascii || process.env.OPENLEX_ASCII === '1') { process.env.OPENLEX_ASCII = '1'; guardAsciiStreams({ json: !!a.json }) }
   switch (cmd) {
     case 'tui':
       return startTui(a)
@@ -236,16 +360,31 @@ async function main() {
     case 'status': {
       const st = await request('GET', '/api/status')
       if (a.json) return console.log(JSON.stringify(st, null, 2))
+      const lang = await cliLang(a); const t = CLI_STR[lang]
       const m = st.model || {}
-      console.log(`engine   ${engine().url}  (version ${st.version || engine().version || '?'})`)
-      console.log(`model    ${m.name || m.provider || '?'} — ${m.local !== false ? 'local' : `cloud: ${m.provider}`} — ${m.loaded ? 'ready' : m.error || 'not ready'}`)
+      const verdict = await readinessFor(m)
+      console.log(`${t.engine.padEnd(8)} ${engine().url}  (${t.version} ${st.version || engine().version || '?'})`)
+      const where = m.local !== false ? t.local : `${t.cloud}: ${m.provider}`
+      console.log(`${t.model.padEnd(8)} ${m.name || m.provider || '?'} - ${where} - ${verdict.ready ? t.ready : `${t.notReady}: ${verdict.reason[lang]}`}`)
       return
     }
     case 'providers': {
       const r = await request('GET', '/api/providers')
       if (a.json) return console.log(JSON.stringify(r, null, 2))
-      for (const p of r.providers) console.log(`${p.id === r.active ? '*' : ' '} ${p.id.padEnd(11)} ${p.label.padEnd(36)} ${p.local ? 'on this machine' : p.needsKey ? (p.hasKey ? 'key set' : 'no key') : ''}${p.model ? `  model ${p.model}` : ''}${p.region ? `  region ${p.region}` : ''}`)
-      console.log('\n* active.  openlex use PROVIDER[:MODEL] · openlex key PROVIDER · openlex policy allow PROVIDER')
+      const lang = await cliLang(a); const t = CLI_STR[lang]
+      // Only the active row may carry a readiness verdict, and it is the
+      // same one `status` computes (health object + real probe, F-36).
+      let activeVerdict = t.notReady
+      try {
+        const st = await request('GET', '/api/status')
+        activeVerdict = (await readinessFor(st.model)).ready ? t.ready : t.notReady
+      } catch { /* keep the honest default: not ready */ }
+      for (const p of r.providers) {
+        const label = (p.labels && p.labels[lang]) || p.label
+        const state = p.local ? t.onThisMachine : p.needsKey ? (p.hasKey ? t.keySet : t.noKey) : ''
+        console.log(`${p.id === r.active ? '*' : ' '} ${p.id.padEnd(11)} ${label.padEnd(36)} ${state}${p.model ? `  ${t.modelWord} ${p.model}` : ''}${p.region ? `  ${t.regionWord} ${p.region}` : ''}${p.id === r.active ? `  [${activeVerdict}]` : ''}`)
+      }
+      console.log(`\n${t.activeNote}`)
       return
     }
     case 'use': {
@@ -279,20 +418,22 @@ async function main() {
     case 'test': {
       const r = await request('POST', '/api/providers/test', { ...(a._[0] ? { provider: a._[0] } : {}), ...(a.matter ? { matterId: a.matter } : {}) })
       if (a.json) return console.log(JSON.stringify(r, null, 2))
+      const lang = await cliLang(a); const t = CLI_STR[lang]
       if (r.ok) console.log(`ok${r.sample ? ` · ${String(r.sample).slice(0, 80)}` : ''}`)
-      else { process.exitCode = 1; console.log(`failed: ${r.error}`) }
+      else { process.exitCode = 1; console.log(`${t.failed}: ${r.error}`) }
       return
     }
     case 'policy': {
       const [mode, list] = a._
-      const show = (rule) => (rule?.mode === 'allow-list' ? `cloud allowed: ${(rule.providers || []).join(', ') || 'none'}${rule.regions ? ` · regions ${rule.regions.join(', ')}` : ''}${rule.redact ? ' · names redacted before sending' : ''}` : 'local only (nothing leaves this machine)')
+      const lang = await cliLang(a); const t = CLI_STR[lang]
+      const show = (rule) => (rule?.mode === 'allow-list' ? `${t.cloudAllowed((rule.providers || []).join(', '))}${rule.regions ? ` · ${t.regions} ${rule.regions.join(', ')}` : ''}${rule.redact ? ` · ${t.redacted}` : ''}` : t.localOnly)
       if (!mode) {
         const r = await request('GET', '/api/policy')
         if (a.json) return console.log(JSON.stringify(r, null, 2))
-        if (a.matter) return console.log(`${a.matter}: ${show(r.matters?.[a.matter] || r.default)}${r.matters?.[a.matter] ? '' : '  (default)'}`)
-        console.log(`default: ${show(r.default)}`)
+        if (a.matter) return console.log(`${a.matter}: ${show(r.matters?.[a.matter] || r.default)}${r.matters?.[a.matter] ? '' : `  (${t.defaultLabel})`}`)
+        console.log(`${t.defaultLabel}: ${show(r.default)}`)
         for (const [id, rule] of Object.entries(r.matters || {})) console.log(`${id}: ${show(rule)}`)
-        return console.log(`audit log: ${r.auditLog}`)
+        return console.log(`${t.auditLog}: ${r.auditLog}`)
       }
       let rule
       if (mode === 'local-only') rule = { mode: 'local-only' }
@@ -300,7 +441,7 @@ async function main() {
       else throw new Error('usage: openlex policy local-only | policy allow P1,P2 [--regions eu] [--redact] [--matter ID]')
       if (a.matter) await request('POST', '/api/matters/policy', { id: a.matter, rule })
       else await request('POST', '/api/policy', { rule })
-      return console.log(`${a.matter || 'default'}: ${show(rule)}`)
+      return console.log(`${a.matter || t.defaultLabel}: ${show(rule)}`)
     }
     case 'ask': {
       const message = a._.join(' ').trim()
@@ -309,7 +450,8 @@ async function main() {
       const docId = `cli:${a.file ? path.resolve(a.file) : 'scratch'}`
       const where = await workingFolder(a)
       // Plain sentences, a spinner while it works, and where the data went (tui/cli.mjs).
-      const printer = a.json ? null : (await esm('cli.mjs')).askPrinter()
+      const cli = a.json ? null : await cliModule()
+      const printer = a.json ? null : (cli ? cli.askPrinter() : plainPrinters.askPrinter())
       // Only a person at a terminal can answer "may OpenLex …?"; scripts
       // (--json, pipes) fail closed unless --allow / --yes say otherwise.
       const interactive = !a.json && !!process.stdin.isTTY && !!process.stderr.isTTY
@@ -332,14 +474,14 @@ async function main() {
       return runWorkflow(cmd, { matterId: a.matter, playbook: a.playbook, ...(await workingFolder(a, { implicit: false })) }, a)
     case 'translate':
       if (!a._[0] || !a.to) throw new Error('usage: openlex translate FILE --to en [--glossary NAME]')
-      return runWorkflow('translate', { matterId: a.matter, file: path.resolve(a._[0]), target: a.to, glossary: a.glossary }, a)
+      return runWorkflow('translate', { matterId: a.matter, file: path.resolve(a._[0]), target: a.to, glossary: a.glossary, ...(await workingFolder(a)) }, a)
     case 'compare':
       if (a._.length < 2) throw new Error('usage: openlex compare OLD NEW')
-      return runWorkflow('compare', { matterId: a.matter, fileA: path.resolve(a._[0]), fileB: path.resolve(a._[1]), rate: a.rate !== false }, a)
+      return runWorkflow('compare', { matterId: a.matter, fileA: path.resolve(a._[0]), fileB: path.resolve(a._[1]), rate: a.rate !== false, ...(await workingFolder(a)) }, a)
     case 'analyse':
     case 'analyze':
       if (!a._.length) throw new Error('usage: openlex analyse FILE… [--matter ID]')
-      return runWorkflow('analyse', { matterId: a.matter, files: a._.map((f) => path.resolve(f)) }, a)
+      return runWorkflow('analyse', { matterId: a.matter, files: a._.map((f) => path.resolve(f)), ...(await workingFolder(a)) }, a)
     case 'recall': {
       if (!a._[0] || !a.matter) throw new Error('usage: openlex recall "words" --matter ID [--summary]')
       const q = new URLSearchParams({ id: a.matter, q: a._.join(' '), format: 'text', ...(a.summary ? { summary: '1' } : {}), ...(a.limit ? { limit: a.limit } : {}) })
@@ -347,7 +489,7 @@ async function main() {
       return console.log(a.json ? JSON.stringify(r, null, 2) : r.text)
     }
     case 'record': {
-      const cli = await esm('cli.mjs')
+      const cli = (await cliModule()) || plainPrinters
       if (a['keep-months']) {
         const r = await request('POST', '/api/record/settings', { keepMonths: a['keep-months'] })
         if (a.json) return console.log(JSON.stringify(r, null, 2))
@@ -481,7 +623,7 @@ async function main() {
     case 'playbook': {
       const [sub, ...files] = a._
       if (sub !== 'draft' || !files.length) throw new Error('usage: openlex playbook draft FILE… --title T [--focus words] [--save NAME]')
-      const r = await request('POST', '/api/workflows/playbooks/draft', { files: files.map((f) => path.resolve(f)), title: a.title, focus: a.focus, matterId: a.matter })
+      const r = await request('POST', '/api/workflows/playbooks/draft', { files: files.map((f) => path.resolve(f)), title: a.title, focus: a.focus, matterId: a.matter, ...(await workingFolder(a)) })
       if (a.json) return console.log(JSON.stringify(r, null, 2))
       for (const c of r.playbook.checks) console.log(`[${c.severity}] ${c.question}${c.standard ? `\n    firm standard: ${c.standard}` : '\n    (no firm standard found verbatim in the precedents)'}`)
       if (a.save) { const sv = await request('POST', '/api/workflows/playbooks', { name: a.save, playbook: r.playbook }); console.error(`saved playbook "${sv.name}" (${sv.checks} checks) → ${sv.file}`) }
@@ -792,4 +934,8 @@ async function main() {
 }
 
 // Errors in plain words (bin/friendly.js), never a stack trace; usage lines are shown as they are.
-main().catch((err) => { console.error(`openlex: ${/^usage:/.test(err.message) ? err.message : friendly(err)}`); process.exitCode = 1 })
+if (require.main === module) {
+  main().catch((err) => { console.error(`openlex: ${/^usage:/.test(err.message) ? err.message : friendly(err)}`); process.exitCode = 1 })
+}
+
+module.exports = { startTui, tuiMissingMessage, cliModule }

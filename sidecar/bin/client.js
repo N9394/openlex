@@ -7,6 +7,7 @@
  * Shared by the `openlex` CLI (bin/openlex.js) and the terminal app (tui/).
  */
 
+const { tlsRejectUnauthorized } = require('../src/tls_policy') // first: fail-closed TLS policy for CLI/TUI processes (620c8e778523)
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
@@ -33,9 +34,15 @@ function engine() {
   return { url: reg.url, ca, version: reg.version }
 }
 
+/** The hub token (~/.lexvault/run/hub.token, same OS user), or null when unreadable. The engine needs it for every POST. */
+function hubToken() {
+  try { return fs.readFileSync(path.join(DATA_DIR, 'run', 'hub.token'), 'utf8').trim() || null } catch { return null }
+}
+
 /**
  * One request to the engine. With onEvent the response is read as SSE and
  * every event is handed over as it arrives; `signal` aborts the request.
+ * Sends the hub token when the file is readable (explicit headers win).
  */
 function request(method, pathname, body, { onEvent, signal, headers = {} } = {}) {
   const { url, ca } = engine()
@@ -46,8 +53,9 @@ function request(method, pathname, body, { onEvent, signal, headers = {} } = {})
     const req = lib.request(u, {
       method,
       ca,
+      rejectUnauthorized: ca ? true : tlsRejectUnauthorized(),
       signal,
-      headers: { Accept: onEvent ? 'text/event-stream' : 'application/json', 'X-OpenLex-Client': clientName, ...headers, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) },
+      headers: { Accept: onEvent ? 'text/event-stream' : 'application/json', 'X-OpenLex-Client': clientName, ...(hubToken() ? { Authorization: `Bearer ${hubToken()}` } : {}), ...headers, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) },
     }, (res) => {
       res.setEncoding('utf8')
       if (onEvent) {
@@ -91,7 +99,7 @@ function request(method, pathname, body, { onEvent, signal, headers = {} } = {})
 async function followHub(onEvent, signal) {
   while (!signal?.aborted) {
     try {
-      const token = fs.readFileSync(path.join(DATA_DIR, 'run', 'hub.token'), 'utf8').trim()
+      const token = hubToken()
       await request('GET', '/api/hub/events', null, { onEvent, signal, headers: { Authorization: `Bearer ${token}` } })
     } catch { /* engine restarting or no token yet */ }
     if (signal?.aborted) return
@@ -163,4 +171,4 @@ function openPath(target) {
   })
 }
 
-module.exports = { DATA_DIR, REG, LOG_DIR, engine, request, followHub, setClientName, engineUp, ensureEngine, stopEngine, openPath }
+module.exports = { DATA_DIR, REG, LOG_DIR, engine, request, followHub, hubToken, setClientName, engineUp, ensureEngine, stopEngine, openPath }

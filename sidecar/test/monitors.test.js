@@ -28,13 +28,24 @@ test.before(() => {
   mon = require('../src/monitors')
   policy = require('../src/policy')
   require('../src/workspace').setBase(path.join(DATA, 'workspace'))
+  // Checked safeFetch connects via the guard's pinned transport (not global
+  // fetch), so stub that seam; validation still runs in safeFetch itself.
+  require('../src/web/guard')._setTransportForTest(async (u) => {
+    const body = pages.get(String(u))
+    if (body === undefined) return new Response('not found', { status: 404 })
+    return new Response(body, { status: 200 })
+  })
   globalThis.fetch = async (url, opts) => {
     const body = pages.get(String(url))
     if (body === undefined) return realFetch(url, opts)
     return new Response(body, { status: 200 })
   }
 })
-test.after(() => { globalThis.fetch = realFetch; fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(() => {
+  require('../src/web/guard')._setTransportForTest(null)
+  globalThis.fetch = realFetch
+  fs.rmSync(DATA, { recursive: true, force: true })
+})
 
 const today = new Date().toISOString().slice(0, 10)
 

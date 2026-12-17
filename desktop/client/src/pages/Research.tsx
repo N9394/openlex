@@ -14,18 +14,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Markdown from '../components/Markdown'
 import { BookOpen, Check, ChevronDown, ChevronUp, Clock, Copy, FileSearch, FileText, FolderOpen, Lock, MessageSquare, Paperclip, Plus, Send, Sparkles, Square, Trash2, Users, X } from 'lucide-react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { isModelDownError } from '../lib/modelHealth'
 import { useWindowWidth, NARROW_CHAT } from '../lib/viewport'
 import { useWordLink, hubBridge } from '../lib/hub'
 import { useChatCommands } from '../components/ChatCommands'
 import { ModelLabel } from '../components/ModelPicker'
 import i18n from '../i18n'
-import { agentTitle, engine } from '../lib/commands'
+import { agentTitle, commandPrefill, engine, needsArgumentCommand } from '../lib/commands'
 import {
   Activity, Basis, LawSource, ModelUse, WINDOW_WORDS, applyEvent, basedOn, checkLine, basisText, clip, dataLine, duration,
-  endActivity, friendly, judgeLine, mark, permission, sourcesNote, startActivity, stopSentence, summaryLine,
+  endActivity, failActivity, friendly, judgeLine, mark, permission, sourcesNote, startActivity, stopSentence, summaryLine,
 } from '../lib/turn'
-import { Attachment, attachFile, chipDetail, refusal } from '../lib/attach'
+import { healthFromStatus, type ModelHealth } from '../lib/modelHealth'
+import { Attachment, attachFile, attachPicked, chipDetail, refusal } from '../lib/attach'
 import AnalysisCard from '../components/AnalysisCard'
 import BatchCard from '../components/BatchCard'
 import SourceKeyCard from '../components/SourceKeyCard'
@@ -51,6 +53,7 @@ interface Message {
   suggestions?: any[]
   notes?: string[]
   error?: string
+  modelDown?: boolean // the error is "no model answered": show the setup diagnosis + button (F-01)
   stopNote?: string
   tip?: string
   analyses?: any[] // full document analyses (POST /api/analyse), shown as cards
@@ -95,6 +98,16 @@ export default function Research() {
   const location = useLocation()
   const wordLink = useWordLink()
   const hasEngine = !!engine()?.stream
+  // The one model-health object (F-04/F-23): chat errors name the selected
+  // model and its reason from the same source as chip/dialog/Diagnose.
+  const modelHealthRef = useRef<ModelHealth | null>(null)
+  const loadHealth = useCallback(() => { engine()?.call('GET', '/api/status').then((st) => { modelHealthRef.current = healthFromStatus(st) }).catch(() => {}) }, [])
+  useEffect(() => {
+    loadHealth()
+    window.addEventListener('openlex:setup-changed', loadHealth)
+    window.addEventListener('focus', loadHealth)
+    return () => { window.removeEventListener('openlex:setup-changed', loadHealth); window.removeEventListener('focus', loadHealth) }
+  }, [loadHealth])
 
   const [matter, setMatter] = useState<Matter | null>(null)
   const [agents, setAgents] = useState<Agent[]>([])
@@ -136,6 +149,18 @@ export default function Research() {
   const [panelSpec, setPanelSpec] = useState<PanelSpec | null>(null)
   const [panelOn, setPanelOn] = useState(false)
   const [panelSetup, setPanelSetup] = useState(false)
+  useEffect(() => {
+    if (!panelSetup) return
+    // Capture phase like PermissionDialog; if the Cmd-K palette is open
+    // above this dialog, its Escape closes the palette first.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (document.querySelector('[data-testid=palette]')) return
+      e.preventDefault(); e.stopPropagation(); setPanelSetup(false)
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [panelSetup])
   const panelAgents = usePanelAgents()
   const panelRef = useRef<(arg: string) => void>(() => {})
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -176,9 +201,14 @@ export default function Research() {
   const wantSession = useRef<string | null>(null)
   useEffect(() => {
     const st = (location.state as { prefill?: string; command?: string; arg?: string; sessionId?: string } | null) || {}
-    if (st.prefill) setInput(st.prefill)
+    if (st.prefill) { setInput(st.prefill); setTimeout(() => inputRef.current?.focus(), 0) }
     if (st.sessionId) { wantSession.current = st.sessionId; openConversation(st.sessionId) }
-    if (st.command) { const c = st.command; const a = st.arg || ''; setTimeout(() => commandsRef.current?.run(c, a), 0) }
+    if (st.command) {
+      const c = st.command; const a = st.arg || ''
+      // Argument commands (/draft …) fill the composer and wait — never run empty from elsewhere.
+      if (!a.trim() && needsArgumentCommand(c)) { setInput(commandPrefill(c)); setTimeout(() => inputRef.current?.focus(), 0) }
+      else setTimeout(() => commandsRef.current?.run(c, a), 0)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key])
 
@@ -207,7 +237,7 @@ export default function Research() {
       nearBottom.current = true
     } catch (err) {
       if (gen !== loadGen.current) return
-      setMessages([{ id: nextId(), role: 'sys', kind: 'bad', content: friendly(err) }])
+      setMessages([{ id: nextId(), role: 'sys', kind: 'bad', content: friendly(err, modelHealthRef.current) }])
     }
   }, [setMessages])
 
@@ -287,8 +317,12 @@ export default function Research() {
       sys(name === 'diligence'
         ? t('tools.chooseRoom', 'Choose the data room folder (or attach its documents): OpenLex reads them on this computer, then starts the review.')
         : t('tools.chooseDocs', 'Choose the documents to investigate (or a folder, or drop them here): then the investigation starts.'), 'info')
-      ;(name === 'diligence' ? folderRef : fileRef).current?.click()
+      if (name === 'diligence') folderRef.current?.click(); else void attachNative()
       return
+    }
+    if (name === 'draft' && !arg.trim() && !att.length) {
+      setInput('/draft ')
+      return sys(t('tools.draftHint', 'What should I draft? e.g. /draft a non-disclosure agreement between two companies, Austrian law — or attach a document to work on.'), 'info')
     }
     if (name === 'investigate' && !arg.trim()) {
       setInput('/investigate ')
@@ -356,14 +390,25 @@ export default function Research() {
     try {
       return await runRedactionCheck({ ...body, messageName: t('redaction.yourQuestion', 'Your question'), ...(matterId ? { matterId } : {}) }, (review) => new Promise((resolve) => setCheck({ review, resolve })), /^de/i.test(i18n.language || '') ? 'de' : 'en', setScanning)
     } catch (err) {
-      sys(friendly(err), 'bad')
+      sys(friendly(err, modelHealthRef.current), 'bad')
       return null
     }
   }
   const closeCheck = (id: string | null) => { setCheck((c) => { c?.resolve(id); return null }); if (!id) sys(t('redaction.cancelled', 'Nothing was sent.'), 'info') }
+  const navigate = useNavigate()
+  /** A failed send/analysis: the plain-words error, plus — when no model answered — the setup
+   *  diagnosis on the answer itself and a health re-check so the chip stops claiming ready (F-01). */
+  const failLine = (a: Message, raw: unknown) => {
+    a.error = friendly(raw, modelHealthRef.current)
+    if (isModelDownError(raw)) {
+      a.modelDown = true
+      window.dispatchEvent(new CustomEvent('openlex:model-health'))
+    }
+  }
 
   // ── asking ──
   const send = async (raw: string) => {
+    loadHealth() // fresh health, so a down local model is named in errors (F-23)
     const typed = raw.trim()
     if (!typed && !files.length) return
     if (commands.intercept(typed)) return
@@ -411,20 +456,20 @@ export default function Research() {
       const r = await e.stream('/api/chat', body, (ev) => {
         const at = Date.now()
         if (ev.type === 'text') {
-          if (!gotText) patch((a) => { a.act = applyEvent(a.act!, ev, at) })
+          if (!gotText) patch((a) => { a.act = applyEvent(a.act!, ev, at, modelHealthRef.current) })
           gotText = true
           buf += ev.text || ''
           if (!timer) timer = setTimeout(flush, 60)
           return
         }
         flush()
-        patch((a) => { a.act = applyEvent(a.act!, ev, at) })
+        patch((a) => { a.act = applyEvent(a.act!, ev, at, modelHealthRef.current) })
         if (ev.type === 'suggestion') patch((a) => { a.suggestions = [...(a.suggestions || []), ev.suggestion] })
         else if (ev.type === 'warning') patch((a) => { a.notes = [...(a.notes || []), String(ev.message || '')] })
         else if (ev.type === 'strategy') patch((a) => { a.reading = String(ev.text || '') })
         else if (ev.type === 'withheld') patch((a) => { a.notes = [...(a.notes || []), t('chat.withheld', 'Your firm\'s rules held this answer back{{why}}. Do not rely on the text above.', { why: ev.message ? `: ${ev.message}` : '' })] })
-        else if (ev.type === 'skill_suggestion' && ev.name) patch((a) => { a.tip = t('chat.skillTip', 'Your firm\'s instructions “{{title}}” may fit — type /{{name}} followed by your question to use them.', { title: ev.title || ev.name, name: ev.name }) })
-        else if (ev.type === 'error' && !ev.recoverable) { failed = true; patch((a) => { a.error = friendly(ev.message) }) }
+        else if (ev.type === 'skill_suggestion' && ev.name) patch((a) => { a.tip = t('chat.skillTip', 'Your firm\'s instructions “{{title}}” may fit this matter. In the terminal app, type /{{name}} followed by your question to use them.', { title: ev.title || ev.name, name: ev.name }) })
+        else if (ev.type === 'error' && !ev.recoverable) { failed = true; patch((a) => failLine(a, ev.message)) }
         else if (ev.type === 'permission') setPerm(ev)
         else if (ev.type === 'permission_result' && ev.by !== 'lawyer') {
           setPerm((p: any) => { if (p?.id === ev.id) sys(`${permission.settled(ev)}: ${p.summary}`, 'warn'); return p?.id === ev.id ? null : p })
@@ -433,7 +478,7 @@ export default function Research() {
       stopped = !!r?.stopped
     } catch (err) {
       failed = true
-      patch((a) => { a.error = friendly(err) })
+      patch((a) => { failLine(a, err); a.act = failActivity(a.act!) })
     }
     flush()
     patch((a) => {
@@ -457,7 +502,7 @@ export default function Research() {
     try {
       const r = await engine()!.call('POST', '/api/permissions/answer', { id: req.id, decision })
       sys(permission.answered(req, decision, r?.saved), decision === 'deny' ? 'warn' : 'ok')
-    } catch (err) { sys(friendly(err), 'bad') }
+    } catch (err) { sys(friendly(err, modelHealthRef.current), 'bad') }
   }
 
   const deleteConversation = async (c: Conversation) => {
@@ -466,11 +511,34 @@ export default function Research() {
       await engine()!.call('POST', '/api/session/clear', { sessionId: c.id })
       const list = await loadList(matterId)
       if (c.id === sessionId) openConversation(list[0]?.id || null)
-    } catch (err) { sys(friendly(err), 'bad') }
+    } catch (err) { sys(friendly(err, modelHealthRef.current), 'bad') }
   }
 
   // Attach: the engine reads the file on this computer (Word, PDF with text
   // recognition for scans, Excel, e-mail, text) and keeps it for this conversation.
+  const attachNative = async (opts?: { folder?: boolean }) => {
+    if (opts?.folder) { folderRef.current?.click(); return }
+    const pick = (window as any).lexvault?.pickFiles
+    if (!pick) { fileRef.current?.click(); return }
+    const r = await pick({ multiple: true })
+    if (!r?.ok || !r.files?.length) return
+    const arr = r.files as { name: string; data: string; size: number }[]
+    if (arr.length > 10) { sys(t('research.maxFiles', 'You can attach at most 10 files at once.'), 'warn'); return }
+    const sid = sessionId || `app:${matterId || 'quick'}:${Date.now().toString(36)}`
+    if (!sessionId) setSessionId(sid)
+    for (const pf of arr) {
+      const no = refusal({ name: pf.name, size: pf.size })
+      if (no) { sys(no, 'warn'); continue }
+      if (files.some((x) => x.name === pf.name && x.bytes === pf.size)) { sys(t('research.duplicate', '{{name}} is already attached.', { name: pf.name }), 'warn'); continue }
+      setAttaching((n) => [...n, pf.name])
+      try {
+        const a = await attachPicked(pf, { matterId, sessionId: sid })
+        setFiles((prev) => prev.some((x) => x.name === a.name && x.bytes === a.bytes) ? prev : [...prev, a])
+      } catch (err) { sys(`${pf.name}: ${friendly(err)}`, 'bad') }
+      finally { setAttaching((n) => n.filter((x) => x !== pf.name)) }
+    }
+  }
+
   const attach = async (list: FileList | File[] | null) => {
     const picked = Array.from(list || [])
     if (fileRef.current) fileRef.current.value = ''
@@ -489,7 +557,7 @@ export default function Research() {
         done.push(a)
         setFiles((cur) => [...cur.filter((x) => !sameDoc(x, a)), a])
       } catch (err) {
-        sys(`${f.name}: ${friendly(err)}`, 'bad')
+        sys(`${f.name}: ${friendly(err, modelHealthRef.current)}`, 'bad')
       } finally {
         setAttaching((cur) => cur.filter((n) => n !== f.name))
       }
@@ -550,6 +618,7 @@ export default function Research() {
     setNow(t0)
     const patch = (fn: (a: Message) => void) => setMessages((m) => m.map((x) => { if (x.id !== aid) return x; const c = { ...x }; fn(c); return c }))
     let stopped = false
+    let analysesSeen = 0
     try {
       const r = await e.stream('/api/analyse', {
         message, sessionId: sid, interactive: true,
@@ -558,24 +627,36 @@ export default function Research() {
         ...(att.length ? { attachments: att.map((f) => f.id), ...(named ? { focus: named } : {}) } : { files: [named] }),
       }, (ev) => {
         const at = Date.now()
-        patch((a) => { a.act = applyEvent(a.act!, ev, at) })
-        if (ev.type === 'analysis') patch((a) => { a.analyses = [...(a.analyses || []), ev.analysis] })
+        patch((a) => { a.act = applyEvent(a.act!, ev, at, modelHealthRef.current) })
+        if (ev.type === 'analysis') { analysesSeen++; patch((a) => { a.analyses = [...(a.analyses || []), ev.analysis] }) }
         else if (ev.type === 'step' && ev.step === 'plan') patch((a) => { a.reading = ev.plain })
-        else if (ev.type === 'error' && !ev.recoverable) patch((a) => { a.error = friendly(ev.message) })
+        else if (ev.type === 'error' && !ev.recoverable) patch((a) => failLine(a, ev.message))
         else if (ev.type === 'permission') setPerm(ev)
       }, streamId)
       stopped = !!r?.stopped
     } catch (err) {
-      patch((a) => { a.error = friendly(err) })
+      // A thrown stream error must fail the activity too — otherwise the
+      // steps all read done and the summary claims "Done" (F-06).
+      const rawMsg = err instanceof Error ? err.message : String(err)
+      patch((a) => { if (!a.error) a.act = applyEvent(a.act!, { type: 'error', message: rawMsg }, Date.now(), modelHealthRef.current); if (!a.error) failLine(a, err); else a.error = a.error || friendly(err, modelHealthRef.current); a.act = failActivity(a.act!) })
     }
     patch((a) => {
+      // No findings rendered and no error seen ⇒ the run failed quietly:
+      // say so on the same error surface as chat, and fail the activity.
+      if (!stopped && !(a.analyses || []).length && !a.error) {
+        const msg = t('analysis.noFindings', 'The analysis produced no findings — the model gave no usable answer. Nothing was written.')
+        a.act = applyEvent(a.act!, { type: 'error', message: msg }, Date.now(), modelHealthRef.current)
+        a.error = friendly(msg, modelHealthRef.current)
+      }
       a.act = endActivity(a.act!, Date.now(), stopped)
       if (stopped) a.stopNote = stopSentence(a.act)
     })
     setPerm(null)
     setRunning(null)
     loadList(matterId)
-    try { (window as any).lexvault?.notify?.('OpenLex', t('chat.analysisReady', 'The document analysis is ready — click to view.')) } catch { /* optional */ }
+    if (analysesSeen > 0) {
+      try { (window as any).lexvault?.notify?.('OpenLex', t('chat.analysisReady', 'The document analysis is ready — click to view.')) } catch { /* optional */ }
+    }
   }
 
   const copy = async (m: Message) => {
@@ -585,7 +666,7 @@ export default function Research() {
     if (ok) { setCopied(m.id); setTimeout(() => setCopied(null), 2000) }
   }
   const toWord = async (m: Message) => {
-    try { await wordLink.sendToWord(m.content, { source: 'Research' }); setSentToWord(m.id); setTimeout(() => setSentToWord(null), 2000) } catch (err) { sys(friendly(err), 'bad') }
+    try { await wordLink.sendToWord(m.content, { source: 'Research' }); setSentToWord(m.id); setTimeout(() => setSentToWord(null), 2000) } catch (err) { sys(friendly(err, modelHealthRef.current), 'bad') }
   }
 
   const current = conversations.find((c) => c.id === sessionId)
@@ -598,7 +679,7 @@ export default function Research() {
       {/* Conversations of this matter, from every window */}
       <aside className={`${sidebarCollapsed ? 'w-0 border-r-0' : 'w-72 border-r'} border-tobacco flex flex-col transition-[width] duration-200 overflow-hidden bg-deep-brown flex-shrink-0 ${narrowChat ? 'absolute inset-y-0 left-0 z-30 shadow-2xl' : ''}`} aria-hidden={sidebarCollapsed} data-testid="conversation-list">
         <div className="h-[72px] px-4 border-b border-tobacco flex items-center">
-          <button onClick={() => { startNew(); if (narrowChat) setListOpen(false) }} disabled={!!running} className="w-full btn-primary flex items-center justify-center gap-2 !py-2">
+          <button onClick={() => { startNew(); if (narrowChat) setListOpen(false) }} disabled={!!running} className="w-full btn-secondary flex items-center justify-center gap-2 !py-2">
             <Plus size={18} />
             {t('chat.new', 'New conversation')}
           </button>
@@ -681,7 +762,7 @@ export default function Research() {
               <button type="button" onClick={() => (panelOn ? setPanelSetup(true) : panelSpec ? setPanelOn(true) : setPanelSetup(true))} className="px-3 py-1.5 inline-flex items-center gap-1 hover:text-cream" title={t('panel.toggleHint', 'Several agents answer together, debate or review (/team)')}>
                 <Users size={12} /> {panelOn && panelSpec ? clip(`${t('panel.title', 'Panel')}: ${specWords(panelSpec, panelAgents, t)}`, 60) : t('panel.title', 'Panel')}
               </button>
-              {panelOn && <button type="button" onClick={() => setPanelOn(false)} className="pr-2 hover:text-cream" aria-label={t('panel.turnOff', 'Panel off')}><X size={12} /></button>}
+              {panelOn && <button type="button" onClick={() => setPanelOn(false)} className="icon-hit -m-1 hover:text-cream" aria-label={t('panel.turnOff', 'Panel off')}><X size={12} /></button>}
             </span>
           </div>
         </div>
@@ -709,7 +790,7 @@ export default function Research() {
               </p>
               <ul className="space-y-1 text-sm text-parchment">
                 {[matter ? t('chat.example1', 'Summarise the documents of this matter') : t('chat.example1q', 'Which deadlines apply to a commercial lease?'), t('chat.example2', 'Is a two-year non-compete enforceable under Austrian law?')].map((ex) => (
-                  <li key={ex}><button type="button" className="hover:text-accent" onClick={() => { setInput(ex); inputRef.current?.focus() }}>› {ex}</button></li>
+                  <li key={ex}><button type="button" className="inline-flex items-center min-h-6 py-1 px-1 -mx-1 rounded hover:text-accent" onClick={() => { setInput(ex); inputRef.current?.focus() }}>› {ex}</button></li>
                 ))}
               </ul>
             </div>
@@ -737,7 +818,7 @@ export default function Research() {
               )
             }
             return <Answer key={m.id} onPermission={setPerm} m={m} now={now} live={!!running && m === messages[messages.length - 1]} openSteps={!!openSteps[m.id]} toggleSteps={() => setOpenSteps((s) => ({ ...s, [m.id]: !s[m.id] }))}
-              onCopy={() => copy(m)} copied={copied === m.id} onWord={wordLink.connected && m.content ? () => toWord(m) : null} sentToWord={sentToWord === m.id} onStop={stop} matterId={matterId} />
+              onCopy={() => copy(m)} copied={copied === m.id} onWord={wordLink.connected && m.content ? () => toWord(m) : null} sentToWord={sentToWord === m.id} onStop={stop} matterId={matterId} onSetup={() => navigate('/setup')} />
           })}
           </div>
         </div>
@@ -752,7 +833,7 @@ export default function Research() {
                   <span key={f.id} className="flex items-center gap-2 px-3 py-1 bg-tobacco/30 border border-tobacco rounded-button text-xs text-parchment" title={f.strategy?.text || ''}>
                     <Paperclip size={12} className="text-antique" /> {f.name}
                     {chipDetail(f) && <span className="text-antique">· {chipDetail(f)}</span>}
-                    <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x.id !== f.id))} className="text-antique hover:text-cream" aria-label={t('research.removeFile', 'Remove file')}><X size={12} /></button>
+                    <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x.id !== f.id))} className="icon-hit -my-1 text-antique hover:text-cream" aria-label={t('research.removeFile', 'Remove file')}><X size={12} /></button>
                   </span>
                 ))}
                 {attaching.map((n) => (
@@ -778,7 +859,7 @@ export default function Research() {
                 </button>
               ) : convDocs.map((d) => (
                 <span key={d.id} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-tobacco/60">{d.name}
-                  <button type="button" onClick={() => setConvDocs((cur) => cur.filter((x) => x.id !== d.id))} aria-label={t('research.removeFile', 'Remove file')} className="p-1 -m-0.5 hover:text-cream"><X size={11} /></button>
+                  <button type="button" onClick={() => setConvDocs((cur) => cur.filter((x) => x.id !== d.id))} aria-label={t('research.removeFile', 'Remove file')} className="icon-hit -m-1 hover:text-cream"><X size={11} /></button>
                 </span>
               ))}
             </div>
@@ -789,7 +870,7 @@ export default function Research() {
           <div className="flex gap-3 items-end">
             <input ref={fileRef} type="file" multiple accept=".docx,.pdf,.xlsx,.eml,.txt,.md,.csv,.json,.xml,.html,.rtf" className="hidden" onChange={(e) => attach(e.target.files)} data-testid="attach-input" />
             <input ref={folderRef} type="file" multiple className="hidden" onChange={(e) => attach(e.target.files ? Array.from(e.target.files).filter((f) => !refusal(f)) : null)} {...({ webkitdirectory: '', directory: '' } as any)} />
-            <button type="button" onClick={() => fileRef.current?.click()} disabled={!!running} className="text-antique hover:text-cream transition-colors p-1.5 mb-1.5" aria-label={t('research.attachFile', 'Attach documents (Word, PDF, Excel, e-mail, text) — or drop them here')} title={t('research.attachFile', 'Attach documents (Word, PDF, Excel, e-mail, text) — or drop them here')}>
+            <button type="button" onClick={() => { void attachNative() }} disabled={!!running} className="text-antique hover:text-cream transition-colors p-1.5 mb-1.5" aria-label={t('research.attachFile', 'Attach documents (Word, PDF, Excel, e-mail, text) — or drop them here')} title={t('research.attachFile', 'Attach documents (Word, PDF, Excel, e-mail, text) — or drop them here')}>
               <Paperclip size={18} />
             </button>
             <button type="button" onClick={() => folderRef.current?.click()} disabled={!!running} className="text-antique hover:text-cream transition-colors p-1.5 mb-1.5" aria-label={t('research.attachFolder', 'Attach a folder (every document in it)')} title={t('research.attachFolder', 'Attach a folder (every document in it)')}>
@@ -831,7 +912,7 @@ export default function Research() {
             <div role="dialog" aria-modal="true" aria-label={t('panel.setupTitle', 'Panel: agents working together')} className="relative w-full max-w-xl rounded-card border border-tobacco bg-deep-brown shadow-2xl animate-fade-in">
               <div className="flex items-center justify-between px-4 py-3 border-b border-tobacco">
                 <h2 className="font-serif text-lg text-parchment">{t('panel.setupTitle', 'Panel: agents working together')}</h2>
-                <button type="button" onClick={() => setPanelSetup(false)} className="text-antique hover:text-cream" aria-label={t('common.close', 'Close')}><X size={18} /></button>
+                <button type="button" onClick={() => setPanelSetup(false)} className="dialog-close" aria-label={t('common.close', 'Close')}><X size={18} /></button>
               </div>
               <div className="max-h-[72vh] overflow-y-auto p-4">
                 <PanelSetup initial={panelSpec} onCancel={() => setPanelSetup(false)} onUse={(spec) => { setPanelSpec(spec); setPanelOn(true); setPanelSetup(false); sys(t('panel.on', 'Panel on ({{what}}). Type your question; /team off ends it.', { what: specWords(spec, panelAgents, t) }), 'ok'); inputRef.current?.focus() }} />
@@ -849,9 +930,9 @@ export default function Research() {
 
 // ── one answer ─────────────────────────────────────────────────────────────
 
-function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, sentToWord, onStop, matterId = null, onPermission }: {
+function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, sentToWord, onStop, matterId = null, onPermission, onSetup }: {
   m: Message; now: number; live: boolean; matterId?: string | null; openSteps: boolean; toggleSteps: () => void; onPermission?: (ev: any) => void
-  onCopy: () => void; copied: boolean; onWord: (() => void) | null; sentToWord: boolean; onStop: () => void
+  onCopy: () => void; copied: boolean; onWord: (() => void) | null; sentToWord: boolean; onStop: () => void; onSetup?: () => void
 }) {
   const { t } = useTranslation()
   const act = m.act
@@ -928,7 +1009,7 @@ function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, 
           {!running && act && !m.stored && (
             <div className="text-xs text-antique">
               <button type="button" onClick={toggleSteps} className="inline-flex items-center gap-1 py-1 hover:text-cream" aria-expanded={openSteps}>
-                {summaryLine(act)} {openSteps ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                {summaryLine(act, m.analyses || m.analysisIds ? (m.analyses?.length || 0) + (m.analysisIds?.length || 0) : undefined)} {openSteps ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
               </button>
               {openSteps && (
                 <ol className="mt-1 ml-1 space-y-0.5">
@@ -966,7 +1047,17 @@ function Answer({ m, now, live, openSteps, toggleSteps, onCopy, copied, onWord, 
               {(act.judge.notes || []).map((n, i) => <div key={i}>! {t('chat.judgeNote', 'Second pass')}: {n}</div>)}
             </div>
           )}
-          {m.error && <div className="text-sm text-red-400">✗ {m.error}</div>}
+          {m.error && (
+            <div className="text-sm text-red-400">
+              ✗ {m.error}
+              {m.modelDown && onSetup && (
+                <span className="block mt-1 text-parchment">
+                  {t('chat.modelDownWhy', 'The AI is not ready: no model on this computer answered, and no other service is set up to answer instead. Set the AI up now, then try again.')}{' '}
+                  <button type="button" className="btn-primary !py-1 text-sm" onClick={onSetup}>{t('chat.setupNow', 'Set it up now')}</button>
+                </span>
+              )}
+            </div>
+          )}
           {m.stopNote ? <div className="text-xs text-antique">{m.stopNote}</div> : m.stored && act?.stopped ? <div className="text-xs text-antique">{t('chat.wasStopped', '(stopped)')}</div> : null}
           {m.tip && <div className="text-xs text-antique">{m.tip}</div>}
         </div>

@@ -201,7 +201,7 @@ Every deny, warn and flag is written to the audit log (decision point, hook numb
 
 ## `permissions`: what the agent may do without asking
 
-Before the agent runs any tool, OpenLex decides whether it may: right away, only after the lawyer says yes, or never. Reading is free; anything that writes, runs, sends data out or uses a connector asks first.
+Before the agent runs any tool, OpenLex decides whether it may: right away, only after the lawyer says yes, or never. Reading is free; anything that writes, runs, sends data out or uses a connector asks first — with two built-in exceptions, both visible in the defaults table below and both changeable with `ask`/`deny` rules: `analyse_document` is allowed and writes only its own report files into the matter folder, and `remember` is allowed and writes only the agent's own memory folder.
 
 ```json
 "permissions": {
@@ -230,7 +230,7 @@ Both layers are read separately: a user's own `allow` never removes a firm `deny
 | File tools (`write_file`, `append_file`, `read_file`, `list_directory`, `rename_file`, `delete_file`, `export_document`, …) | Path inside the working folder or workspace; `*` stays inside a folder, `**` crosses folders. A path starting with `~/` or `/` (or `C:\`) is a full path: `~/Clients/Alpine/**` covers that folder and everything in it | `write_file:Acme/**`, `write_file:~/Clients/Alpine/**` |
 | Any tool | `*` as the tool name with a full path forbids or allows every file tool there | `*:~/Clients/Alpine/**` |
 | Web tools (`web_fetch`, `web_save`, `download_to_matter`) | Host; `*.europa.eu` includes `europa.eu` | `web_fetch:*.europa.eu` |
-| `run_bash` | The command; `git *` also covers a bare `git` | `run_bash:git *` |
+| `run_bash` | The command as argv: tokens match one to one (`*` inside a token globs that token), a trailing `*` covers the remaining tokens (zero or more). A command pattern never matches a command the runner's parse layer refuses — shell syntax (`git status; rm …`, pipes), `git -c …` and other code-running git options, non-read-only git subcommands (`git push`), or a program outside the runner's allowlist (a whole-tool `run_bash` or `run_bash:*` rule is as written). The parse gate applies to `allow`, `ask` and `deny` alike: a deny pattern for a refused command does not fire — the call is asked instead, and the runner still refuses it, so nothing runs. Path containment and program presence are checked by the runner at execution | `run_bash:git *`, `run_bash:ls -la *` |
 | `search_sources` | Source names, comma-separated | `search_sources:beck,juris` |
 | `search_law_sources`, `get_law_source` | Law-source ids, comma-separated | `search_law_sources:ansvar` |
 | Connector tools | `mcp:server:tool`; `mcp:*` is every connector | `mcp:dms:*` |
@@ -239,13 +239,18 @@ Both layers are read separately: a user's own `allow` never removes a firm `deny
 
 | Default | Tools | Why |
 |---|---|---|
-| allow | `get_document_map`, `get_range_text`, `get_clause_analysis`, `remember`, `recall`, `risk_scorecard`, `run_playbook` | Reading the open document and the agent's own notes. |
+| allow | `get_document_map`, `get_range_text`, `get_clause_analysis`, `recall`, `risk_scorecard`, `run_playbook` | Reading the open document and the agent's own notes. |
+| ask | `remember` | Saves a fact to the agent's own memory folder (the lawyer's notes). Asked first; "Always allow" saves a `remember` rule. |
+| allow | `analyse_document` | Reads the document and writes only its own report files into the matter folder (earlier versions are kept) — a writing tool that is not asked first. Its law lookups follow the data policy. |
+| allow | `read_attachment` | Reads a file the lawyer attached in the chat (chosen by the lawyer) on this computer; where that text may go is the data policy's call. |
 | allow | `propose_suggestions` | Each proposed change is a card the lawyer accepts or rejects. |
 | allow | `search_law`, `get_law_section`, `search_ris`, `search_eurlex`, `get_eu_law` | The law: local packs and the official sources, read-only. Their web access still follows the data policy. |
 | allow | `search_firm_library`, `find_clause` | The firm's own knowledge, indexed on this computer. |
 | allow | `read_file`, `list_directory`, `search_local_files`, `search_docs` | Reading the working folder or the workspace (never outside them). |
 | allow | `get_tool_schemas`, `tool_picker`, `compress_context`, `delegate_task` | Housekeeping. `delegate_task` is a fresh model call without tools. |
 | allow / ask | `search_law_sources`, `get_law_source` | Allowed for the official law sources; asked when a paid gateway (Ansvar) would be used. |
+| allow | `law_sources_status`, `request_law_source_key` | See which law sources are connected; ask the lawyer to type a key into a secure field. |
+| ask | `enable_law_source` | Switching a law source on. |
 | allow / ask | `search_sources` | Allowed when every source searched is on this computer or the firm network; asked when the query goes outside. |
 | ask | `write_file`, `append_file`, `rename_file`, `export_document` | Writes or renames a file. |
 | ask, every time | `delete_file` | Deletes a file (a copy is kept in the workspace history). No `allow` rule, `--allow` or `--yes` skips this question, and "Always allow" is not offered. |

@@ -81,7 +81,7 @@ test('local-only policy blocks a cloud provider before any request leaves', asyn
   settings.update({ provider: 'openai', overrides: { baseUrl: `${base}/v1`, model: 'gpt-test' } })
   settings.update({ active: 'openai' })
   const before = seen.length
-  await assert.rejects(llm.chat([{ role: 'user', content: 'secret client facts' }]), (e) => e.code === 'POLICY_BLOCKED')
+  await assert.rejects(policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'secret client facts' }])), (e) => e.code === 'POLICY_BLOCKED')
   assert.strictEqual(seen.length, before, 'no request may reach the provider')
   const last = auditLines().pop()
   assert.strictEqual(last.decision, 'blocked')
@@ -90,12 +90,12 @@ test('local-only policy blocks a cloud provider before any request leaves', asyn
 
 test('allow-list permits; OpenAI body is portable and authenticated', async () => {
   policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
-  const out = await llm.chat([
+  const out = await policy.withMatter(null, () => llm.chat([
     { role: 'system', content: 'You are a lawyer.' },
     { role: 'user', content: 'Q' },
     { role: 'tool', content: '{"hits":1}' },
     { role: 'system', content: 'Now write.' },
-  ], { maxTokens: 50 })
+  ], { maxTokens: 50 }))
   assert.strictEqual(out, 'openai-ok')
   const req = seen[seen.length - 1]
   assert.strictEqual(req.headers.authorization, 'Bearer sk-test-openai')
@@ -110,18 +110,21 @@ test('allow-list permits; OpenAI body is portable and authenticated', async () =
 
 test('streaming with reasoning callbacks + chatStream iterator', async () => {
   const pieces = []
-  const r = await llm.chatWithReasoning([{ role: 'user', content: 'hi' }], { onContent: (t) => pieces.push(t) })
+  const r = await policy.withMatter(null, () => llm.chatWithReasoning([{ role: 'user', content: 'hi' }], { onContent: (t) => pieces.push(t) }))
   assert.strictEqual(r.content, 'Hello')
   assert.deepStrictEqual(pieces, ['Hel', 'lo'])
-  const chunks = []
-  for await (const c of llm.chatStream([{ role: 'user', content: 'hi' }])) chunks.push(c)
+  const chunks = await policy.withMatter(null, async () => {
+    const cs = []
+    for await (const c of llm.chatStream([{ role: 'user', content: 'hi' }])) cs.push(c)
+    return cs
+  })
   assert.strictEqual(chunks.join(''), 'Hello')
 })
 
 test('models that reject temperature get one retry without it', async () => {
   rejectTemperature = true
   try {
-    assert.strictEqual(await llm.chat([{ role: 'user', content: 'x' }], { temperature: 0 }), 'openai-ok')
+    assert.strictEqual(await policy.withMatter(null, () => llm.chat([{ role: 'user', content: 'x' }], { temperature: 0 })), 'openai-ok')
     assert.ok(!('temperature' in seen[seen.length - 1].body))
   } finally { rejectTemperature = false }
 })
@@ -137,13 +140,13 @@ test('Anthropic: system param, x-api-key, text deltas', async () => {
   policy.setRule(null, { mode: 'allow-list', providers: ['anthropic'] })
   settings.update({ provider: 'anthropic', overrides: { baseUrl: base, model: 'claude-test' } })
   settings.update({ active: 'anthropic' })
-  assert.strictEqual(await llm.chat([{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }]), 'anthropic-ok')
+  assert.strictEqual(await policy.withMatter(null, () => llm.chat([{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }])), 'anthropic-ok')
   const req = seen[seen.length - 1]
   assert.strictEqual(req.headers['x-api-key'], 'sk-test-anthropic')
   assert.ok(req.headers['anthropic-version'])
   assert.strictEqual(req.body.system, 'S')
   assert.deepStrictEqual(req.body.messages, [{ role: 'user', content: 'U' }])
-  const r = await llm.chatWithReasoning([{ role: 'user', content: 'hi' }])
+  const r = await policy.withMatter(null, () => llm.chatWithReasoning([{ role: 'user', content: 'hi' }]))
   assert.strictEqual(r.content, 'Claude')
 })
 

@@ -12,15 +12,36 @@
  * The monthly cap (in euros) comes from openlex.json → "spending":
  *   { "cap": 50, "warnAt": 0.8 }
  * set by the lawyer here, or by the firm in its openlex.json (with
- * "lock": ["spending"] the lawyer cannot change it). At warnAt (80 %) the
+ * "lock": ["spending"] the lawyer cannot change it; when the firm file
+ * cannot be read at all, check() fails closed instead of passing
+ * unlimited). At warnAt (80 %) the
  * windows show a notice; at 100 % cloud calls stop with a plain message
  * (code SPEND_CAP) and the routing moves on to the AI on this computer
  * when it is a fallback.
  *
- *   record({ provider, model, matterId, usage, inChars, outChars })  → cost (EUR)
- *   check(provider)   throws SPEND_CAP when the cap is reached
- *   status()          → { month, total, cap, ratio, level, byModel, byMatter, ... }
+ *   record({ provider, model, matterId, usage, inChars, outChars, reservation? })  → cost (EUR)
+ *   check(provider)   peek: throws SPEND_CAP when the cap is reached (never reserves)
+ *   reserve(provider, { inChars, maxTokens })  → hold { amount, settle(), release() }
+ *   estimate(provider, { inChars, maxTokens }) → the reserve upper bound in EUR
+ *   status()          → { month, total, reserved, cap, ratio, level, firmUnreadable, byModel, byMatter, ... }
+ *                       (level 'error' + firmUnreadable when the firm layer cannot be read)
  *   setCap(eur|null)
+ *
+ * Reserve-before-call: llm.js reserves an upper-bound estimate before a
+ * cloud call is sent (input: request chars x 1 token per char — no
+ * tokenizer emits more tokens than there are characters; output: the
+ * call's maxTokens), priced via priceFor. The hold counts toward the cap
+ * for every other caller until record() settles it with the actual cost
+ * (or release() drops it on failure/abort). With token-priced usage at or
+ * under the estimate, the month tally therefore stays within cap + the
+ * largest single reserve: a call is admitted only while the effective
+ * total (recorded + holds) is below the cap, and settling swaps a hold of
+ * at most the estimate for an actual of at most the estimate. NOT covered:
+ * providers that report their own cost (usage.cost, e.g. OpenRouter) —
+ * settle still applies the reported figure, which can exceed the reserve
+ * by the excess; likewise provider-side input the message chars do not
+ * count (tool definitions, redaction placeholders that expand the text
+ * after reserving) or completion tokens beyond maxTokens (reasoning).
  */
 
 const fs = require('fs')
@@ -83,13 +104,20 @@ function priceFor(provider, model) {
 
 const toEur = (amount, currency, rate) => (String(currency || 'EUR').toUpperCase() === 'USD' ? amount * rate : amount)
 
-/** Token counts from any provider's usage object, or null. */
+/**
+ * Token counts from any provider's usage object, or null. Cache reads /
+ * writes are surfaced separately (providers name them differently) so the
+ * meter can show what prompt caching saved; they never enter the cost
+ * math, which stays priced on plain in/out tokens.
+ */
 function tokens(usage) {
   if (!usage || typeof usage !== 'object') return null
   const inT = usage.prompt_tokens ?? usage.input_tokens ?? usage.inputTokens ?? usage.promptTokenCount
   const outT = usage.completion_tokens ?? usage.output_tokens ?? usage.outputTokens ?? usage.candidatesTokenCount
   if (inT == null && outT == null) return null
-  return { in: Number(inT) || 0, out: Number(outT) || 0 }
+  const cacheRead = usage.cache_read_input_tokens ?? usage.cacheReadInputTokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.cached_tokens ?? 0
+  const cacheWrite = usage.cache_creation_input_tokens ?? usage.cacheWriteInputTokens ?? 0
+  return { in: Number(inT) || 0, out: Number(outT) || 0, cacheRead: Number(cacheRead) || 0, cacheWrite: Number(cacheWrite) || 0 }
 }
 
 function load(m = month()) {
@@ -105,9 +133,19 @@ function save(data) {
 }
 
 const totalOf = (data) => round2(Object.values(data.byModel).reduce((n, x) => n + (x.cost || 0), 0))
+const rawTotalOf = (data) => Object.values(data.byModel).reduce((n, x) => n + (x.cost || 0), 0)
+const round6 = (n) => Math.round(n * 1e6) / 1e6
 
-/** Add one cloud call. Returns its cost in euros. */
-function record({ provider, model = null, matterId = null, usage = null, inChars = 0, outChars = 0, local = false, at = new Date() } = {}) {
+// Holds taken by reserve() and not yet settled/released (in this process).
+// A hold counts toward the cap for every other caller — peek, reserve and
+// status — until record() settles it or release() drops it.
+const outstanding = new Set()
+const outstandingTotal = () => round6([...outstanding].reduce((n, h) => n + (h.amount || 0), 0))
+const effectiveTotal = () => round6(rawTotalOf(load()) + outstandingTotal())
+
+/** Add one cloud call. Returns its cost in euros. Settles `reservation` when given. */
+function record({ provider, model = null, matterId = null, usage = null, inChars = 0, outChars = 0, local = false, at = new Date(), reservation = null } = {}) {
+  if (reservation && typeof reservation.settle === 'function') reservation.settle()
   if (local || !provider) return 0
   const t = tokens(usage)
   const counted = t || { in: Math.ceil((inChars || 0) / 4), out: Math.ceil((outChars || 0) / 4) }
@@ -122,10 +160,12 @@ function record({ provider, model = null, matterId = null, usage = null, inChars
   }
   const data = load(month(at))
   const key = `${provider}|${model || ''}`
-  const row = data.byModel[key] || { provider, model, calls: 0, inTokens: 0, outTokens: 0, cost: 0, estimatedTokens: false, priceKnown: true, reported: false }
+  const row = data.byModel[key] || { provider, model, calls: 0, inTokens: 0, outTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 0, estimatedTokens: false, priceKnown: true, reported: false }
   row.calls++
   row.inTokens += counted.in
   row.outTokens += counted.out
+  row.cacheReadTokens = (row.cacheReadTokens || 0) + (t ? t.cacheRead : 0)
+  row.cacheWriteTokens = (row.cacheWriteTokens || 0) + (t ? t.cacheWrite : 0)
   row.cost = Math.round((row.cost + cost) * 1e6) / 1e6
   if (!t) row.estimatedTokens = true
   if (!price.known && !reported) row.priceKnown = false
@@ -140,20 +180,26 @@ function record({ provider, model = null, matterId = null, usage = null, inChars
 function settings() {
   let cfg = {}
   let locked = false
+  let firmUnreadable = false
   try {
-    const h = require('./harness').load()
+    const harness = require('./harness')
+    const h = harness.load()
     cfg = h.spending || {}
     locked = (h.locked || []).includes('spending')
+    // The firm layer's parse error (not a legitimate lock): the cap and
+    // its lock state are unknown, so check() must fail closed. An absent
+    // firm file has error=null and does not count.
+    firmUnreadable = !!harness.layers().firm.error
   } catch { cfg = {} }
   const cap = typeof cfg.cap === 'number' && cfg.cap > 0 ? cfg.cap : null
   const warnAt = typeof cfg.warnAt === 'number' && cfg.warnAt > 0 && cfg.warnAt < 1 ? cfg.warnAt : 0.8
-  return { cap, warnAt, locked }
+  return { cap, warnAt, locked, firmUnreadable }
 }
 
 /** This month in numbers, for the meter and its details. */
 function status() {
   const data = load()
-  const { cap, warnAt, locked } = settings()
+  const { cap, warnAt, locked, firmUnreadable } = settings()
   const total = totalOf(data)
   const ratio = cap ? total / cap : 0
   const table = prices()
@@ -161,28 +207,93 @@ function status() {
     month: data.month,
     currency: 'EUR',
     total,
+    reserved: round2(outstandingTotal()),
     cap,
     warnAt,
     locked,
+    // Item59: an unreadable firm layer means the cap is UNKNOWN, so the
+    // meter must not say ok/unlimited while check() fails closed.
+    firmUnreadable,
     ratio: round2(ratio),
-    level: cap && ratio >= 1 ? 'stop' : cap && ratio >= warnAt ? 'warn' : 'ok',
+    level: firmUnreadable ? 'error' : cap && ratio >= 1 ? 'stop' : cap && ratio >= warnAt ? 'warn' : 'ok',
     byModel: Object.values(data.byModel).map((x) => ({ ...x, cost: round2(x.cost) })).sort((a, b) => b.cost - a.cost),
     byMatter: Object.entries(data.byMatter).map(([matterId, cost]) => ({ matterId: matterId || null, cost: round2(cost) })).sort((a, b) => b.cost - a.cost),
     estimates: { note: table.note, usdToEur: table.usdToEur, asOf: table.usdToEurAsOf, custom: table.custom },
   }
 }
 
-/** Before a cloud call: stop when this month's cap is reached. */
+function capError(cap, total) {
+  const e = new Error(`This month's limit for online AI (€${cap.toFixed(2)}) is reached: €${total.toFixed(2)} so far. Use the AI on this computer (/model local), or raise the limit.`)
+  e.code = 'SPEND_CAP'
+  return e
+}
+
+/** Peek before a cloud call: stop when this month's cap is reached. Never reserves. */
 function check(provider) {
   if (!provider || provider.local) return
-  const { cap } = settings()
-  if (!cap) return
-  const total = totalOf(load())
-  if (total >= cap) {
-    const e = new Error(`This month's limit for online AI (€${cap.toFixed(2)}) is reached: €${total.toFixed(2)} so far. Use the AI on this computer (/model local), or raise the limit.`)
+  const { cap, firmUnreadable } = settings()
+  if (firmUnreadable) {
+    // Fail closed (item 47): with the firm layer unreadable the firm cap
+    // and its lock are unknown, so an unlimited pass would silently drop
+    // the firm's limit. Coded SPEND_CAP so callers route to the local AI
+    // exactly as for a reached cap; the message names the real cause.
+    const e = new Error('The firm\'s configuration (openlex.json) cannot be read, so the monthly limit for online AI cannot be checked. Fix the firm configuration file, or use the AI on this computer (/model local).')
     e.code = 'SPEND_CAP'
     throw e
   }
+  if (!cap) return
+  const total = effectiveTotal()
+  if (total >= cap) throw capError(cap, total)
+}
+
+const providerParts = (provider, o = {}) => ({
+  id: typeof provider === 'string' ? provider : provider?.id || null,
+  local: !!provider && typeof provider === 'object' && !!provider.local,
+  model: o.model ?? (typeof provider === 'object' && provider ? provider.model : null) ?? null,
+})
+
+/**
+ * The reserve upper bound in euros for one call: input tokens at most the
+ * request char count (1 token per char), output tokens at most the call's
+ * maxTokens, priced via priceFor. Local calls cost nothing.
+ */
+function estimate(provider, { inChars = 0, maxTokens = 0, model } = {}) {
+  const p = providerParts(provider, { model })
+  if (!p.id || p.local) return 0
+  const price = priceFor(p.id, p.model)
+  const inTok = Math.max(0, Number(inChars) || 0)
+  const outTok = Math.max(0, Number(maxTokens) || 0)
+  return round6(toEur((inTok * price.in + outTok * price.out) / 1e6, price.currency, price.usdToEur))
+}
+
+/**
+ * Hold the estimated cost of one cloud call against the cap BEFORE it is
+ * sent. Returns a handle: record() settles it with the actual cost,
+ * release() drops it when the call never lands (failure, abort). Throws
+ * SPEND_CAP when the effective total (recorded + outstanding holds)
+ * already reaches the cap. With no cap — or for the local AI — the handle
+ * carries the estimate but holds nothing and never throws.
+ */
+function reserve(provider, opts = {}) {
+  const amount = estimate(provider, opts)
+  const p = providerParts(provider, opts)
+  let done = false
+  const finish = () => { if (!done) { done = true; outstanding.delete(handle) } }
+  const handle = { amount, settle: finish, release: finish }
+  if (!p.id || p.local) return handle
+  const { cap, firmUnreadable } = settings()
+  if (firmUnreadable) {
+    // Fail closed (item 47): with the firm layer unreadable the firm cap
+    // and its lock are unknown, so reserve must refuse like check().
+    const e = new Error('The firm\'s configuration (openlex.json) cannot be read, so the monthly limit for online AI cannot be checked. Fix the firm configuration file, or use the AI on this computer (/model local).')
+    e.code = 'SPEND_CAP'
+    throw e
+  }
+  if (!cap) return handle
+  const total = effectiveTotal()
+  if (total >= cap) throw capError(cap, total)
+  outstanding.add(handle)
+  return handle
 }
 
 /** The lawyer's own cap (euros; null removes it). Refused when the firm locked it. */
@@ -197,4 +308,4 @@ function setCap(cap) {
   return status()
 }
 
-module.exports = { record, check, status, setCap, priceFor, tokens, month, DIR }
+module.exports = { record, check, reserve, estimate, status, setCap, priceFor, tokens, month, DIR }

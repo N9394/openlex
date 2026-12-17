@@ -6,12 +6,11 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --test test/markdown.test.mjs",
+    "test": "node --test test/markdown.test.mjs test/palette.test.mjs test/model-health.test.mjs test/command-health.test.mjs test/analyse-honest.test.mjs test/turn.test.mjs",
     "lint": "eslint . --ext ts,tsx"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.17.0",
-    "clsx": "^2.1.0",
     "i18next": "^26.0.8",
     "i18next-browser-languagedetector": "^8.2.1",
     "lucide-react": "^0.312.0",
@@ -27,6 +26,7 @@
     "@types/react-dom": "^18.2.18",
     "@vitejs/plugin-react": "^4.2.1",
     "autoprefixer": "^10.4.17",
+    "playwright-core": "^1.61.1",
     "postcss": "^8.4.33",
     "tailwindcss": "^3.4.1",
     "typescript": "^5.3.3",

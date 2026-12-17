@@ -306,6 +306,7 @@ function auditFor(matterId) {
     let e
     try { e = JSON.parse(line) } catch { continue }
     if (!e || e.matter !== matterId) continue
+    if (e.preSend) continue // llm.js pre-send gate line; the outcome line counts the request
     const d = String(e.ts || '').slice(0, 10)
     const who = e.provider === 'web' ? `web (${e.model || 'site'})` : e.provider === 'local' ? 'the local AI' : e.provider
     const k = `${d}|${who}|${e.decision}`
@@ -522,6 +523,7 @@ const ROUTES = new Set(['/api/matters/overview', '/api/matters/recall', '/api/ma
 /**
  * GET  /api/matters/overview?id=[&format=text|md]
  * GET  /api/matters/recall?id=&q=[&limit=][&summary=1][&format=text]
+ *      (summary=1 runs the model — server.js gates it to pane/hub-token callers)
  * POST /api/matters/overview/export { id, format: docx|pdf|md }
  * → { status, json } or null when the path is not one of these.
  */

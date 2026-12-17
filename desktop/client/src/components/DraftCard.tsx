@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Markdown from './Markdown'
 import { useTranslation } from 'react-i18next'
-import { History, Lightbulb, ListChecks, Scale, Undo2, Wand2 } from 'lucide-react'
+import { FolderOpen, History, Lightbulb, ListChecks, Scale, Undo2, Wand2 } from 'lucide-react'
 import { engine } from '../lib/commands'
 import { clip, friendly } from '../lib/turn'
 import ExportButtons from './ExportButtons'
@@ -55,6 +55,9 @@ export default function DraftCard({ id }: { id: string }) {
   if (!d) return error ? <div className="text-xs text-antique">{t('tools.gone', 'The result could not be opened')}: {error}</div> : <div className="text-xs text-antique">{t('draft.writing', 'Loading the draft…')}</div>
   const v = current(d)
   const dirty = text !== v.text
+  // Where this draft belongs: its matter's folder, or the visible Quick drafts folder (no matter).
+  const destFolder: string = d.dest?.folder || (d.matterId ? '' : 'Quick drafts')
+  const openFolder = () => { engine()?.call('POST', '/api/workspace/reveal', { path: d.dest?.path || d.dest?.folder || destFolder }).catch(() => {}) }
 
   const revise = async () => {
     if (!instruction.trim()) return
@@ -84,6 +87,10 @@ export default function DraftCard({ id }: { id: string }) {
           <div className="text-xs text-antique">{t('draft.version', 'Version {{n}}', { n: v.n })}{v.note ? ` · ${v.note}` : ''}{d.sources?.length ? ` · ${t('draft.from', 'using {{names}}', { names: d.sources.map((s: any) => s.name).join(', ') })}` : ''}</div>
         </div>
         <button type="button" onClick={() => setPanel(panel === 'versions' ? null : 'versions')} className="btn-secondary !px-2.5 !py-1 text-xs inline-flex items-center gap-1 shrink-0"><History size={12} /> {t('draft.versions', 'Versions')} ({d.versions.length})</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-antique" data-testid="draft-destination">
+        <span>{d.matterId ? t('draft.storedMatter', 'Stored in this matter') : t('draft.quickDraft', 'Quick draft')}{destFolder ? ` · ${destFolder}` : ''}</span>
+        <button type="button" onClick={openFolder} className="underline hover:text-cream inline-flex items-center gap-1" data-testid="draft-open-folder"><FolderOpen size={11} /> {t('draft.openFolder', 'Open folder')}</button>
       </div>
 
       {panel === 'versions' && (
@@ -123,7 +130,7 @@ export default function DraftCard({ id }: { id: string }) {
         <div className="text-xs text-antique">{passage ? <>{t('draft.passage', 'Working on the selected passage')}: <span className="text-parchment italic">“{clip(passage, 120)}”</span> <button type="button" className="underline" onClick={() => setPassage('')}>{t('draft.wholeInstead', 'use the whole draft')}</button></> : t('draft.whole', 'Working on the whole draft — select a passage above to work on just that.')}</div>
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); revise() }}>
           <input value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder={t('draft.instruction', 'What to change, e.g. "make the notice period three months"')} className="input flex-1 !py-1.5 text-sm" data-testid="draft-instruction" />
-          <button type="submit" disabled={!!busy || !instruction.trim() || dirty} className="btn-primary !px-3 !py-1.5 text-xs inline-flex items-center gap-1"><Wand2 size={13} /> {busy === 'revise' ? '…' : t('draft.change', 'Change')}</button>
+          <button type="submit" disabled={!!busy || !instruction.trim() || dirty} className="btn-secondary !px-3 !py-1.5 text-xs inline-flex items-center gap-1"><Wand2 size={13} /> {busy === 'revise' ? '…' : t('draft.change', 'Change')}</button>
         </form>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={!!busy || dirty} onClick={suggest} className="btn-secondary !px-3 !py-1.5 text-xs inline-flex items-center gap-1"><Lightbulb size={13} /> {busy === 'ideas' ? '…' : t('draft.ideas', 'Ideas to improve it')}</button>
@@ -170,7 +177,7 @@ export default function DraftCard({ id }: { id: string }) {
                   <input value={fills[x.value] || ''} onChange={(e) => setFills((f) => ({ ...f, [x.value]: e.target.value }))} className="input flex-1 !py-1 text-xs" placeholder={x.placeholder ? '' : `[${x.name.toUpperCase()}]`} />
                 </label>
               ))}
-              <button type="button" disabled={!!busy || !Object.values(fills).some((x) => x.trim())} onClick={fillIn} className="btn-primary !px-3 !py-1 text-xs">{t('draft.fillIn', 'Fill in')}</button>
+              <button type="button" disabled={!!busy || !Object.values(fills).some((x) => x.trim())} onClick={fillIn} className="btn-secondary !px-3 !py-1 text-xs">{t('draft.fillIn', 'Fill in')}</button>
             </>
           )}
         </div>

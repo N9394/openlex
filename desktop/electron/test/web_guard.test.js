@@ -21,7 +21,13 @@ test('the window may request only local addresses', () => {
 
 test('only http(s) and mailto open in the browser', () => {
   for (const u of ['https://eur-lex.europa.eu/x', 'http://example.com', 'mailto:office@example.com']) assert.strictEqual(g.externalUrlAllowed(u), true, u)
-  for (const u of ['file:///etc/passwd', 'javascript:alert(1)', 'smb://share/x', 'ms-word:ofe|u|x', 'vscode://x', '']) assert.strictEqual(g.externalUrlAllowed(u), false, u)
+  for (const u of ['file:///etc/passwd', 'javascript:alert(1)', 'smb://share/x', 'ms-word:ofe|u|x', 'vscode://x', '', 'https://user:pw@example.com/', 'https://trusted.example@evil.example/', 'http://user@example.com/x']) assert.strictEqual(g.externalUrlAllowed(u), false, u)
+})
+
+test('the web-guard and security validators agree (one external-URL rule)', () => {
+  const sec = require('../main/security')
+  const corpus = ['https://eur-lex.europa.eu/x', 'http://example.com', 'mailto:office@example.com', 'https://user:pw@example.com/', 'https://trusted.example@evil.example/', 'file:///etc/passwd', 'javascript:alert(1)', 'smb://share/x', 'not a url', '', null, undefined, 'https://']
+  for (const u of corpus) assert.strictEqual(g.externalUrlAllowed(u), sec.isSafeExternalUrl(u), String(u))
 })
 
 test('navigation stays on the app page', () => {
@@ -54,7 +60,8 @@ test('install: requests cancelled, links opened outside, no new windows, no webv
   assert.ok(prevented)
   assert.deepStrictEqual(openHandler({ url: 'https://eur-lex.europa.eu/x' }), { action: 'deny' })
   assert.deepStrictEqual(openHandler({ url: 'file:///etc/passwd' }), { action: 'deny' })
-  assert.deepStrictEqual(opened, ['https://www.ris.bka.gv.at/', 'https://eur-lex.europa.eu/x'])
+  assert.deepStrictEqual(openHandler({ url: 'https://trusted.example@evil.example/' }), { action: 'deny' })
+  assert.deepStrictEqual(opened, ['https://www.ris.bka.gv.at/', 'https://eur-lex.europa.eu/x'], 'credentialed links are not opened either')
   let wv = false
   handlers['will-attach-webview']({ preventDefault: () => { wv = true } })
   assert.ok(wv)

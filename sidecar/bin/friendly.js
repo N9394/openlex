@@ -11,7 +11,7 @@ const RULES = [
   [/Blocked by data policy|POLICY_BLOCKED|local-only|not on the allow-list/i, {
     what: 'Your client-data rule does not allow sending this to the AI service.',
     why: 'The rule keeps client documents on this computer, or allows other services only.',
-    todo: 'Change it in Settings → Where client data may go, or use the AI on this computer.',
+    todo: 'Change it in Settings > Where client data may go, or use the AI on this computer.',
   }],
   [/outside the approved regions|no pinned region/i, {
     what: 'This AI service is not in an approved region (EU only).',
@@ -21,12 +21,12 @@ const RULES = [
   [/no API key|NO_KEY|no AWS credentials/i, {
     what: 'There is no key for this AI service yet.',
     why: 'An online AI service needs a key from your account with it.',
-    todo: 'Add it in Settings → Which AI.',
+    todo: 'Add it in Settings > Which AI.',
   }],
   [/401|403|invalid.*key|unauthori[sz]ed|authentication|permission denied/i, {
     what: 'The AI service did not accept your key.',
     why: 'The key may be incomplete, expired or for another service.',
-    todo: 'Check the key in Settings → Which AI (copy it again from your account page).',
+    todo: 'Check the key in Settings > Which AI (copy it again from your account page).',
   }],
   [/429|rate limit|quota|insufficient/i, {
     what: 'The AI service says the account has reached its limit.',
@@ -46,12 +46,12 @@ const RULES = [
   [/model not installed|local engine unavailable/i, {
     what: 'No AI model is installed on this computer yet.',
     why: 'The AI on this computer needs a one-time download.',
-    todo: 'Choose Settings → Which AI to set one up (or use your own key).',
+    todo: 'Choose Settings > Which AI to set one up (or use your own key).',
   }],
   [/model unavailable|not loaded|no model|llama/i, {
     what: 'The AI is not ready.',
     why: 'It is still starting, or it has not been set up.',
-    todo: 'Open Settings → Which AI to set it up.',
+    todo: 'Open Settings > Which AI to set it up.',
   }],
   [/home folder|whole computer|folderConfirmed/i, {
     what: 'That folder is too broad to work in.',

@@ -16,6 +16,7 @@ const path = require('path')
 const http = require('http')
 const https = require('https')
 const crypto = require('crypto')
+const { tlsRejectUnauthorized } = require('./tls-policy')
 
 const DATA_DIR = process.env.LEXVAULT_DATA_DIR || path.join(os.homedir(), '.lexvault')
 const RUN_DIR = path.join(DATA_DIR, 'run')
@@ -25,13 +26,23 @@ const SIDECAR_REG = path.join(RUN_DIR, 'sidecar.json')
 
 function ensureToken() {
   fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 })
-  try {
-    const t = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
-    if (/^[a-f0-9]{64}$/.test(t)) return t
-  } catch { /* create */ }
-  const t = crypto.randomBytes(32).toString('hex')
-  try { fs.writeFileSync(TOKEN_PATH, t, { mode: 0o600, flag: 'wx' }) } catch { return fs.readFileSync(TOKEN_PATH, 'utf8').trim() }
-  return t
+  // Only ever return a well-formed token - see sidecar/src/hub.js.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let existing = null
+    try {
+      const t = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
+      if (/^[a-f0-9]{64}$/.test(t)) return t
+      existing = t // file is there but malformed (corrupt, hand-edited, legacy, empty)
+    } catch { /* missing: create below */ }
+    const t = crypto.randomBytes(32).toString('hex')
+    try {
+      fs.writeFileSync(TOKEN_PATH, t, { mode: 0o600, flag: existing !== null ? 'w' : 'wx' })
+      if (process.platform !== 'win32') fs.chmodSync(TOKEN_PATH, 0o600)
+      const written = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
+      if (/^[a-f0-9]{64}$/.test(written)) return written
+    } catch { /* lost race / write failed: loop re-reads and re-validates */ }
+  }
+  throw new Error(`could not create a valid hub token at ${TOKEN_PATH}`)
 }
 
 function pidAlive(pid) {
@@ -99,6 +110,7 @@ class HubClient {
     const lib = u.protocol === 'https:' ? https : http
     const payload = body ? JSON.stringify(body) : null
     const opts = {
+      rejectUnauthorized: tlsRejectUnauthorized(),
       method,
       headers: {
         Authorization: `Bearer ${ensureToken()}`,
@@ -110,7 +122,7 @@ class HubClient {
       timeout: /^\/api\/(document\/read|batch\/(estimate|start)|analysis\/export|draft\b|saved\/export|investigation\/export|diligence\/export)/.test(pathname) ? 600000 : 10000,
     }
     // Trust the sidecar's own localhost cert (self-signed) — and only it.
-    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca) } catch { /* fall through to system CAs */ } }
+    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca); opts.rejectUnauthorized = true } catch { /* fall through to system CAs */ } }
     return new Promise((resolve, reject) => {
       const req = lib.request(u, opts, (res) => {
         const chunks = []
@@ -145,8 +157,8 @@ class HubClient {
     const u = new URL(pathname, sc.url)
     const lib = u.protocol === 'https:' ? https : http
     const payload = JSON.stringify(body || {})
-    const opts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app' } }
-    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca) } catch { /* system CAs */ } }
+    const opts = { rejectUnauthorized: tlsRejectUnauthorized(), method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app' } }
+    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca); opts.rejectUnauthorized = true } catch { /* system CAs */ } }
     return new Promise((resolve, reject) => {
       const req = lib.request(u, opts, (res) => {
         res.setEncoding('utf8')
@@ -187,8 +199,8 @@ class HubClient {
     this.sidecar = sc
     const u = new URL('/api/hub/events', sc.url)
     const lib = u.protocol === 'https:' ? https : http
-    const opts = { headers: { Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app', Accept: 'text/event-stream' } }
-    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca) } catch { /* system CAs */ } }
+    const opts = { rejectUnauthorized: tlsRejectUnauthorized(), headers: { Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app', Accept: 'text/event-stream' } }
+    if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca); opts.rejectUnauthorized = true } catch { /* system CAs */ } }
     const req = lib.get(u, opts, (res) => {
       if (res.statusCode !== 200) { res.resume(); this.req = null; this._setConnected(false); return }
       this._setConnected(true)

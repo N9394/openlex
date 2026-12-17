@@ -330,7 +330,7 @@ export function Matter({ matterId = null }) {
           return
         }
         flush()
-        if (ev.type === 'error') failed = true
+        if (ev.type === 'error' && !ev.recoverable) failed = true
         patch((a) => { a.act = applyEvent(a.act, ev, at) })
         if (ev.type === 'law') patch((a) => { for (const s of ev.sources || []) if (!a.sources.some((x) => (x.chunk_id && x.chunk_id === s.chunk_id) || (x.source_name === s.source_name && x.section === s.section))) a.sources = [...a.sources, s] })
         else if (ev.type === 'suggestion') patch((a) => { a.suggestions = [...a.suggestions, ev.suggestion] })
@@ -548,7 +548,7 @@ export function Matter({ matterId = null }) {
     setFiles([])
     let job
     try {
-      job = (await ctx.api.batchStart({ ...docs, kind, options, matterId: matterId || undefined, sessionId, message: `/${kind} ${arg}`.trim(), confirmed: true })).batch
+      job = (await ctx.api.batchStart({ ...docs, kind, options, matterId: matterId || undefined, sessionId, message: `/${kind} ${arg}`.trim(), confirmed: true, ...ctx.folderBody() })).batch
     } catch (err) { return sys(err.message, 'bad') }
     sys(`${kind === 'investigate' ? 'Investigating' : 'Due diligence of'} ${job.counts.total} document${job.counts.total === 1 ? '' : 's'}: ${job.estimate.sentence}`, 'info')
     let last = -1
@@ -584,7 +584,7 @@ export function Matter({ matterId = null }) {
     setFiles([])
     setBusy('Writing the draft…')
     try {
-      const d = (await ctx.api.draftCreate({ instruction: arg, files: att, matterId: matterId || undefined, sessionId, message: `/draft ${arg}`.trim() })).draft
+      const d = (await ctx.api.draftCreate({ instruction: arg, files: att, matterId: matterId || undefined, sessionId, message: `/draft ${arg}`.trim(), ...ctx.folderBody() })).draft
       const text = d.versions[d.versions.length - 1].text
       setMsgs((m) => [...m, { role: 'you', text: `/draft ${arg}`.trim() }, { id: ++seq, role: 'ai', text, sources: [], suggestions: [] }])
       const w = await ctx.api.exportResult('draft', d.id, 'docx')
@@ -597,7 +597,7 @@ export function Matter({ matterId = null }) {
   const showSaved = async () => {
     try {
       const { items } = await ctx.api.saved(matterId || undefined)
-      if (!items.length) return sys('Nothing saved with this matter yet. /save keeps the last answer here.', 'info')
+      if (!items.length) return sys(`Nothing saved with this ${matterId ? 'matter' : 'quick question'} yet. Once you have an answer, /save keeps it here.`, 'info')
       sys(`Saved with this ${matterId ? 'matter' : 'quick question'} (${items.length}):`, 'info')
       for (const it of items.slice(0, 20)) sys(`${it.createdAt.slice(0, 10)} · ${it.kind} · ${it.title}${it.tags.length ? ` (${it.tags.map((t) => `#${t}`).join(' ')})` : ''}`, 'info')
       if (items.length > 20) sys(`… and ${items.length - 20} more in the desktop app (Saved).`, 'info')
@@ -781,7 +781,7 @@ export function Matter({ matterId = null }) {
   /** "Based on" in full for the last answer (Ctrl+B, /sources). */
   const lastAnswer = [...msgs].reverse().find((m) => m.role === 'ai' && m.act)
   const openSources = () => {
-    if (!lastAnswer || !basedOn(lastAnswer.act).length) return sys('Nothing to show yet: the last answer did not use any law or document passages.', 'info')
+    if (!lastAnswer || !basedOn(lastAnswer.act).length) return sys('Nothing to base it on yet: no law or document passages were used. Ask about a document or the law and the sources are listed here.', 'info')
     setSource(null)
     setMode('sources')
   }
@@ -966,7 +966,7 @@ export function Matter({ matterId = null }) {
         <//>`
   } else if (mode === 'docs') {
     body = html`<${Box} flexDirection="column">
-      ${docs.length ? docs.slice(0, rows - 11).map((d) => html`<${Text} key=${d.path} wrap="truncate-middle">${sym.bullet} ${d.name}<${Text} dimColor>  ${shortPath(path.dirname(d.path))}<//><//>`) : html`<${Text} dimColor>No documents yet. Choose "Add documents".<//>`}
+      ${docs.length ? docs.slice(0, rows - 11).map((d) => html`<${Text} key=${d.path} wrap="truncate-middle">${sym.bullet} ${d.name}<${Text} dimColor>  ${shortPath(path.dirname(d.path))}<//><//>`) : html`<${Text} dimColor wrap="wrap">No documents yet. Press Esc, then choose "Add documents" to attach files OpenLex can read.<//>`}
       ${docs.length > rows - 11 ? html`<${Text} dimColor>… and ${docs.length - (rows - 11)} more<//>` : null}
     <//>`
   } else if (mode === 'add') {
@@ -1027,7 +1027,7 @@ export function Matter({ matterId = null }) {
 export function emptyLines({ folder = false, matter = false, folderShort = '' } = {}) {
   const L = [{ segs: [{ t: matter ? 'Ask anything about this matter: its documents, the law, a draft.' : folder ? `Ask about the documents in ${folderShort}, or any legal question.` : 'Ask a legal question. Nothing here is tied to a matter.', dim: false }] }, { segs: [{ t: ' ' }] }, { segs: [{ t: 'Try:', bold: true }] }]
   for (const e of examples({ folder, matter })) L.push({ segs: [{ t: `  ${sym.prompt} `, color: color.accent }, { t: e }] })
-  L.push({ segs: [{ t: ' ' }] }, { segs: [{ t: 'Drag a file into this window to ask about it. ? shows help.', dim: true }] })
+  L.push({ segs: [{ t: ' ' }] }, { segs: [{ t: `Type below and press Enter ${sym.sep} drag a file here ${sym.sep} ? shows help.`, dim: true }] })
   return L
 }
 

@@ -72,7 +72,7 @@ const DEAL_WORDS = { share: 'share_purchase', shares: 'share_purchase', spa: 'sh
 
 const str = (v, max = 600) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : typeof v === 'number' ? String(v) : '')
 const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [])
-const save = (dir, id, obj) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj)) }
+const save = (dir, id, obj) => { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj), { mode: 0o600 }) }
 
 /** "/diligence buyer share" → options. */
 function optionsFor(text = '') {
@@ -108,6 +108,10 @@ const tierOf = (v) => {
 }
 
 async function reviewOne({ matterId = null, file, attachments, name, options = {}, signal, onProgress } = {}) {
+  // The entry knows its matter: establish the policy context here when the
+  // caller (the batch runner wraps) did not, so the call is judged by it.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => reviewOne({ matterId, file, attachments, name, options, signal, onProgress }))
   const an = require('./analysis')
   const read = require('./read')
   const docKey = Array.isArray(attachments) && attachments.length ? `att:${attachments[0]}` : file
@@ -187,6 +191,9 @@ function summaryPrompt(o, docs, langName) {
 }
 
 async function finish(job, signal) {
+  // The job knows its matter: same self-wrap as reviewOne.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(job.matterId || null, () => finish(job, signal))
   const an = require('./analysis')
   const docs = job.files.filter((f) => f.status === 'done' && f.resultId).map((f) => docResult(f.resultId))
   const o = job.options || {}
@@ -260,9 +267,9 @@ function reportOf(dd) {
   }
 }
 
-function exportDiligence(id, format) {
+function exportDiligence(id, format, opts = {}) {
   const dd = get(id)
-  return require('./report').save({ report: reportOf(dd), format, matterId: dd.matterId, base: `due-diligence-${dd.createdAt.slice(0, 10)}` })
+  return require('./report').save({ report: reportOf(dd), format, matterId: dd.matterId, base: `due-diligence-${dd.createdAt.slice(0, 10)}`, write: !opts || opts.write !== false })
 }
 
 function brief(dd) {
@@ -286,7 +293,7 @@ function handle(method, p, params, body = {}) {
   const q = (k) => (params && typeof params.get === 'function' ? params.get(k) : params?.[k]) || null
   try {
     if (method === 'GET' && p === '/api/diligence') return { status: 200, json: { diligence: get(q('id')) } }
-    if (method === 'POST' && p === '/api/diligence/export') return { status: 200, json: exportDiligence(body.id, body.format) }
+    if (method === 'POST' && p === '/api/diligence/export') return { status: 200, json: exportDiligence(body.id, body.format, { write: body.write !== false }) }
     return null
   } catch (err) { return { status: 400, json: { error: err.message } } }
 }

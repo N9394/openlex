@@ -16,9 +16,14 @@
 # way carry no "Mark of the Web", so SmartScreen does not stop the
 # installer; it is checked here instead.
 # No admin rights either way. Everything is downloaded from the GitHub
-# release and checked against its published SHA-256 before it is used;
-# with cosign or gh installed, also its signature / build attestation
-# (docs/VERIFY.md).
+# release and checked before it is used: SHA-256 against the published
+# checksum, and origin - the release's Sigstore bundle verified by
+# cosign, or GitHub's build attestation pinned to the release workflow
+# (docs/VERIFY.md). Origin is required: a missing bundle or no usable
+# cosign/gh stops the install. Only releases from before signed builds
+# (0.2.2 and earlier) can opt out, loudly, with
+# $env:OPENLEX_ALLOW_UNVERIFIED = '1' (the checksum alone cannot prove
+# who built a file).
 #
 # Settings (environment variables, all optional):
 #   OPENLEX_APP=1       only the desktop app (same as -App)
@@ -54,6 +59,8 @@ param([switch]$App, [switch]$All)
   $WantApp = $false
   if ($App -or ($Yes -contains "$env:OPENLEX_APP".Trim().ToLowerInvariant())) { $WantCli = $false; $WantApp = $true }
   if ($All -or ($Yes -contains "$env:OPENLEX_ALL".Trim().ToLowerInvariant())) { $WantCli = $true; $WantApp = $true }
+  # Explicit, loud opt-out of origin verification (pre-signed releases only).
+  $AllowUnverified = $Yes -contains "$env:OPENLEX_ALLOW_UNVERIFIED".Trim().ToLowerInvariant()
 
   function Say([string]$Text, [string]$Color) {
     if ($Color) { Write-Host $Text -ForegroundColor $Color } else { Write-Host $Text }
@@ -84,11 +91,16 @@ param([switch]$App, [switch]$All)
   # Downloads a release file into $Tmp and checks it; returns its path.
   # The SHA-256 comes from <file>.sha256, or else from the release's
   # SHA256SUMS. Then the origin check (see docs/VERIFY.md): the checksum
-  # only proves the download is intact; it comes from the same release.
-  # Releases built by the release workflow are also signed (Sigstore) and
-  # attested by GitHub. With cosign or gh installed, check that the file was
-  # built by this repository's release workflow. A failed check stops the
-  # install; a missing tool does not.
+  # only proves the download is intact; it comes from the same release, so
+  # whoever can replace the file can replace the checksum too. Origin is
+  # therefore required: the file's Sigstore bundle must verify with cosign
+  # against this repository's release workflow for this tag, or GitHub's
+  # build attestation must verify for this repository pinned to that same
+  # workflow. A failed check stops the install; so do a missing bundle and
+  # a missing/unusable tool - the install never proceeds on the
+  # same-origin checksum alone. The one exception is explicit:
+  # OPENLEX_ALLOW_UNVERIFIED=1 installs with a loud warning, for releases
+  # from before signed builds (0.2.2 and earlier).
   function Get-Verified([string]$File, [string]$NotFound) {
     $Path = Join-Path $Tmp $File
     try { Invoke-WebRequest -UseBasicParsing -Uri "$Base/$File" -OutFile $Path } catch {
@@ -115,7 +127,13 @@ param([switch]$App, [switch]$All)
     $Bundle = "$Path.bundle"
     $Signed = $true
     try { Invoke-WebRequest -UseBasicParsing -Uri "$Base/$File.bundle" -OutFile $Bundle } catch { $Signed = $false }
-    if ($Signed) {
+    if (-not $Signed) {
+      if ($AllowUnverified) {
+        Say "WARNING: $File is installed WITHOUT origin verification (OPENLEX_ALLOW_UNVERIFIED=1): no signature bundle for v$Version, and only its checksum was checked, which cannot prove who built it. (docs/VERIFY.md)"
+      } else {
+        Fail "no signature bundle for $File (v$Version) - who built it cannot be verified, so it is not installed. Every release built by the release workflow is signed (docs/VERIFY.md). For a release from before signed builds (0.2.2 and earlier) set OPENLEX_ALLOW_UNVERIFIED=1 to install on the checksum alone, knowing it cannot prove origin."
+      }
+    } else {
       $Checked = @()
       $Identity = "https://github.com/$Repo/.github/workflows/release.yml@refs/tags/v$Version"
       $Cosign = Get-Command cosign -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -130,17 +148,19 @@ param([switch]$App, [switch]$All)
         if ((Invoke-Tool $Gh.Path @('auth', 'status')).Code -ne 0) {
           Say '  gh is installed but not logged in (gh auth login), so the GitHub attestation was not checked' 'DarkGray'
         } else {
-          $r = Invoke-Tool $Gh.Path @('attestation', 'verify', $Path, '--repo', $Repo)
+          $r = Invoke-Tool $Gh.Path @('attestation', 'verify', $Path, '--repo', $Repo, '--signer-workflow', "$Repo/.github/workflows/release.yml")
           if ($r.Code -ne 0) { Write-Host $r.Out; Fail 'the GitHub attestation does not match (gh attestation verify failed) - not installing' }
           Say "  attestation (gh): GitHub build provenance from $Repo" 'DarkGray'
           $Checked += 'gh'
         }
       }
       if ($Checked.Count -eq 0) {
-        Say 'Only the checksum was checked. To also check who built it, install cosign or gh and run this again (docs/VERIFY.md).'
+        if ($AllowUnverified) {
+          Say "WARNING: $File is installed WITHOUT origin verification (OPENLEX_ALLOW_UNVERIFIED=1): only its checksum was checked, which cannot prove who built it. (docs/VERIFY.md)"
+        } else {
+          Fail "who built $File could not be verified (no usable cosign, and no logged-in gh) - not installing. Install cosign or run 'gh auth login' and run this again; for a release from before signed builds (0.2.2 and earlier) set OPENLEX_ALLOW_UNVERIFIED=1 to install on the checksum alone, knowing it cannot prove origin (docs/VERIFY.md)."
+        }
       }
-    } else {
-      Say "Only the checksum was checked: no signature was found for v$Version (releases from before signed builds have none)."
     }
     return $Path
   }
@@ -277,6 +297,19 @@ param([switch]$App, [switch]$All)
       if (-not $Version) { Fail 'could not find the latest release (GitHub API); set $env:OPENLEX_VERSION = ''X.Y.Z'' and run again' }
     }
     $Base = if ($env:OPENLEX_RELEASE_URL) { "$env:OPENLEX_RELEASE_URL".TrimEnd('/') } else { "https://github.com/$Repo/releases/download/v$Version" }
+
+    # The release URL is parsed, not prefix-matched: credentials in a URL
+    # (http://127.0.0.1:8080@evil.example/) must never pass as "loopback".
+    # https everywhere; plain http only for a loopback host with no
+    # userinfo (a release served from this computer - the install tests).
+    $BaseUri = $null
+    if (-not [Uri]::TryCreate($Base, [UriKind]::Absolute, [ref]$BaseUri)) { Fail "OPENLEX_RELEASE_URL is not a valid absolute URL - not installing: $Base" }
+    if ($BaseUri.UserInfo -or $Base -match '://[^/?#]*@') { Fail "OPENLEX_RELEASE_URL must not contain credentials (userinfo@host) - not installing: $Base" }
+    $Loopback = @('127.0.0.1', 'localhost', '::1', '[::1]') -contains $BaseUri.Host
+    if (-not ($BaseUri.Scheme -eq 'https' -or ($BaseUri.Scheme -eq 'http' -and $Loopback))) {
+      if ($BaseUri.Scheme -eq 'http') { Fail "OPENLEX_RELEASE_URL must use https (http is loopback-only, for a release served from this computer) - not installing: $Base" }
+      Fail "OPENLEX_RELEASE_URL must use https - not installing: $Base"
+    }
 
     $Tmp = Join-Path ([IO.Path]::GetTempPath()) ("openlex-install-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $Tmp -Force | Out-Null

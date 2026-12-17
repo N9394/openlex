@@ -18,6 +18,7 @@
  * so we can iterate on the Electron shell without fighting Qdrant binaries.
  */
 
+const { tlsRejectUnauthorized } = require('./tls-policy') // first: fail-closed TLS policy for this process (620c8e778523)
 const { app, BrowserWindow, dialog, ipcMain, shell, Notification } = require('electron')
 
 // The product is called OpenLex now, but existing installs keep their
@@ -28,6 +29,7 @@ const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const Supervisor = require('../sidecars/supervisor')
+const { qdrantFailureReasons, portConflict } = require('../sidecars/qdrant-ports')
 const { detect: detectHardware } = require('./hardware-detect')
 const { fetchModel } = require('./model-fetcher')
 const { settleLocalModel, localModelSuggestion, downloadSuggestedModel } = require('./model-setup')
@@ -94,6 +96,14 @@ const PATHS = {
 // navigation stays on the App's pages, openExternal only for http(s)/mailto,
 // and every IPC handler registered below answers only the App's own page.
 const security = require('./security')
+// Renderer-safe identity (main/identity.js): the licence token never
+// crosses to the renderer; only account/edition fields do.
+const { rendererIdentity } = require('./identity')
+// Engine IPC (main/engine-ipc.js): JSON + stream calls restricted to the
+// ENGINE_PATHS allowlist (main/engine-paths.js), enforced before the hub.
+const { registerEngineIpc } = require('./engine-ipc')
+// Native save-file (main/save-file.js): dialog, sanitised name, size cap.
+const { createSaveFileHandler } = require('./save-file')
 security.install({ app, ipcMain, shell, clientDir: PATHS.client, devFrontend: DEV_FRONTEND })
 
 // User pref for desktop notifications. Default ON. Persisted via IPC handler.
@@ -199,6 +209,7 @@ async function fetchLicenseFromServer(token) {
   const devLabel = deviceLabel()
   return new Promise((resolve, reject) => {
     const req = fetcher.get(url.toString(), {
+      rejectUnauthorized: tlsRejectUnauthorized(),
       headers: {
         'Authorization': `Bearer ${token}`,
         'Accept': 'application/json',
@@ -254,7 +265,10 @@ async function activateToken(token) {
     if (!verifyLicense(signed)) {
       return { ok: false, error: 'License signature invalid. The App binary may be tampered with.' }
     }
-    return { ok: true, license: signed.payload }
+    return { ok: true, license: rendererIdentity(signed.payload, {
+      backendUrl, isDev, canActivate: !!LICENSE_SERVER,
+      hasActivationToken: fs.existsSync(PATHS.token),
+    }) }
   } catch (err) {
     // Device cap: pass the structured error through so the renderer can
     // show a "manage your devices" UI with the bound list. Also remove
@@ -311,8 +325,9 @@ function focusMain() {
   mainWindow.focus()
 }
 
-// Engine API paths the renderer may use (via IPC, never directly).
-const ENGINE_PATHS = /^\/api\/(status|providers(\/key|\/test|\/notice|\/retention)?|local\/(detect|pull|models|use|remove)|spend(\/cap)?|policy|matters(\/update|\/bind|\/policy)?|library(\/folders(\/remove)?|\/sync)?|mcp(\/servers(\/remove)?|\/reconnect)?|workflows\/(playbooks(\/draft)?|run|documents)|skills(\/get|\/suggest|\/draft|\/delete)?|plans(\/get|\/update|\/approve|\/decide|\/run)?|lists(\/get|\/sources|\/rename|\/delete|\/items(\/update|\/delete)?|\/seed|\/export)?|monitors(\/update|\/delete|\/check|\/alerts(\/read|\/file)?)?|agents|commands|record(\/export|\/verify)?|folder\/save|chat|sessions|session(\/clear)?|permissions(\/answer|\/rules)?|law\/section|activity|sources\/law|sources\/(enable|key)|clauses|grids(\/view|\/update|\/cell|\/delete|\/export|\/run)?|decide(\/config|\/key|\/test)?|web\/login|document\/(read|attachment)|analyse|analysis(\/export)?|config\/(local-memory|agent)|batch(\/estimate|\/start|\/stop|\/resume)?|batches|workspace\/reveal|saved(\/item|\/update|\/delete|\/export)?|investigation(\/export)?|investigate\/presets|diligence(\/export)?|drafts|draft(\/variables|\/fill|\/revise|\/suggest|\/check|\/edit|\/restore|\/export)?|find)(\?.*)?$/
+// Engine API paths the renderer may use (via IPC, never directly):
+// ENGINE_PATHS in main/engine-paths.js,
+// enforced by main/engine-ipc.js before any hub call.
 
 async function startEngine() {
   const { ensureEngine } = require('./engine')
@@ -356,29 +371,9 @@ function startHub() {
   ipcMain.handle('lexvault:hubStatus', () => hub.status())
 
   // Engine API for the renderer's OpenLex pages (same endpoints as the Word
-  // pane). JSON calls + SSE streams, restricted to ENGINE_PATHS.
-  ipcMain.handle('lexvault:engine', async (_e, { method = 'GET', path: p, body } = {}) => {
-    if (!['GET', 'POST'].includes(method)) throw new Error(`engine method not allowed: ${method}`)
-    if (!ENGINE_PATHS.test(String(p))) throw new Error(`engine path not allowed: ${p}`)
-    return hub.request(method, p, body)
-  })
-  // Streams the renderer may stop (Stop in the chat): closing the request
-  // makes the engine stop the run and keep what it has.
-  const streams = new Map()
-  ipcMain.handle('lexvault:engineStream', async (e, { path: p, body, streamId } = {}) => {
-    if (!ENGINE_PATHS.test(String(p))) throw new Error(`engine path not allowed: ${p}`)
-    const ac = new AbortController()
-    if (streamId) streams.set(String(streamId), ac)
-    try {
-      await hub.stream(p, body, (ev) => { if (!e.sender.isDestroyed()) e.sender.send('lexvault:engine-stream', { streamId, ev }) }, ac.signal)
-    } finally { if (streamId) streams.delete(String(streamId)) }
-    return { ok: true, stopped: ac.signal.aborted }
-  })
-  ipcMain.handle('lexvault:engineStop', (_e, { streamId } = {}) => {
-    const ac = streams.get(String(streamId))
-    if (ac) ac.abort()
-    return { ok: !!ac }
-  })
+  // pane). JSON calls + SSE streams, restricted to ENGINE_PATHS — the guard
+  // lives in main/engine-ipc.js and runs before any hub call.
+  registerEngineIpc(ipcMain, hub)
 
   // Matters live in the shared OpenLex engine (~/.lexvault/matters.json),
   // the same store the Word plugin uses. The App's active matter decides
@@ -409,7 +404,7 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
-    minWidth: 900,
+    minWidth: 800,
     minHeight: 600,
     backgroundColor: '#0f0a07',
     title: 'OpenLex',
@@ -465,31 +460,23 @@ async function createWindow() {
 // --- IPC bridge for the renderer --------------------------------------------
 
 function registerIpc(license) {
-  ipcMain.handle('lexvault:identity', () => {
-    let activation_token = ''
-    try {
-      if (fs.existsSync(PATHS.token)) activation_token = fs.readFileSync(PATHS.token, 'utf8').trim()
-    } catch {}
-    return {
-      account_id: license.account_id,
-      email: license.email,
-      tier: license.tier,
-      language_pref: license.language_pref || 'auto',
-      entitlements: (license.entitlements || []).map(e => e.code).filter(Boolean),
-      activation_token,
-      community: !!license.community,
-      // Token activation is offered only when the build has a licence server.
-      canActivate: !!LICENSE_SERVER,
-      backendUrl,
-      isDev,
-    }
-  })
+  ipcMain.handle('lexvault:identity', () => rendererIdentity(license, {
+    backendUrl,
+    isDev,
+    canActivate: !!LICENSE_SERVER,
+    hasActivationToken: fs.existsSync(PATHS.token),
+  }))
   // Only web and mail addresses open outside the app (never file: or app schemes).
   ipcMain.handle('lexvault:openExternal', (_e, url) => {
     if (!require('./web-guard').externalUrlAllowed(url)) throw new Error('only http(s) and mailto addresses can be opened')
     return shell.openExternal(String(url))
   })
-  ipcMain.handle('lexvault:reloadEntitlements', async () => readLicense() || COMMUNITY_LICENSE)
+  ipcMain.handle('lexvault:reloadEntitlements', async () => rendererIdentity(readLicense() || COMMUNITY_LICENSE, {
+    backendUrl,
+    isDev,
+    canActivate: !!LICENSE_SERVER,
+    hasActivationToken: fs.existsSync(PATHS.token),
+  }))
 
   // Opt-in activation from Settings → License. On success the App relaunches
   // so the licence (downloads, pack sync, updates) applies from boot.
@@ -503,38 +490,66 @@ function registerIpc(license) {
   // hasn't disabled them in Settings AND (b) the LexVault window is NOT
   // currently focused — no point pinging while they're already looking at
   // the result. Click on a notification refocuses the window.
-  // Native save-file via Electron's dialog. The renderer's
-  // `URL.createObjectURL + a.click()` pattern silently fails on
+  // Native save-file via Electron's dialog (main/save-file.js): the
+  // renderer's `URL.createObjectURL + a.click()` pattern silently fails on
   // contextIsolation=true Electron — no save dialog appears, no file
   // lands. This IPC: renderer hands over the bytes + a suggested
-  // filename, main shows showSaveDialog, writes the bytes, returns
-  // the path saved (or null if user cancelled).
-  ipcMain.handle('lexvault:saveFile', async (_e, { suggestedName, bytes }) => {
+  // filename (and, for engine exports, the suggested absolute path:
+  // the matter folder, or the records folder for the AI record),
+  // main shows showSaveDialog defaulting there, writes ONLY on
+  // confirm (Cancel = no file anywhere), and returns the exact path
+  // written. The suggested name is basename-sanitised and the bytes
+  // size-capped before the dialog. See save-file.js (F-10/F-26/F-12).
+  ipcMain.handle('lexvault:saveFile', createSaveFileHandler({
+    dialog,
+    // Getter, not a captured value: the Downloads folder can be relocated
+    // in OS settings while the app runs (pre-extraction semantics).
+    downloadsDir: () => app.getPath('downloads'),
+    getWindow: () => mainWindow || BrowserWindow.getFocusedWindow(),
+  }))
+
+  // Keep the Windows title-bar overlay legible when the user switches theme.
+  ipcMain.handle('lexvault:setTitleBarTheme', (_e, opts = {}) => {
+    if (process.platform === 'darwin' || !mainWindow) return { ok: false }
+    try {
+      const dark = !!opts.dark
+      mainWindow.setTitleBarOverlay(dark
+        ? { color: '#0f0a07', symbolColor: '#d4a574', height: 32 }
+        : { color: '#f5f0e8', symbolColor: '#5c3a1e', height: 32 })
+      return { ok: true }
+    } catch (err) { return { ok: false, error: err.message } }
+  })
+
+  // Native open-file dialog for document attachments. The HTML <input type="file">
+  // defaults to the app's install folder on Windows (the process cwd) and shows a
+  // generic filter. This opens at the user's Documents folder (or the last folder
+  // they picked) and labels the accepted types. Returns the picked files as base64
+  // so the renderer can hand them to the engine without a File object.
+  let lastPickDir = null
+  ipcMain.handle('lexvault:pickFiles', async (_e, opts = {}) => {
     try {
       const { dialog } = require('electron')
-      const fname = String(suggestedName || 'openlex-export')
-      const ext = fname.includes('.') ? fname.split('.').pop().toLowerCase() : 'bin'
-      const filterMap = {
-        docx: { name: 'Word Document', extensions: ['docx'] },
-        pdf:  { name: 'PDF Document',  extensions: ['pdf'] },
-        csv:  { name: 'CSV',           extensions: ['csv'] },
-        md:   { name: 'Markdown',      extensions: ['md'] },
-        txt:  { name: 'Text',          extensions: ['txt'] },
-        json: { name: 'JSON',          extensions: ['json'] },
-      }
-      const filters = filterMap[ext] ? [filterMap[ext], { name: 'All', extensions: ['*'] }]
-                                     : [{ name: 'All', extensions: ['*'] }]
-      const res = await dialog.showSaveDialog(mainWindow || BrowserWindow.getFocusedWindow(), {
-        defaultPath: path.join(app.getPath('downloads'), fname),
+      const allowMultiple = opts.multiple !== false
+      const dir = lastPickDir || app.getPath('documents')
+      const filters = [
+        { name: 'Documents (Word, PDF, Excel, e-mail, text)', extensions: ['docx', 'pdf', 'xlsx', 'eml', 'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'html', 'htm', 'rtf', 'log'] },
+        { name: 'All files', extensions: ['*'] },
+      ]
+      const res = await dialog.showOpenDialog(mainWindow || BrowserWindow.getFocusedWindow(), {
+        defaultPath: dir,
+        properties: allowMultiple ? ['openFile', 'multiSelections'] : ['openFile'],
         filters,
       })
-      if (res.canceled || !res.filePath) return { ok: false, cancelled: true }
-      // bytes arrives as ArrayBuffer over IPC — convert to Buffer
-      const buf = Buffer.from(bytes)
-      fs.writeFileSync(res.filePath, buf)
-      return { ok: true, path: res.filePath }
+      if (res.canceled || !res.filePaths?.length) return { ok: false, cancelled: true }
+      lastPickDir = path.dirname(res.filePaths[0])
+      const files = []
+      for (const p of res.filePaths) {
+        const buf = fs.readFileSync(p)
+        files.push({ name: path.basename(p), data: buf.toString('base64'), size: buf.length, path: p })
+      }
+      return { ok: true, files }
     } catch (err) {
-      console.warn('[saveFile] failed:', err.message)
+      console.warn('[pickFiles] failed:', err.message)
       return { ok: false, error: err.message }
     }
   })
@@ -1159,27 +1174,15 @@ async function boot() {
     // diagnosis when we can (port in use / binary missing / AV-quarantined /
     // storage write fail / process crashed).
     let actionable = ''
+    let portConflictDiagnosis = false
     if (/qdrant|16333/i.test(err.message) && supervisor?.diagnoseQdrant) {
       try {
         const d = await supervisor.diagnoseQdrant()
-        const reasons = []
-        if (!d.exists) {
-          reasons.push(`• The Qdrant binary is missing at:\n    ${d.binary}\n  This usually means the install is incomplete. Reinstall from the link below.`)
-        } else if (d.exit && d.exit.code !== null) {
-          reasons.push(`• The Qdrant process started and then exited with code ${d.exit.code}${d.exit.signal ? ` (signal ${d.exit.signal})` : ''}.`)
-          if (process.platform === 'win32' && (d.exit.code === 1 || d.exit.code === 3221225794)) {
-            reasons.push(`• On Windows this often means antivirus / SmartScreen quarantined the binary.\n  Add an exception for:\n    ${d.binary}\n  and the folder ${path.dirname(d.binary)}, then relaunch.`)
-          }
-        } else if (d.portInUse && d.processAlive === false) {
-          reasons.push(`• Port 16333 is being held by another program (not OpenLex).\n  This can be another OpenLex running in the background, or an unrelated tool.\n  Close the other program or restart your machine and try again.`)
-        } else if (d.portInUse && d.processAlive === true) {
-          reasons.push(`• Qdrant is running but didn't answer /healthz in 30 seconds.\n  This usually means your machine is under heavy load. Wait 30 seconds and relaunch.`)
-        } else if (!d.storageWritable) {
-          reasons.push(`• OpenLex can't write to its data folder:\n    ${supervisor.paths?.qdrantData}\n  Error: ${d.storageError}\n  This usually means the folder is on a read-only volume or your user account doesn't have write permission.`)
-        } else {
-          reasons.push(`• Qdrant did not start. Last log lines:\n${(d.logTail || []).slice(-8).map(l => '    ' + l).join('\n') || '    (no output captured)'}`)
-        }
+        // Leads with the real ERROR line and the port's owner when known;
+        // a port conflict never gets reinstall advice (see below).
+        const reasons = qdrantFailureReasons(d, { platform: process.platform, binary: d.binary })
         actionable = '\n\nWhat went wrong:\n' + reasons.join('\n\n') + '\n'
+        if (portConflict(d)) { portConflictDiagnosis = true; actionable += '\nNote: Reinstalling will not fix a port conflict — free the port described above, then relaunch.\n' }
       } catch (diagErr) {
         actionable = `\n\n(Diagnostic probe failed: ${diagErr.message})\n`
       }
@@ -1189,7 +1192,9 @@ async function boot() {
       `Could not start local services.${actionable}\n` +
       (actionable ? '' : `${err.message}\n\n`) +
       (tail && !actionable ? `Last backend log lines:\n${tail}\n\n` : '') +
-      `If this keeps happening, reinstall OpenLex${DISTRIBUTION.downloadUrl ? ` from ${DISTRIBUTION.downloadUrl}` : ''} — your subscription, license, and downloaded models will all survive a reinstall.`)
+      (portConflictDiagnosis
+        ? 'Once the other program is closed, relaunch OpenLex — your subscription, license, and downloaded models are untouched.'
+        : `If this keeps happening, reinstall OpenLex${DISTRIBUTION.downloadUrl ? ` from ${DISTRIBUTION.downloadUrl}` : ''} — your subscription, license, and downloaded models will all survive a reinstall.`))
     app.quit()
     return
   }

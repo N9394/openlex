@@ -88,6 +88,7 @@ const engine = http.createServer((req, res) => {
       case 'POST /api/matters/update': { const m = state.matters.find((x) => x.id === body.id); Object.assign(m, body.patch); return json({ ok: true, matter: m }) }
       case 'POST /api/matters/policy': { const m = state.matters.find((x) => x.id === body.id); m.policy = body.rule; return json({ ok: true, matter: m }) }
       case 'GET /api/activity': return json({ activity: state.activity || [] })
+      case 'GET /api/saved': return json({ items: state.savedItems || [] })
       case 'GET /api/record': {
         const qs = new URL(req.url, 'http://x').searchParams
         state.recordQueries = [...(state.recordQueries || []), qs.toString()]
@@ -1106,9 +1107,11 @@ test('recent activity: when, what was asked, what was looked at, where data went
   await press(r, '/activity', 'enter')
   let f = await waitFor(r, 'Looked at:')
   capture('recent activity', f)
-  assert.match(f, /▸ ?✓ Today 14:02 · Question: “Can the seller limit liability to the purchase/)
+  assert.match(f, /▸ ?✓ Today 14:02 · Question\b/)
+  assert.ok(!f.includes('limit liability to the purchase'))
   assert.match(f, /! Today 13:02 · Checklist review/)
-  assert.match(f, /✗ Yesterday 14:02 · Question: “Translate the term sheet”/)
+  assert.match(f, /✗ Yesterday 14:02 · Question\b/)
+  assert.ok(!f.includes('Translate the term sheet'))
   assert.match(f, /Took 34 s/)
   assert.match(flat(f), /Looked at: Reading clause 4 \(Liability\); Searching Austrian law: “Haftungsbeschränkung”/)
   assert.match(f, /Law used: ABGB § 1295, ABGB § 879/)
@@ -1409,6 +1412,214 @@ test('every command is in a menu (Ctrl+K) and the examples suit the folder', asy
   assert.ok(lines.some((l) => /Try:/.test(l)))
 })
 
+test('empty states: status + hint + next action, and honest key hints (P2-2)', async () => {
+  const mt = await import('../tui/matter.mjs')
+  // Unit: the empty conversation offers examples and says what to do next,
+  // and every line fits the 80-column screen.
+  for (const args of [{}, { folder: true, folderShort: '~/Clients/Alpine' }, { matter: true }]) {
+    const lines = mt.emptyLines(args).map((l) => l.segs.map((s) => s.t).join(''))
+    const joined = flat(lines.join('\n'))
+    assert.match(joined, /Try:/)
+    assert.match(joined, /Type below and press Enter/)
+    assert.match(joined, /drag a file here/)
+    assert.match(joined, /\? shows help/)
+    for (const l of lines) assert.ok(l.length <= 78, `empty-conversation line fits 80 cols: "${l}"`)
+  }
+  // The based-on and documents empty sentences live mid-component (reached
+  // only with an answer/matter in hand), so pin the source copy here; the
+  // /saved empty state below is driven live.
+  const matterSrc = fs.readFileSync(path.join(__dirname, '..', 'tui/matter.mjs'), 'utf8')
+  assert.match(matterSrc, /Nothing to base it on yet: no law or document passages were used\. Ask about a document or the law/)
+  assert.match(matterSrc, /No documents yet\. Press Esc, then choose "Add documents" to attach files OpenLex can read\./)
+  const savedMatters = state.matters
+  prefs({ setupDone: true })
+  state.matters = []; state.activity = []; state.record = []
+  try {
+    const r = show(h(App))
+    let f = await waitFor(r, 'No matters yet')
+    assert.match(flat(f), /No matters yet\. Press N to create your first matter, or press Q to ask a quick question without one\./)
+    capture('home empty (P2-2)', f)
+    await press(r, '/', 'zzz')
+    f = await waitFor(r, 'No matter matches')
+    assert.match(flat(f), /No matter matches "zzz"\. Press Esc to clear the filter\./)
+    await press(r, 'esc')
+    await press(r, 'q')
+    // The quick conversation may already hold answers from earlier tests in
+    // this process (module-level state), so the empty chat itself is pinned
+    // by the emptyLines unit assertions above; here the field just needs to
+    // be ready for the command legs below.
+    f = await waitFor(r, 'Type your question')
+    r.unmount()
+  } finally {
+    state.matters = savedMatters
+  }
+  // Activity and record, opened from the quick chat with empty histories.
+  const savedActivity = state.activity; const savedRecord = state.record; const savedItems = state.savedItems
+  prefs({ setupDone: true })
+  state.matters = savedMatters; state.activity = []; state.record = []; state.savedItems = []
+  const r = show(h(App))
+  try {
+    await waitFor(r, 'Your matters')
+    await press(r, 'q')
+    await waitFor(r, 'Type your question')
+    await press(r, '/activity', 'enter')
+    let f = await waitFor(r, 'Nothing yet')
+    // neutral wording: this leg runs in a quick question, not a matter
+    assert.match(flat(f), /Nothing yet\. Each question and larger task is listed here:/)
+    assert.match(flat(f), /Ask a question or start a task and it appears here\./)
+    assert.ok(!/choose a request/.test(f), 'no list-navigation hint on an empty activity list')
+    capture('activity empty (P2-2)', f)
+    await press(r, 'esc')
+    await waitFor(r, 'Type your question')
+    await press(r, '/record', 'enter')
+    f = await waitFor(r, 'Nothing recorded yet')
+    assert.match(flat(f), /Ask a question or start a task and it is recorded here\./)
+    assert.ok(!/↑↓ choose/.test(f), 'no list-navigation hint on an empty record')
+    assert.match(flat(f), /l only sent outside/)
+    capture('record empty (P2-2)', f)
+    await press(r, 'l')
+    f = await waitFor(r, 'Nothing left this computer')
+    assert.match(flat(f), /Press l to show everything, or ask a question and the record fills in here\./)
+    capture('record left-only empty (P2-2)', f)
+    await press(r, 'esc')
+    await waitFor(r, 'Type your question')
+    await press(r, '/saved', 'enter')
+    f = await waitFor(r, 'Nothing saved with this quick question yet')
+    assert.match(flat(f), /Once you have an answer, \/save keeps it here\./)
+    capture('saved empty (P2-2)', f)
+  } finally {
+    state.activity = savedActivity; state.record = savedRecord; state.savedItems = savedItems
+    try { r.unmount() } catch { /* already gone */ }
+  }
+})
+
+
+test('error parts / friendly strings: ASCII-safe arrows in ASCII mode (error-box path)', async () => {
+  const theme = await import('../tui/theme.mjs')
+  const { errorParts } = await import('../bin/friendly.js')
+  const { friendly } = await import('../src/explain.js')
+  const { ErrorBox } = await import('../tui/ui.mjs')
+  const { render } = await import('ink-testing-library')
+  const { default: htm } = await import('htm')
+  const { createElement: h } = await import('react')
+  const html = htm.bind(h)
+  const prev = process.env.OPENLEX_ASCII
+  try {
+    process.env.OPENLEX_ASCII = '1'
+    theme.configure({}, { tty: false })
+    assert.strictEqual(theme.look.ascii, true)
+    for (const msg of ['no API key', 'Blocked by data policy', 'model not installed', '401 unauthorized', 'model unavailable']) {
+      const p = errorParts(new Error(msg))
+      for (const field of [p.what, p.why, p.todo]) {
+        if (!field) continue
+        assert.ok(!/[^\x20-\x7e]/.test(field), `errorParts(${msg}) printable ASCII: "${field}"`)
+      }
+      const f = friendly(new Error(msg))
+      assert.ok(!/[^\x20-\x7e]/.test(f), `friendly(${msg}) printable ASCII: "${f}"`)
+    }
+    // error-box path: rendered frame is ASCII-only and shows the ASCII crumb
+    const err = errorParts(new Error('no API key'))
+    const r = render(html`<${ErrorBox} err=${err} isActive=${false} />`)
+    const frame = r.lastFrame() || ''
+    const lines = frame.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n')
+    for (const l of lines) assert.ok(!/[^\x20-\x7e]/.test(l), `error-box line printable ASCII: "${l}"`)
+    assert.match(frame.replace(/\s+/g, ' '), /Settings > Which AI/)
+    r.unmount()
+  } finally {
+    if (prev === undefined) delete process.env.OPENLEX_ASCII; else process.env.OPENLEX_ASCII = prev
+    theme.configure({}, { tty: false })
+  }
+})
+test('empty states fit 80x24 in plain ASCII (P2-2 ASCII leg)', async () => {
+  const theme = await import('../tui/theme.mjs')
+  const mt = await import('../tui/matter.mjs')
+  const env = { ...process.env }
+  // The P2-2 empty-state frames, re-rendered under OPENLEX_ASCII=1: every
+  // line fits the 80-column screen and frames fit 24 rows (layout holds
+  // for data lines too) — ASCII swaps (…->..., ·->|, ✓->+) widen lines the
+  // Unicode layout measured at one column per symbol. Printable-ASCII is
+  // asserted on the empty-state copy lines (phrases): transcript/data
+  // content (a saved title, a citation) is the lawyer's data, not chrome,
+  // and stays as written.
+  const assertAsciiFrame = (name, f, phrases) => {
+    capture(`${name} (ASCII)`, f)
+    const lines = String(f).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').split('\n')
+    assert.ok(lines.length <= 24, `${name}: frame fits 24 rows (${lines.length})`)
+    for (const l of lines) assert.ok(l.length <= 80, `${name}: line fits 80 cols (${l.length}): "${l}"`)
+    for (const p of phrases) {
+      const copyLines = lines.filter((l) => l.includes(p))
+      assert.ok(copyLines.length >= 1, `${name}: copy line present: "${p}"`)
+      for (const l of copyLines) assert.match(l, /^[\x20-\x7e]*$/, `${name}: copy line printable ASCII: "${l}"`)
+    }
+  }
+  try {
+    process.env.OPENLEX_ASCII = '1'
+    theme.configure({}, { tty: false })
+    assert.strictEqual(theme.look.ascii, true)
+    // Unit: the empty-conversation lines fit in ASCII too, hints intact.
+    for (const args of [{}, { folder: true, folderShort: '~/Clients/Alpine' }, { matter: true }]) {
+      const lines = mt.emptyLines(args).map((l) => l.segs.map((s) => s.t).join(''))
+      const joined = flat(lines.join('\n'))
+      assert.match(joined, /Try:/)
+      assert.match(joined, /Type below and press Enter/)
+      assert.match(joined, /\? shows help/)
+      for (const l of lines) {
+        assert.ok(l.length <= 78, `ASCII empty-conversation line fits 80 cols: "${l}"`)
+        assert.match(l, /^[\x20-\x7e]*$/, `ASCII empty-conversation line printable ASCII: "${l}"`)
+      }
+    }
+    const savedMatters = state.matters
+    prefs({ setupDone: true })
+    state.matters = []; state.activity = []; state.record = []
+    try {
+      const r = show(h(App))
+      let f = await waitFor(r, 'No matters yet')
+      assert.match(flat(f), /No matters yet\. Press N to create your first matter, or press Q to ask a quick question without one\./)
+      assertAsciiFrame('home empty', f, ['No matters yet', 'not set up yet', 'without one'])
+      await press(r, '/', 'zzz')
+      f = await waitFor(r, 'No matter matches')
+      assertAsciiFrame('home no-match', f, ['No matter matches'])
+      await press(r, 'esc')
+      await press(r, 'q')
+      f = await waitFor(r, 'Type your question')
+      r.unmount()
+    } finally {
+      state.matters = savedMatters
+    }
+    const savedActivity = state.activity; const savedRecord = state.record; const savedItems = state.savedItems
+    prefs({ setupDone: true })
+    state.matters = savedMatters; state.activity = []; state.record = []; state.savedItems = []
+    const r = show(h(App))
+    try {
+      await waitFor(r, 'Your matters')
+      await press(r, 'q')
+      await waitFor(r, 'Type your question')
+      await press(r, '/activity', 'enter')
+      let f = await waitFor(r, 'Nothing yet')
+      assertAsciiFrame('activity empty', f, ['Nothing yet', 'what OpenLex looked at', 'start a task and it appears here'])
+      await press(r, 'esc')
+      await waitFor(r, 'Type your question')
+      await press(r, '/record', 'enter')
+      f = await waitFor(r, 'Nothing recorded yet')
+      assertAsciiFrame('record empty', f, ['Nothing recorded yet', 'which AI and where it ran', 'permission decision', 'is recorded here'])
+      await press(r, 'l')
+      f = await waitFor(r, 'Nothing left this computer')
+      assertAsciiFrame('record left-only empty', f, ['Nothing left this computer', 'fills in here'])
+      await press(r, 'esc')
+      await waitFor(r, 'Type your question')
+      await press(r, '/saved', 'enter')
+      f = await waitFor(r, 'Nothing saved with this quick question yet')
+      assertAsciiFrame('saved empty', f, ['Nothing saved with this quick question yet', 'keeps it here'])
+    } finally {
+      state.activity = savedActivity; state.record = savedRecord; state.savedItems = savedItems
+      try { r.unmount() } catch { /* already gone */ }
+    }
+  } finally {
+    for (const k of ['NO_COLOR', 'COLORTERM', 'COLORFGBG', 'OPENLEX_ASCII', 'OPENLEX_ACCESSIBLE']) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k] }
+    theme.configure({}, { tty: false })
+  }
+})
+
 test('keys: Esc never quits; Ctrl+C stops a running answer, then twice quits (with a hint)', async () => {
   prefs({ setupDone: true })
   const r = show(h(App))
@@ -1597,7 +1808,7 @@ const RECORD = () => {
   return [
     { id: 'r1', type: 'request', kind: 'question', at: t.toISOString(), title: 'Question: “Can the seller limit liability?”', window: 'Word', left: true, outcome: 'done', calls: 3,
       lines: ['Asked in: Word', 'Matter: Alpine share deal', 'AI: Claude (Anthropic, EU) — sent outside this computer, names and numbers hidden (pseudonymised) · 3 calls', 'Looked up online: RIS (Austria\'s federal law database) — only search words or a web address were sent', 'Permission to save a file: denied — decided by you', 'Result: Answered, 1 proposed change', 'Took 34 s'] },
-    { id: 'r2', type: 'request', kind: 'review', at: new Date(t.getTime() - 3600000).toISOString(), title: 'Checklist review: “spa”', window: 'Terminal app', left: false, outcome: 'done', calls: 24,
+    { id: 'r2', type: 'request', kind: 'review', at: new Date(t.getTime() - 3600000).toISOString(), title: 'Checklist review', window: 'Terminal app', left: false, outcome: 'done', calls: 24,
       lines: ['Asked in: Terminal app', 'AI: on this computer · 24 calls', 'Result: Done, saved review.docx', 'Took 6 min'] },
   ]
 }
@@ -1613,8 +1824,8 @@ test('AI record (/record): summary line, entries with marks and details, only-se
   capture('AI record', f)
   assert.match(f, /OpenLex › AI record/)
   assert.match(flat(f), /2 requests · 1 sent to Claude \(Anthropic, EU\), names and numbers hidden · 1 online lookup · 1 permission denied · record intact ✓/)
-  assert.match(f, /▸ ! \d+ \w+ \d{4} 14:02 · Question: “Can the seller limit liability\?” \(Word\)/)
-  assert.match(f, /✓ \d+ \w+ \d{4} 13:02 · Checklist review: “spa” \(Terminal app\)/)
+  assert.match(f, /▸ ! \d+ \w+ \d{4} 14:02 · Question \(Word\)/)
+  assert.match(f, /✓ \d+ \w+ \d{4} 13:02 · Checklist review \(Terminal app\)/)
   assert.match(f, /! AI: Claude \(Anthropic, EU\) — sent outside this computer, names and numbers\s+hidden \(pseudonymised\)/, 'the meaning is in a mark and words, not only colour')
   assert.match(f, /Permission to save a file: denied — decided by you/)
   assert.match(f, /l only sent outside · p PDF · c CSV · v check · Esc back/)
@@ -1654,7 +1865,8 @@ test('AI record in plain ASCII, and the CLI: openlex record [--left] [--verify] 
     const text = cli.recordText({ matter: { id: 'm_1', title: 'Alpine share deal' }, total: 2, entries: RECORD(), summary: { text: '2 requests · 1 sent to Claude (Anthropic, EU), names and numbers hidden' }, verify: { ok: true } })
     assert.ok(/^[\x20-\x7E\n]*$/.test(text), `ASCII only:\n${text}`)
     assert.match(text, /record intact \+/)
-    assert.match(text, /^! \d+ \w+ \d{4} 14:02 \| Question: "Can the seller limit liability\?" \(Word\)$/m)
+    assert.match(text, /^! \d+ \w+ \d{4} 14:02 \| Question \(Word\)$/m)
+    assert.ok(!text.includes('limit liability'))
   } finally { theme.configure({}, { tty: false }) }
   const run = (...a) => new Promise((ok) => execFile(process.execPath, [path.join(__dirname, '..', 'bin', 'openlex.js'), ...a], { env: { ...process.env, OPENLEX_DATA_DIR: DATA } }, (err, out, errOut) => ok({ out, err: errOut, code: err?.code || 0 })))
   state.record = RECORD()

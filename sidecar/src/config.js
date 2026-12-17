@@ -26,6 +26,12 @@ const LLM_MODEL_NAME = ENV.LEXVAULT_LLM_MODEL || 'lotus-2-reasoning-q4_k_m'
 
 const DATA_DIR_RESOLVED = ENV.LEXVAULT_DATA_DIR || path.join(os.homedir(), '.lexvault')
 
+// The data dir holds matter text (sessions, attachments, memory, …): create
+// it owner-only so its contents are not world-listable under a default umask.
+// Best effort only — a config load must never fail because the dir cannot be
+// created yet; the writers that need it surface the real error.
+try { require('fs').mkdirSync(DATA_DIR_RESOLVED, { recursive: true, mode: 0o700 }) } catch { /* created by the first writer instead */ }
+
 /**
  * Which llama.cpp to talk to. When the desktop App is running (hub registry
  * run/app.json, live pid) its LLM proxy is the one to share — one model in

@@ -319,6 +319,8 @@ async function thinkChat(messages, opts = {}) {
     reasoningChars: reasoning.join('').length,
     contentChars: res ? (res.content || '').length : 0,
     stop, err: err ? String(err.message || err) : '',
+    // Item64: the durable line stores the code/status, not the message text.
+    errCode: err ? (err.code || (Number.isFinite(err.status) ? `HTTP_${err.status}` : Number.isFinite(err.statusCode) ? `HTTP_${err.statusCode}` : err.name === 'AbortError' ? err.name : '')) : '',
   })
   try {
     const res = await chatWithReasoning(messages, {
@@ -519,7 +521,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
   const evidence = [] // what the sources said (tool outputs), for the second pass and a panel's checks
   const toolHistory = [] // compressed hop results — caps context growth
   const analysisSummary = [] // running findings across hops (compact)
-  const toolCache = new Map() // tool:args → output (breaks analysis loops)
+  const toolCache = new Map() // tool:args → { output, sourced } (breaks analysis loops)
 
   // Compression is handled by compression.js — tooltrim-style structured
   // extraction at the boundary. The model can call compress_context to
@@ -556,7 +558,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
       // (max_tokens cut mid-object). Retry once with a bigger budget —
       // a truncated tool call must never become the user-facing answer.
       if (/^\s*\{/.test(cursor) && !finalRetried) {
-        console.warn('[agent] truncated reply:', cursor.length, 'chars:', JSON.stringify(String(cursor).slice(0, 300)))
+        console.warn('[agent] truncated reply:', cursor.length, 'chars')
         emit('step', { text: 'writing… (truncated — retrying)', kind: 'retry' })
         finalRetried = true
         // Full conversation, not just the last result: the model needs the
@@ -597,7 +599,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
     if ((!KNOWN_TOOLS.has(toolName) && !require('./mcp/client').hasTool(toolName)) || (skillTools && !skillTools.has(toolName))) {
       // Unknown tool: NEVER surface raw JSON as the answer. Steer once
       // with the valid tool list, then hand over to the write phase.
-      console.warn('[agent] unknown tool response:', String(cursor).slice(0, 120))
+      console.warn('[agent] unknown tool response:', String(cursor).length, 'chars')
       if (!steerRetried) {
         steerRetried = true
         emit('step', { text: `retrying… ("${call.tool}" not available)`, kind: 'retry' })
@@ -647,6 +649,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
     // cached result without burning a hop or an LLM call.
     const cacheKey = toolName + ':' + JSON.stringify(call.args || {})
     let output
+    let sourced = false // provenance: output came from the tool (readTool path), not the engine
     let r = null
     if (suppress) {
       output = 'That section is ALREADY in your context verbatim (full document text or PRE-READ SECTIONS). Do not re-fetch it — proceed with your analysis of it.'
@@ -658,7 +661,9 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         break
       }
     } else if (toolCache.has(cacheKey)) {
-      output = toolCache.get(cacheKey)
+      const cached = toolCache.get(cacheKey)
+      output = cached.output
+      sourced = cached.sourced // provenance is cached with the output
     } else {
       const hooks = require('./hooks')
       const gate = hooks.has('before_tool') ? await hooks.run('before_tool', { tool: toolName, args: call.args || {}, matterId: require('./policy').currentMatter() }) : { decision: 'allow' }
@@ -686,7 +691,10 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         if (hooks.has('after_tool')) hooks.run('after_tool', { tool: toolName, args: call.args || {}, ok: !/^ERROR|BLOCKED/.test(String(r.output || '')), chars: String(r.output || '').length, matterId: require('./policy').currentMatter() }).catch(() => {})
       }
       output = r.output
-      if (perm?.allowed) turn.readTool(toolName, call.args || {}, output)
+      if (perm?.allowed) {
+        turn.readTool(toolName, call.args || {}, output)
+        sourced = true
+      }
       // Handle delegate_task: spawn a fresh LLM call with focused context
       if (r.delegate) {
         emit('step', { text: `delegating: ${call.args.task?.slice(0, 60)}…`, kind: 'delegate' })
@@ -718,7 +726,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         const after = toolHistory.reduce((s, h) => s + h.content.length, 0)
         output = `[Compressed: ${before} → ${after} chars, evicted ${toEvict.length} tool results]`
       }
-      toolCache.set(cacheKey, output)
+      toolCache.set(cacheKey, { output, sourced })
     }
     // Streaming notes: the agent's `remember` calls become clickable
     // bookmarks in the pane (note events carry the section index).
@@ -747,7 +755,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
     const isDup = toolHistory.some((h) => h.content.startsWith(`Tool result (${toolName}):`) && h._dedupKey === dedupKey)
     const entry = isDup
       ? { role: 'user', content: `Tool result (${toolName}): [same as previous call — no new findings]`, _dedupKey: dedupKey }
-      : { role: 'user', content: `Tool result (${toolName}):\n${untrusted.forModel(toolName, compressed, call.args)}`, _dedupKey: dedupKey }
+      : { role: 'user', content: `Tool result (${toolName}):\n${untrusted.forModel(toolName, compressed, call.args, { sourced })}`, _dedupKey: dedupKey }
     toolHistory.push(entry)
     // Eviction: keep last 3 tool results, evict older ones (Pichay-style).
     // The model can re-request evicted results via expand() if needed.
@@ -780,7 +788,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         { role: 'system', content: sysCtx('analyzing', toolName) },
         { role: 'user', content: userMessage },
         { role: 'assistant', content: JSON.stringify(call) },
-        { role: 'tool', content: untrusted.forModel(toolName, output, call.args) },
+        { role: 'tool', content: untrusted.forModel(toolName, output, call.args, { sourced }) },
       ], { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'analyzing', thinking: true, emit, toolNames: toolNames() })
     } catch (hopErr) {
       console.warn('[agent] hop LLM failed:', hopErr.message)
@@ -890,13 +898,13 @@ ANCHOR RULE: never quote more than ONE sentence (≤220 chars) in an anchor — 
       // cut-off JSON so raw JSON never reaches the user.
       let content = w.content
       if (!writeRetried && /^\s*\{/.test(String(content || '').trim())) {
-        console.warn('[agent] write truncated:', String(content || '').length, 'chars:', JSON.stringify(String(content || '').slice(0, 300)))
+        console.warn('[agent] write truncated:', String(content || '').length, 'chars')
         emit('step', { text: 'writing… (truncated — retrying)', kind: 'retry' })
         writeRetried = true
         const retryMsgs = [...writeCtx, { role: 'user', content: 'Your previous reply was cut off mid-JSON (it ended prematurely). Emit the complete tool call now. ANCHOR RULE: each anchor ≤220 chars (one sentence only) — long verbatim anchors make the reply end early. Keep proposed_text complete.' }]
         // thinking:false — shorter generation, more likely to complete on RDNA1
         const wRetry = await thinkChat(retryMsgs, { maxTokens: retryTokensFor(retryMsgs), phase: 'writing', thinking: false, emit })
-        console.warn('[agent] write retry:', String(wRetry.content || '').length, 'chars:', JSON.stringify(String(wRetry.content || '').slice(0, 160)))
+        console.warn('[agent] write retry:', String(wRetry.content || '').length, 'chars')
         if (wRetry.reasoning.trim()) emit('reasoning', { text: showReasoning(wRetry.reasoning), write: true })
         content = wRetry.content
       }

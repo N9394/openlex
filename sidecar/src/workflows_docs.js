@@ -162,9 +162,13 @@ function parseTranslations(items) {
 
 const looksLikeHeading = (p) => p.length < 90 && !/[.;:,]$/.test(p) && /^(§|Art\.?|Article|Artikel|Section|Clause|Klausel|Punkt|[IVX]+\.|\d+(\.\d+)*\.?\s)/i.test(p)
 
-async function runTranslate({ matterId, file, target = 'en', glossary: glossaryName, onProgress, signal } = {}) {
+async function runTranslate({ matterId, file, target = 'en', glossary: glossaryName, onProgress, signal, strict = true } = {}) {
+  // Entry knows its matter: establish the policy context here when the
+  // caller forgot to wrap, so model calls are judged by this matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId || null, () => runTranslate({ matterId, file, target, glossary: glossaryName, onProgress, signal, strict }))
   const targetName = LANGS[target] || target
-  const src = resolveDoc(matterId, file)
+  const src = resolveDoc(matterId, file, { strict })
   const name = path.basename(src)
   const paras = paragraphs(await wf.readDoc(src))
   if (!paras.length) throw new Error(`${name}: no text found (scanned PDF where OCR found nothing?)`)
@@ -298,9 +302,12 @@ async function rateChanges(hs, nameA, nameB) {
   return ratings
 }
 
-async function runCompare({ matterId, fileA, fileB, rate = true, onProgress, signal } = {}) {
-  const a = resolveDoc(matterId, fileA)
-  const b = resolveDoc(matterId, fileB)
+async function runCompare({ matterId, fileA, fileB, rate = true, onProgress, signal, strict = true } = {}) {
+  // Entry knows its matter: same self-wrap as runTranslate.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId || null, () => runCompare({ matterId, fileA, fileB, rate, onProgress, signal, strict }))
+  const a = resolveDoc(matterId, fileA, { strict })
+  const b = resolveDoc(matterId, fileB, { strict })
   const nameA = path.basename(a)
   const nameB = path.basename(b)
   onProgress?.({ step: 'read', name: `${nameA} / ${nameB}` })

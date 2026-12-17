@@ -67,7 +67,7 @@ const str = (v, max = 600) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').tr
 const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [])
 const langNameOf = (lang) => require('./workflows_docs').LANGS[lang] || 'English'
 
-function save(dir, id, obj) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj)) }
+function save(dir, id, obj) { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(obj), { mode: 0o600 }) }
 
 // ── pass 1: one document ─────────────────────────────────────────────────
 function scanPrompt(name, question, sections, langName) {
@@ -90,6 +90,10 @@ function readPrompt(name, question, part, idx, total, langName, outline) {
  * → what the batch keeps per file: { resultId, relevant, findings, high, medium }
  */
 async function investigateOne({ matterId = null, file, attachments, name, options = {}, signal, onProgress } = {}) {
+  // The entry knows its matter: establish the policy context here when the
+  // caller (the batch runner wraps) did not, so the call is judged by it.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => investigateOne({ matterId, file, attachments, name, options, signal, onProgress }))
   const read = require('./read')
   const an = require('./analysis')
   let text = ''
@@ -143,7 +147,8 @@ async function investigateOne({ matterId = null, file, attachments, name, option
   }
 
   // 2. deep reading of what was selected (in parts that fit the model).
-  const parts = an.splitParts(body, st.mode === 'full' && st.kind === 'cloud' ? Math.max(body.length, 1) : st.partChars)
+  const dedupedBody = wf.dedupeParagraphs(body)
+  const parts = an.splitParts(dedupedBody, st.mode === 'full' && st.kind === 'cloud' ? Math.max(dedupedBody.length, 1) : st.partChars)
   const raw = { summary: [], findings: [], relevant: false }
   for (const [pi, part] of parts.entries()) {
     if (signal?.aborted) break
@@ -222,6 +227,9 @@ function checkPrompt(question, claims, evidence, langName) {
 
 /** After the last document (the batch's finish step): comparison, check, the stored investigation. */
 async function finish(job, signal) {
+  // The job knows its matter: same self-wrap as investigateOne.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(job.matterId || null, () => finish(job, signal))
   const an = require('./analysis')
   const docs = job.files.filter((f) => f.status === 'done' && f.resultId).map((f) => docResult(f.resultId))
   const question = str(job.options?.question, 1000)
@@ -328,9 +336,9 @@ function reportOf(inv) {
   return { title: `${L.title}: ${inv.question.slice(0, 100)}`, subtitle: `${inv.createdAt.slice(0, 10)} · ${st.documents} documents`, note: L.note, sections, csv }
 }
 
-function exportInvestigation(id, format) {
+function exportInvestigation(id, format, opts = {}) {
   const inv = get(id)
-  return require('./report').save({ report: reportOf(inv), format, matterId: inv.matterId, base: `investigation-${inv.question.slice(0, 40)}` })
+  return require('./report').save({ report: reportOf(inv), format, matterId: inv.matterId, base: `investigation-${inv.question.slice(0, 40)}`, write: !opts || opts.write !== false })
 }
 
 /** A few plain lines (terminal, notification, the conversation's text). */
@@ -361,9 +369,9 @@ function handle(method, p, params, body = {}) {
   try {
     if (method === 'GET' && p === '/api/investigation') return { status: 200, json: { investigation: get(q('id')) } }
     if (method === 'GET' && p === '/api/investigate/presets') return { status: 200, json: { presets: Object.entries(PRESETS).map(([id, t]) => ({ id, ...t })) } }
-    if (method === 'POST' && p === '/api/investigation/export') return { status: 200, json: exportInvestigation(body.id, body.format) }
+    if (method === 'POST' && p === '/api/investigation/export') return { status: 200, json: exportInvestigation(body.id, body.format, { write: body.write !== false }) }
     return null
   } catch (err) { return { status: 400, json: { error: err.message } } }
 }
 
-module.exports = { investigateOne, finish, get, docResult, exportInvestigation, reportOf, brief, questionFor, handle, PRESETS, DIR }
+module.exports = { investigateOne, finish, get, docResult, exportInvestigation, reportOf, brief, questionFor, handle, PRESETS, DIR, scanPrompt, readPrompt }

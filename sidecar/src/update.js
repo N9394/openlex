@@ -12,11 +12,18 @@
  *
  * Trust: token-authed channel + sha256 of the payload (same chain of
  * custody as the App's updater — "we issued the artifact, the hash is the
- * signature"). Signed manifests come when code-signing ships.
+ * signature"). When a manifest carries a `signature` (Ed25519 over the
+ * canonical payload — see manifestSignaturePayload), it MUST verify
+ * against OPENLEX_UPDATE_PUBLIC_KEY_PEM (alias
+ * LEXVAULT_UPDATE_PUBLIC_KEY_PEM) or the manifest is refused; an unsigned
+ * manifest is still admitted with a warning (transitional: the license
+ * server does not sign yet — slice 1 of the registry-signing decision,
+ * task df8b116ce6fc).
  */
 
 const fs = require('fs')
 const path = require('path')
+const crypto = require('crypto')
 const os = require('os')
 const { spawn } = require('child_process')
 const { execFileSync } = require('child_process')
@@ -42,9 +49,25 @@ const PLUGIN_VERSION = (() => {
 const UPDATES_DIR = path.join(DATA_DIR, 'updates')
 fs.mkdirSync(UPDATES_DIR, { recursive: true })
 
+function safeJoin(base, name) {
+  const raw = String(name ?? '')
+  const baseName = path.basename(raw)
+  if (!raw || !baseName || baseName === '.' || baseName === '..' || baseName !== raw || raw.includes('\0') || raw.includes('/') || raw.includes('\\')) {
+    throw new Error(`unsafe filename: ${JSON.stringify(raw)}`)
+  }
+  const dest = path.resolve(base, baseName)
+  const root = path.resolve(base) + path.sep
+  if (!dest.startsWith(root)) throw new Error(`unsafe filename escapes directory: ${JSON.stringify(raw)}`)
+  return dest
+}
+
 function licenseBase() {
-  if (!LICENSE_URL) throw new Error('community build: no update server configured')
-  const u = new URL(LICENSE_URL)
+  // Honor a runtime LEXVAULT_LICENSE_URL change over the load-time
+  // config capture (tests swap the update server via env; production
+  // env does not change after boot).
+  const url = process.env.LEXVAULT_LICENSE_URL || LICENSE_URL
+  if (!url) throw new Error('community build: no update server configured')
+  const u = new URL(url)
   return `${u.protocol}//${u.host}`
 }
 
@@ -64,6 +87,81 @@ function compareVersion(a, b) {
   return 0
 }
 
+/**
+ * Canonical bytes a server signer must sign for an update manifest:
+ * a versioned prefix plus stable JSON (keys filename, sha256, size_bytes,
+ * version — missing fields as null, in that order). Pinned by
+ * sidecar/test/update_manifest_sig.test.js; changing this breaks every
+ * issued signature, deliberately.
+ */
+function manifestSignaturePayload(manifest) {
+  return (
+    'openlex-update-manifest-v1\n' +
+    JSON.stringify({
+      filename: manifest?.filename ?? null,
+      sha256: manifest?.sha256 ?? null,
+      size_bytes: manifest?.size_bytes ?? null,
+      version: manifest?.version ?? null,
+    })
+  )
+}
+
+/** Configured update-manifest public key (PEM), or null when unset. LEXVAULT_* wins over OPENLEX_* (config.js convention). Read per call: env is launch-time in production, per-case in tests. */
+function manifestPublicKeyPem() {
+  return process.env.LEXVAULT_UPDATE_PUBLIC_KEY_PEM || process.env.OPENLEX_UPDATE_PUBLIC_KEY_PEM || null
+}
+
+/**
+ * Classify a manifest's signature: 'absent' (no signature field),
+ * 'valid' / 'invalid' (Ed25519 check against the configured key), or
+ * 'unverifiable' (signed, but no key configured).
+ */
+function verifyManifestSignature(manifest) {
+  if (!manifest) return 'invalid'
+  if (!manifest.signature) return 'absent'
+  const pem = manifestPublicKeyPem()
+  if (!pem) return 'unverifiable'
+  let key
+  try {
+    key = crypto.createPublicKey(pem)
+  } catch {
+    return 'unverifiable' // key configured but unusable — operability, still refused
+  }
+  try {
+    const ok = crypto.verify(
+      null,
+      Buffer.from(manifestSignaturePayload(manifest), 'utf8'),
+      key,
+      Buffer.from(String(manifest.signature), 'base64'),
+    )
+    return ok ? 'valid' : 'invalid'
+  } catch {
+    return 'invalid'
+  }
+}
+
+/**
+ * Gate a fetched manifest before anything trusts its version/filename/
+ * sha256. Returns the classification; throws on invalid/unverifiable.
+ */
+function assertManifestTrusted(manifest) {
+  const verdict = verifyManifestSignature(manifest)
+  if (verdict === 'valid') return verdict
+  if (verdict === 'absent') {
+    // Transitional (slice 1): the server does not sign yet, so unsigned
+    // manifests still proceed. Gating follow-up before server-signing
+    // rollout: absent/empty signature must throw (at minimum when a key
+    // is configured) — until then an attacker stripping `signature`
+    // bypasses this check, and no signature-protection claim is licensed.
+    console.warn('[updater] update manifest is unsigned — proceeding on token channel + sha256 only (transitional; server not signing yet)')
+    return verdict
+  }
+  if (verdict === 'unverifiable') {
+    throw new Error('update manifest is signed but no public key is configured or the configured key is invalid (OPENLEX_UPDATE_PUBLIC_KEY_PEM) — refusing to trust it')
+  }
+  throw new Error('update manifest signature did NOT verify — refusing to trust it')
+}
+
 function streamSha256(p) {
   return new Promise((resolve, reject) => {
     const hash = require('crypto').createHash('sha256')
@@ -74,12 +172,94 @@ function streamSha256(p) {
   })
 }
 
+
+/** Fail-closed: a payload manifest without a valid sha256 must not be trusted. */
+function requireManifestSha256(manifest) {
+  const sha = manifest && manifest.sha256
+  if (typeof sha !== 'string' || !/^[0-9a-fA-F]{64}$/.test(sha)) {
+    throw new Error('manifest has no valid sha256 — refusing to trust payload')
+  }
+  return sha
+}
+
+/** Fail-closed: payload filename must be a safe basename .zip (no traversal). */
+function requireSafePayloadFilename(name) {
+  if (typeof name !== 'string' || !name || name !== path.basename(name) || /[\\/]/.test(name) || !/\.zip$/.test(name)) {
+    throw new Error('manifest has no valid payload filename — refusing to trust payload')
+  }
+  return name
+}
+
+/** Fail-closed: only a strictly newer version may be downloaded/applied. */
+function requireNewerVersion(remote, current) {
+  if (!remote || !current || compareVersion(remote, current) <= 0) {
+    throw new Error(`refusing non-newer update version ${remote} (current ${current})`)
+  }
+  return remote
+}
+
+/** Fail-closed: an archive entry must resolve inside destDir. */
+function requireSafeExtractionEntry(entry, destDir) {
+  const e = String(entry || '')
+  if (!e || path.isAbsolute(e) || /^[a-zA-Z]:[\\/]/.test(e)) throw new Error(`unsafe extraction entry: ${entry}`)
+  const dest = path.resolve(destDir)
+  const target = path.resolve(dest, e)
+  if (target !== dest && !target.startsWith(dest + path.sep)) throw new Error(`extraction entry escapes destination: ${entry}`)
+  return target
+}
+
+/**
+ * Fail-closed: refuse link/special entries in a verbose tar listing, and
+ * refuse any listing line that is not in the expected shape at all.
+ * Both GNU tar and bsdtar print a 10-char mode string first (`-rw-…`,
+ * `drwxr-xr-x`, `lrwx…` for symlinks, `hrw-…` for hardlinks; measured on
+ * GNU tar 1.35 and bsdtar 3.7.2, including bsdtar zip listings whose
+ * entries without unix modes synthesise `-rw-------`); a lexical name
+ * check cannot see that `sidecar/src` is a symlink to outside the
+ * staging dir, so any entry whose type char is not a regular file or
+ * directory is refused before extraction. A line that does not match
+ * the mode-string shape (unknown type char, malformed permissions, no
+ * whitespace-delimited rest) is refused too: an unrecognized listing
+ * format must never silently pass a link entry (PR #218 review note).
+ * An optional single ACL-marker char (+@/.) after the mode string is
+ * tolerated — it sits after the fixed 10 chars and cannot mask the
+ * type char. One more trap: bsdtar lists a hardlink whose header
+ * carries a size as a regular file (`-rw-r--r-- … name link to
+ * target`, measured on libarchive 3.7.2) while GNU tar prints `h…`
+ * for the same entry — so the ` link to ` suffix both tools append
+ * for hardlinks is refused whatever the type char says. (A payload
+ * filename literally containing ` link to ` would false-refuse;
+ * fail-closed, and our payload names never contain it.)
+ */
+const TAR_MODE_SHAPE = /^([bcdhlps?-])([r-][w-][xSs-])([r-][w-][xSs-])([r-][w-][xTt-])[+@.]?\s+\S/
+const TAR_HARDLINK_SUFFIX = /\slink to\s/
+function requireNoLinkTarEntries(verboseListing) {
+  const lines = String(verboseListing || '').split(/\r?\n/)
+  // A trailing newline terminates the last line; it is not a blank line.
+  if (lines[lines.length - 1] === '') lines.pop()
+  if (lines.length === 0) throw new Error('unsafe extraction entry (empty tar listing): refusing to extract')
+  for (const line of lines) {
+    const m = TAR_MODE_SHAPE.exec(line)
+    if (!m) throw new Error(`unsafe extraction entry (unrecognized tar listing line): ${line.trim().slice(0, 120)}`)
+    if (TAR_HARDLINK_SUFFIX.test(line) || (m[1] !== '-' && m[1] !== 'd')) throw new Error(`unsafe extraction entry (link or special file): ${line.trim().slice(0, 120)}`)
+  }
+}
+
 /** Extract a zip with bsdtar (ships with macOS and Windows 10+). */
 async function extractZip(zipPath, destDir) {
   // Windows: the system's bsdtar by full path. A GNU tar from Git for Windows
   // earlier on PATH cannot read zip files and takes "C:" for a remote host.
   const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar'
   fs.mkdirSync(destDir, { recursive: true })
+  // Fail-closed: list first and refuse any entry that escapes destDir (zip-slip).
+  let listing = ''
+  try { listing = execFileSync(tar, ['-tf', zipPath], { encoding: 'utf8', stdio: 'pipe' }) } catch (e) { throw new Error(`cannot list update payload: ${e.message}`) }
+  for (const entry of listing.split(/\r?\n/).filter(Boolean)) requireSafeExtractionEntry(entry, destDir)
+  // A lexically-safe name can still be a symlink pointing outside destDir;
+  // refuse link/special entries from the verbose listing before extracting.
+  let verbose = ''
+  try { verbose = execFileSync(tar, ['-tvf', zipPath], { encoding: 'utf8', stdio: 'pipe' }) } catch (e) { throw new Error(`cannot list update payload (verbose): ${e.message}`) }
+  requireNoLinkTarEntries(verbose)
   execFileSync(tar, ['-xf', zipPath, '-C', destDir], { stdio: 'pipe' })
 }
 
@@ -150,6 +330,7 @@ class Updater {
     this.applying = false
     this.pendingArtifactPath = null
     this.pendingVersion = null
+    this.pendingSha256 = null
   }
 
   emit(payload) {
@@ -175,6 +356,7 @@ class Updater {
       }
       const platform = platformKey()
       const manifest = await fetchJson(`${licenseBase()}/api/app/update/plugin-${platform}`, token)
+      assertManifestTrusted(manifest)
       const remote = manifest.version
       if (!remote) throw new Error('plugin update manifest missing version')
       if (compareVersion(remote, PLUGIN_VERSION) <= 0) {
@@ -205,22 +387,26 @@ class Updater {
      const token = loadToken()
      if (!token) throw new Error('no token — cannot download update')
     const manifest = await fetchJson(`${licenseBase()}/api/app/update/plugin-${platformKey()}`, token)
-    const artifactName = manifest.filename
-    if (!artifactName || !/\.zip$/.test(artifactName)) throw new Error('manifest has no valid payload filename')
+    assertManifestTrusted(manifest)
+    const expectedSha256 = requireManifestSha256(manifest)
+    const artifactName = requireSafePayloadFilename(manifest.filename)
+    requireNewerVersion(manifest.version, PLUGIN_VERSION)
 
-    const artifactPath = path.join(UPDATES_DIR, artifactName)
+    const artifactPath = safeJoin(UPDATES_DIR, artifactName)
+    const safeArtifactName = path.basename(String(artifactName))
     // Sweep old payloads so the updates dir doesn't grow unbounded.
     for (const f of fs.readdirSync(UPDATES_DIR)) {
-      if (f === artifactName || f === artifactName + '.partial') continue
-      if (f.endsWith('.zip')) { try { fs.unlinkSync(path.join(UPDATES_DIR, f)) } catch {} }
+      if (f === safeArtifactName || f === safeArtifactName + '.partial') continue
+      if (f.endsWith('.zip')) { try { fs.unlinkSync(safeJoin(UPDATES_DIR, f)) } catch {} }
     }
 
     if (fs.existsSync(artifactPath)) {
       // Already downloaded — verify; redownload on mismatch.
       const actual = await streamSha256(artifactPath)
-      if (!manifest.sha256 || actual === manifest.sha256) {
+      if (actual.toLowerCase() === expectedSha256.toLowerCase()) {
         this.pendingArtifactPath = artifactPath
         this.pendingVersion = manifest.version
+        this.pendingSha256 = expectedSha256
         return artifactPath
       }
       fs.rmSync(artifactPath, { force: true })
@@ -228,9 +414,10 @@ class Updater {
 
     const { downloadFile } = require('./downloads')
     let lastPct = -1
-    await downloadFile(`${licenseBase()}/api/app/update/plugin/${artifactName}`, artifactPath, {
+    await downloadFile(`${licenseBase()}/api/app/update/plugin/${encodeURIComponent(safeArtifactName)}`, artifactPath, {
       token,
-      expectedSha256: manifest.sha256,
+      expectedSha256: expectedSha256,
+      requireSha256: true,
       onProgress: (e) => {
         const pct = e.pct
         if (pct !== lastPct) { lastPct = pct; this.emit({ kind: 'downloading', pct, received: e.received, total: e.total }) }
@@ -239,6 +426,7 @@ class Updater {
 
     this.pendingArtifactPath = artifactPath
     this.pendingVersion = manifest.version
+    this.pendingSha256 = expectedSha256
     return artifactPath
   }
 
@@ -249,8 +437,29 @@ class Updater {
   async apply() {
     if (this.applying) throw new Error('update already in progress')
     if (!this.pendingArtifactPath) throw new Error('no downloaded update to apply')
+    // TOCTOU re-check at apply time: download() validated the pending
+    // version, but apply is a separate request — a stale or tampered
+    // pendingVersion must not swap in a downgrade/equal payload.
+    requireNewerVersion(this.pendingVersion, PLUGIN_VERSION)
+    // TOCTOU re-hash: download() verified the payload sha256, but the file
+    // could have been swapped between download and apply. Only download()
+    // sets pendingArtifactPath in production and it always records the
+    // hash, so a missing recorded hash means apply() was handed an
+    // unverified artifact — refuse rather than skip the re-check.
+    if (!this.pendingSha256) throw new Error('no recorded sha256 for pending update artifact — refusing to apply')
+    // Set the gate before the first await: check-and-set must be atomic
+    // or a concurrent apply()/download() interleaves past it.
     this.applying = true
     try {
+      let actual
+      try {
+        actual = await streamSha256(this.pendingArtifactPath)
+      } catch (e) {
+        throw new Error(`sha256 re-check failed for pending update artifact — refusing to apply (${e.message})`)
+      }
+      if (actual.toLowerCase() !== String(this.pendingSha256).toLowerCase()) {
+        throw new Error(`sha256 mismatch for pending update artifact — refusing to apply (expected ${this.pendingSha256}, got ${actual})`)
+      }
       // applyUpdate is a module-level function reading this.pendingVersion —
       // bind the Updater instance (dropping the bind broke the marker write).
       const backup = await applyUpdate.bind(this)(this.pendingArtifactPath, this.emit)
@@ -304,4 +513,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip }
+module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries }

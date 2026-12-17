@@ -39,9 +39,9 @@ const MAX_STEPS = 12
 // ── storage ──────────────────────────────────────────────────────────────
 const file = (id) => path.join(PLAN_DIR, `${String(id).replace(/[^\w-]/g, '')}.json`)
 function save(plan) {
-  fs.mkdirSync(PLAN_DIR, { recursive: true })
+  fs.mkdirSync(PLAN_DIR, { recursive: true, mode: 0o700 })
   plan.updatedAt = new Date().toISOString()
-  fs.writeFileSync(file(plan.id) + '.tmp', JSON.stringify(plan, null, 1))
+  fs.writeFileSync(file(plan.id) + '.tmp', JSON.stringify(plan, null, 1), { mode: 0o600 })
   fs.renameSync(file(plan.id) + '.tmp', file(plan.id))
   return plan
 }
@@ -66,7 +66,10 @@ function cleanSteps(raw, { documents = [] } = {}) {
   const docByName = (f) => {
     if (!f) return null
     const s = String(f)
-    if (path.isAbsolute(s)) return s
+    if (path.isAbsolute(s)) {
+      const hit = documents.find((d) => path.resolve(d) === path.resolve(s))
+      return hit || null
+    }
     return documents.find((d) => path.basename(d) === s) || documents.find((d) => path.basename(d).toLowerCase().includes(s.toLowerCase())) || null
   }
   for (const [i, r] of (Array.isArray(raw) ? raw : []).entries()) {
@@ -123,6 +126,10 @@ DOCUMENTS IN THE MATTER (${documents.length}): ${documents.slice(0, 60).map((d) 
 }
 
 async function propose({ goal, matterId = null, documents } = {}) {
+  // The proposal knows its matter: establish the policy context here when
+  // the caller forgot to wrap, so the planning call is judged by that rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(matterId, () => propose({ goal, matterId, documents }))
   if (!String(goal || '').trim()) throw new Error('describe the goal')
   const docs = documents?.length ? documents.map((d) => path.resolve(String(d))) : wf.listDocs(wf.matterFolders(matterId))
   const playbooks = ['', ...wf.bundledPlaybooks()].filter(Boolean)
@@ -184,7 +191,7 @@ async function runStep(plan, step, { signal, onProgress }) {
       const { runAction } = require('./agent')
       const { Document } = require('./doc')
       const skills = require('./skills')
-      const text = step.kind === 'skill' ? String(await wf.readDoc(a.file)) : ''
+      const text = step.kind === 'skill' ? String(await wf.readDoc(require('./workflows_docs').resolveDoc(plan.matterId, a.file, { strict: true }))) : ''
       // Same context the chat route gives the agent (law search needs search + embeddings).
       const doc = new Document(text, `plan:${plan.id}:${step.id}`)
       const ctx = { doc, memory: null, session: null, search: require('./search'), embeddings: require('./embeddings'), summary: () => doc.summary() }
@@ -210,6 +217,10 @@ async function runStep(plan, step, { signal, onProgress }) {
  */
 async function run(id, { signal, onProgress } = {}) {
   let plan = get(id)
+  // The plan knows its matter: establish the policy context here when the
+  // caller forgot to wrap, so every step is judged by the plan matter's rule.
+  const policy = require('./policy')
+  if (!policy.hasMatterContext()) return policy.withMatter(plan.matterId, () => run(id, { signal, onProgress }))
   if (plan.status === 'proposed') throw new Error('approve the plan before running it')
   if (['done', 'stopped'].includes(plan.status)) return plan
   plan.status = 'running'

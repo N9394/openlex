@@ -66,16 +66,16 @@ async function add({ name, buffer, file: f, matterId = null, sessionId = null, o
   if (!gate.allowed) { const e = new Error(`Attaching ${label} is not allowed by your firm's rules.`); e.code = 'NOT_ALLOWED'; throw e }
   let src
   if (buffer) src = { buffer: Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer), name: label }
-  else if (f) src = { file: require('./workflows_docs').resolveDoc(matterId, String(f)), name: label }
+  else if (f) src = { file: require('./workflows_docs').resolveDoc(matterId, String(f), {strict: true}), name: label }
   else throw new Error('nothing to attach: send the file (name + data) or a document of the matter (file)')
   const r = await require('./read').readDocument(src, { ocr })
   if (!r.text.trim()) { const e = new Error(`${label}: no text found${r.kind === 'pdf' ? ' (a scan where text recognition found nothing?)' : ''}`); e.code = 'EMPTY'; throw e }
-  fs.mkdirSync(DIR, { recursive: true })
+  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 })
   prune()
   const id = `att_${crypto.randomBytes(8).toString('hex')}`
   const meta = { id, name: r.name, kind: r.kind, bytes: r.bytes, chars: r.chars, pages: r.pages, ocrPages: r.ocrPages, tokens: r.tokens, ...(r.attachments ? { attachments: r.attachments } : {}), matterId: matterId || null, sessionId: sessionId || null, at: new Date().toISOString() }
-  fs.writeFileSync(file(id, 'txt'), r.text, 'utf8')
-  fs.writeFileSync(file(id, 'json'), JSON.stringify(meta, null, 2))
+  fs.writeFileSync(file(id, 'txt'), r.text, { encoding: 'utf8', mode: 0o600 })
+  fs.writeFileSync(file(id, 'json'), JSON.stringify(meta, null, 2), { mode: 0o600 })
   return describe(meta, r.text)
 }
 

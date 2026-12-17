@@ -77,14 +77,40 @@ function wrap(text, label) {
   return `${OPEN(cleanLabel(label))}\n${neutralise(text)}\n${CLOSE}`
 }
 
-/** Our own messages to the model (refusals, errors) are not wrapped. */
-const OWN_MESSAGE = /^(ERROR|BLOCKED|NO RESULTS|SEARCH ERROR|That section is ALREADY|\[(Delegation failed|Compressed|Evicted))/
+/**
+ * Our own one-line messages to the model (a decline, a cache note) are not
+ * wrapped. The test is the FULL template, end to end, never a prefix: a
+ * web page that begins "ERROR: …" or "NO RESULTS …" is outside text and
+ * must be wrapped and counted like any other — content can never prove
+ * that the engine wrote it. (readTool does not use this at all: a result
+ * the lawyer allowed counts as read whatever it starts with. forModel
+ * applies the exemption only without sourced provenance.)
+ */
+const OWN_TEMPLATES = [
+  /^ERROR: The lawyer declined: .*\. Do not retry this tool; continue without it and tell the lawyer what you could not do\.$/,
+  /^That section is ALREADY in your context verbatim \(full document text or PRE-READ SECTIONS\)\. Do not re-fetch it — proceed with your analysis of it\.$/,
+  /^\[Compressed: \d+ → \d+ chars, evicted \d+ tool results\]$/,
+  /^\[Evicted: .* — findings preserved in analysis summary\]$/,
+]
 
-/** A tool result as the model gets it: wrapped when it comes from outside. */
-function forModel(tool, output, args = {}) {
+/** True only for the engine's own complete one-line templates (see above). */
+function isOwnMessage(text) {
+  const t = String(text ?? '')
+  return !t.includes('\n') && OWN_TEMPLATES.some((re) => re.test(t))
+}
+
+/**
+ * A tool result as the model gets it: wrapped when it comes from outside.
+ * `opts.sourced` marks provenance: the output came from the tool itself
+ * (the readTool path), so the own-message exemption never applies —
+ * sourced content cannot borrow engine voice by shape. Without it the
+ * presentation is engine-origin (a real decline, a suppress note) and
+ * the exemption stands.
+ */
+function forModel(tool, output, args = {}, opts = {}) {
   const src = sourceOf(tool)
   const text = String(output ?? '')
-  if (!src || !text.trim() || OWN_MESSAGE.test(text)) return text
+  if (!src || !text.trim() || (!opts.sourced && isOwnMessage(text))) return text
   return wrap(text, labelFor(tool, args, src))
 }
 
@@ -122,7 +148,11 @@ class Turn {
     const src = sourceOf(tool)
     if (!src || TRUSTED_READS.has(tool)) return
     const text = String(output ?? '')
-    if (!text.trim() || OWN_MESSAGE.test(text)) return
+    // No "own message" exemption here: the caller only records results the
+    // lawyer allowed, and outside text cannot become ours by starting with
+    // ERROR: or NO RESULTS. Engine error lines count as read too — asking
+    // once too often after a failed fetch is the safe direction.
+    if (!text.trim()) return
     this.read(src, text, labelFor(tool, args, src))
   }
 
@@ -338,4 +368,4 @@ function warningText(kinds) {
   return `What would be sent contains ${list.join(' and ')}. That is how hidden instructions try to get data out. Allow it only if you asked for exactly this.`
 }
 
-module.exports = { TAG, wrap, neutralise, forModel, sourceOf, labelFor, Turn, guard, findings, scoped, SOURCES, OUTBOUND, ALWAYS_ASK }
+module.exports = { TAG, wrap, neutralise, forModel, isOwnMessage, sourceOf, labelFor, Turn, guard, findings, scoped, SOURCES, OUTBOUND, ALWAYS_ASK }

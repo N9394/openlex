@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "threshold": 0.1,
+  "estimator": "ceil(chars/4) — sidecar/src/compress.js estimateTokens, applied to message/content text at the fake model",
+  "updated_from": "scripts/check-token-baseline.mjs --update",
+  "profiles": {
+    "local-small": {
+      "analyse": 8947,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 8188,
+      "judge": 3947,
+      "panel": 9374,
+      "review-word": 17573,
+      "retry-probe": 64
+    },
+    "frontier": {
+      "analyse": 7085,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 11636,
+      "judge": 3947,
+      "panel": 4344,
+      "review-word": 14154,
+      "retry-probe": 64
+    },
+    "compact": {
+      "analyse": 7085,
+      "review": 12184,
+      "draft": 547,
+      "investigate": 11636,
+      "judge": 3947,
+      "panel": 4444,
+      "review-word": 14203,
+      "retry-probe": 64
+    }
+  }
+}

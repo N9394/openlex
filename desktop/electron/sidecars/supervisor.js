@@ -35,11 +35,12 @@
  * already accommodates that — it just looks for binaries at the resolved paths.
  */
 
-const { spawn } = require('child_process')
+const { spawn, execFile } = require('child_process')
 const path = require('path')
 const fs = require('fs')
 const http = require('http')
 const net = require('net')
+const qdrantPorts = require('./qdrant-ports')
 
 const PORTS = {
   qdrant: 16333,
@@ -74,6 +75,14 @@ class Supervisor {
     fs.mkdirSync(this.paths.qdrantData, { recursive: true })
 
     emit({ stage: 'qdrant', state: 'starting' })
+    // A previous instance that died without stop() (crash, force-quit, update)
+    // leaves its Qdrant holding 16333/16334 — the exact Windows 0.3.0 failure.
+    // Clean up OUR orphan (pidfile + owner must both say Qdrant/OpenLex) before
+    // spawning; anything else is left alone and named by diagnoseQdrant().
+    try { this._qdrantOrphanCleanup = await this._cleanupOrphanQdrant() } catch (err) {
+      console.warn(`[qdrant] orphan cleanup failed (continuing): ${err.message}`)
+      this._qdrantOrphanCleanup = null
+    }
     await this._startQdrant()
     await this._wait(`http://127.0.0.1:${PORTS.qdrant}/healthz`, 30_000)
     emit({ stage: 'qdrant', state: 'ready' })
@@ -177,6 +186,12 @@ class Supervisor {
     }
     this.children = []
     this._llmChild = null
+    // Our Qdrant is gone now: its pidfile must not point the next start at a reused pid.
+    try {
+      const recorded = parseInt(fs.readFileSync(this._pidFile(), 'utf8'), 10)
+      if (recorded && this._qdrantChild && recorded === this._qdrantChild.pid) fs.unlinkSync(this._pidFile())
+    } catch {}
+    this._qdrantChild = null
   }
 
   // -------------------------------------------------------------------------
@@ -213,6 +228,127 @@ class Supervisor {
     this._qdrantChild = child
     this._qdrantBinary = binary
     this.children.push(child)
+    // Record our pid so the next start can clean up this Qdrant if we die uncleanly.
+    try { if (child.pid) fs.writeFileSync(this._pidFile(), String(child.pid)) } catch (err) {
+      console.warn(`[qdrant] could not record its pid for orphan cleanup: ${err.message}`)
+    }
+  }
+
+  /** The pidfile of the Qdrant this install last spawned (orphan cleanup). */
+  _pidFile() { return path.join(this.paths.qdrantData, 'qdrant.pid') }
+
+  /** Is a process with this pid alive? (EPERM still means alive.) */
+  _pidAlive(pid) {
+    if (!(pid > 0)) return false
+    try { process.kill(pid, 0); return true } catch (err) { return err.code === 'EPERM' }
+  }
+
+  /** Who is this pid? { pid, name, path, cmdline } or null. Tests replace this. */
+  async _processOwner(pid) {
+    if (!pid) return null
+    try {
+      if (process.platform === 'win32') {
+        const { stdout } = await execFileAsync('powershell', [
+          '-NoProfile', '-Command',
+          `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${Number(pid)}"; if ($p) { "$($p.Name)|$($p.ExecutablePath)" }`,
+        ], 5000)
+        const info = qdrantPorts.parseProcessInfo(stdout)
+        return info.name || info.path ? { pid, ...info } : null
+      }
+      if (process.platform === 'linux') {
+        let exe = ''
+        let cmdline = ''
+        try { exe = fs.readlinkSync(`/proc/${pid}/exe`) } catch {}
+        try { cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim() } catch {}
+        if (exe || cmdline) return { pid, name: exe ? path.basename(exe) : '', path: exe, cmdline }
+      }
+      const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'comm=,args='], 3000)
+      const line = String(stdout || '').trim()
+      return line ? { pid, name: line.split(/\s+/)[0], path: '', cmdline: line } : null
+    } catch { return null }
+  }
+
+  /** Who listens on this TCP port? { pid, name, path } or null. Tests replace this. */
+  async _portOwner(port) {
+    try {
+      let pid = null
+      if (process.platform === 'win32') {
+        const { stdout } = await execFileAsync('netstat', ['-ano', '-p', 'TCP'], 5000)
+        pid = qdrantPorts.parseNetstatWindows(stdout, port)
+      } else if (process.platform === 'linux') {
+        try {
+          const { stdout } = await execFileAsync('ss', ['-ltnp'], 3000)
+          pid = qdrantPorts.parseSsLinux(stdout, port)
+        } catch { /* fall through to lsof */ }
+        if (!pid) {
+          const { stdout } = await execFileAsync('lsof', [`-tiTCP:${port}`, '-sTCP:LISTEN'], 3000)
+          pid = qdrantPorts.parseLsof(stdout)
+        }
+      } else {
+        const { stdout } = await execFileAsync('lsof', [`-tiTCP:${port}`, '-sTCP:LISTEN'], 3000)
+        pid = qdrantPorts.parseLsof(stdout)
+      }
+      if (!pid) return null
+      const owner = await this._processOwner(pid)
+      return owner ? { ...owner, pid } : { pid, name: '', path: '' }
+    } catch { return null }
+  }
+
+  /** Is anything accepting TCP connections on 127.0.0.1:`port`? */
+  _portInUse(port) {
+    return new Promise(resolve => {
+      const s = net.createConnection({ host: '127.0.0.1', port, timeout: 500 })
+      s.on('connect', () => { s.destroy(); resolve(true) })
+      s.on('error', () => resolve(false))
+      s.on('timeout', () => { s.destroy(); resolve(false) })
+    })
+  }
+
+  /**
+   * Terminate a pid: SIGTERM, brief wait, owner re-check, SIGKILL, brief wait.
+   * Returns 'gone' only when the process is verified dead, 'failed' when it
+   * survived (EPERM, stubborn), 'aborted' when the re-check no longer
+   * recognizes the pid as ours (recycled in the meantime).
+   */
+  async _killPid(pid) {
+    try { process.kill(pid, 'SIGTERM') } catch { /* EPERM etc.: fall through to the liveness check */ }
+    for (let i = 0; i < 20 && this._pidAlive(pid); i++) await new Promise(r => setTimeout(r, 100))
+    if (!this._pidAlive(pid)) return 'gone'
+    // Owner re-check before escalating: the pid may have been recycled during the wait.
+    const owner = await this._processOwner(pid).catch(() => null)
+    if (!owner || !qdrantPorts.classifyOwner(owner).isOurs) return 'aborted'
+    try { process.kill(pid, 'SIGKILL') } catch {}
+    for (let i = 0; i < 10 && this._pidAlive(pid); i++) await new Promise(r => setTimeout(r, 100))
+    return this._pidAlive(pid) ? 'failed' : 'gone'
+  }
+
+  /**
+   * Clean up OUR leftover Qdrant from a previous instance, before spawning a
+   * new one. Kills only when the pidfile pid is alive AND its owner is
+   * recognizably Qdrant/OpenLex — a reused pid belonging to an unrelated
+   * program is refused (and kept for the failure dialog to explain).
+   */
+  async _cleanupOrphanQdrant() {
+    const file = this._pidFile()
+    let pid = 0
+    try { pid = parseInt(fs.readFileSync(file, 'utf8'), 10) } catch { return { action: 'none' } }
+    const drop = () => { try { fs.unlinkSync(file) } catch {} }
+    // pid must be a real, positive, foreign pid: process.kill(-pid) would
+    // probe a process GROUP, and our own pid must never be a target.
+    if (!(pid > 0) || pid === process.pid) { drop(); return { action: 'stale', pid: pid > 0 ? pid : null } }
+    if (!this._pidAlive(pid)) { drop(); return { action: 'stale', pid } }
+    const owner = await this._processOwner(pid)
+    if (!owner) return { action: 'refused-unknown', pid }
+    if (!qdrantPorts.classifyOwner(owner).isOurs) return { action: 'refused', pid, owner }
+    console.log(`[qdrant] cleaning up orphaned Qdrant from a previous OpenLex instance (pid ${pid})`)
+    const outcome = await this._killPid(pid)
+    if (outcome === 'gone') { drop(); return { action: 'killed', pid, owner } }
+    // Not verified dead (or no longer ours): keep the pidfile — this launch's
+    // failure dialog names the holder (orphanCleanup.kill-failed). Note the
+    // spawn below overwrites the pidfile with the new child's pid, so
+    // retry-across-launches relies on the dialog, not the file.
+    if (outcome === 'aborted') return { action: 'refused', pid, owner }
+    return { action: 'kill-failed', pid, owner }
   }
 
   // Diagnostic helper — answers WHY qdrant isn't ready when waitForHttp
@@ -220,20 +356,26 @@ class Supervisor {
   // "Timeout waiting for http://127.0.0.1:16333/healthz" with something
   // a non-engineer can act on.
   async diagnoseQdrant() {
-    const out = { binary: this._qdrantBinary, exists: !!this._qdrantBinary && fs.existsSync(this._qdrantBinary) }
+    const out = { binary: this._qdrantBinary, exists: !!this._qdrantBinary && fs.existsSync(this._qdrantBinary), qdrantData: this.paths.qdrantData }
     out.processAlive = !!(this._qdrantChild && !this._qdrantChild.killed && this._qdrantExit === null)
     if (this._qdrantExit) out.exit = this._qdrantExit
     out.logTail = (this._qdrantLog || []).slice(-15)
-    // Port-conflict probe: is something OTHER than us answering on 16333?
-    // If our child exited, port might still be held by whoever stole it.
+    // The real failure, when Qdrant printed one (e.g. "address already in
+    // use … os error 10048"): the dialog leads with this line, not warnings.
+    out.errorLines = qdrantPorts.extractErrorLines(out.logTail)
+    out.addressInUse = qdrantPorts.isAddressInUse(out.logTail)
+    if (this._qdrantOrphanCleanup) out.orphanCleanup = this._qdrantOrphanCleanup
+    // Port-conflict probe: is something OTHER than us answering on 16333
+    // (and the gRPC twin 16334)? When our child died on a taken port, the
+    // holder may be a leftover instance of ours or an unrelated program —
+    // identify it (name/PID/path) so the dialog can name it.
     try {
-      const net = require('net')
-      out.portInUse = await new Promise(resolve => {
-        const s = net.createConnection({ host: '127.0.0.1', port: PORTS.qdrant, timeout: 500 })
-        s.on('connect', () => { s.destroy(); resolve(true) })
-        s.on('error', () => resolve(false))
-        s.on('timeout', () => { s.destroy(); resolve(false) })
-      })
+      out.portInUse = await this._portInUse(PORTS.qdrant)
+      out.grpcPortInUse = await this._portInUse(PORTS.qdrant + 1)
+      if ((out.portInUse || out.grpcPortInUse || out.addressInUse) && !out.processAlive) {
+        // Name the holder of whichever port is actually taken (16333, else 16334).
+        out.portOwner = await this._portOwner(out.portInUse ? PORTS.qdrant : PORTS.qdrant + 1).catch(() => null)
+      }
     } catch { out.portInUse = null }
     // Storage dir writability check (Windows AV often locks a fresh dir)
     try {
@@ -384,12 +526,19 @@ telemetry_disabled: true
       // /api/chat/completions etc. We translate here so neither side has to
       // know about the other.
       if (req.method === 'GET' && (req.url === '/api/tags' || req.url === '/api/tags/')) {
+        // ONE entry with the real model name and size (F-04). This proxy
+        // used to return two size-0 'local' placeholders, which the model
+        // picker listed as two identical rows, both "in use".
+        const file = this._llmModelPath || this.modelPath
+        let name = 'local'
+        let size = 0
+        if (file) {
+          try { size = fs.statSync(file).size; name = path.basename(file).replace(/\.gguf$/i, '') } catch { /* not spawned yet */ }
+        }
+        if (name === 'local' && process.env.OLLAMA_MODEL && process.env.OLLAMA_MODEL !== 'local') name = process.env.OLLAMA_MODEL
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({
-          models: [
-            { name: process.env.OLLAMA_MODEL || 'local', model: 'local', size: 0, modified_at: new Date().toISOString() },
-            { name: process.env.OLLAMA_MODEL_FAST || 'local', model: 'local', size: 0, modified_at: new Date().toISOString() },
-          ],
+          models: [{ name, model: name, size, modified_at: new Date().toISOString() }],
         }))
         return
       }
@@ -459,7 +608,9 @@ telemetry_disabled: true
   async _handleViaEngine(engine, clientReq, clientRes) {
     const bodyBuf = await new Promise((resolve, reject) => {
       const chunks = []
-      clientReq.on('data', c => chunks.push(c))
+      let size = 0
+      const limit = 20 * 1024 * 1024
+      clientReq.on('data', c => { size += c.length; if (size > limit) { reject(new Error('body too large')); clientReq.destroy(); return } chunks.push(c) })
       clientReq.on('end', () => resolve(Buffer.concat(chunks)))
       clientReq.on('error', reject)
     })
@@ -514,7 +665,9 @@ telemetry_disabled: true
     // Buffer the incoming Ollama-format body so we can transform it.
     const bodyBuf = await new Promise((resolve, reject) => {
       const chunks = []
-      clientReq.on('data', c => chunks.push(c))
+      let size = 0
+      const limit = 20 * 1024 * 1024
+      clientReq.on('data', c => { size += c.length; if (size > limit) { reject(new Error('body too large')); clientReq.destroy(); return } chunks.push(c) })
       clientReq.on('end', () => resolve(Buffer.concat(chunks)))
       clientReq.on('error', reject)
     })
@@ -991,6 +1144,15 @@ function resolveBinary(binDir, name) {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
   const ext = platform === 'win32' ? '.exe' : ''
   return path.join(binDir, `${name}-${platform}-${arch}${ext}`)
+}
+
+function execFileAsync(file, args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(err)
+      else resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') })
+    })
+  })
 }
 
 function pipeLogs(child, label) {

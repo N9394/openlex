@@ -22,6 +22,7 @@ const http = require('http')
 const https = require('https')
 const { LICENSE_URL, DATA_DIR } = require('./config')
 const { loadToken } = require('./license')
+const { tlsRejectUnauthorized } = require('./tls_policy')
 
 const MODELS_DIR = path.join(DATA_DIR, 'models')
 const PACKS_DIR = path.join(DATA_DIR, 'packs')
@@ -30,21 +31,43 @@ const REGISTRY_PATH = path.join(DATA_DIR, 'tiers.json')
 fs.mkdirSync(MODELS_DIR, { recursive: true })
 fs.mkdirSync(PACKS_DIR, { recursive: true })
 
+function safeJoin(base, name) {
+  const raw = String(name ?? '')
+  const baseName = path.basename(raw)
+  if (!raw || !baseName || baseName === '.' || baseName === '..' || baseName !== raw || raw.includes('\0') || raw.includes('/') || raw.includes('\\')) {
+    throw new Error(`unsafe filename from registry: ${JSON.stringify(raw)}`)
+  }
+  const dest = path.resolve(base, baseName)
+  const root = path.resolve(base) + path.sep
+  if (!dest.startsWith(root)) throw new Error(`unsafe filename escapes directory: ${JSON.stringify(raw)}`)
+  return dest
+}
+
 function licenseBase() {
   if (!LICENSE_URL) throw new Error('No download server in this build (community build): add models and law packs locally, or install a distribution that provides them.')
   const u = new URL(LICENSE_URL)
   return `${u.protocol}//${u.host}`
 }
 
+// Bearer tokens must not cross the network in cleartext. Loopback http
+// never leaves this machine (local dev/tests), so it is exempt — the
+// same loopback-only exception install.ps1 makes for its release URL.
+function isLoopbackHost(hostname) {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
+}
+
 function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr)
+    if (token && u.protocol !== 'https:' && !isLoopbackHost(u.hostname)) {
+      return reject(new Error(`refusing to send Bearer token over non-HTTPS URL (${u.protocol}//${u.host})`))
+    }
     const headers = { 'User-Agent': 'OpenLex-Engine' }
     if (token) headers.Authorization = `Bearer ${token}`
     if (range) headers.Range = `bytes=${range}-`
     const reqLib = u.protocol === 'http:' ? http : https
     const req = reqLib.request(
-      { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET', headers, timeout: timeoutMs },
+      { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET', headers, timeout: timeoutMs, rejectUnauthorized: tlsRejectUnauthorized() },
       (res) => {
         if (res.statusCode === 401 || res.statusCode === 403) {
           res.resume()
@@ -76,10 +99,13 @@ function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
 async function fetchJson(urlStr, token) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr)
+    if (token && u.protocol !== 'https:' && !isLoopbackHost(u.hostname)) {
+      return reject(new Error(`refusing to send Bearer token over non-HTTPS URL (${u.protocol}//${u.host})`))
+    }
     const reqLib = u.protocol === 'http:' ? http : https
     const req = reqLib.request(
       { hostname: u.hostname, port: u.port || (u.protocol === 'http:' ? 80 : 443), path: u.pathname + u.search, method: 'GET',
-        headers: token ? { Authorization: `Bearer ${token}` } : {}, timeout: 20000 },
+        headers: token ? { Authorization: `Bearer ${token}` } : {}, timeout: 20000, rejectUnauthorized: tlsRejectUnauthorized() },
       (res) => {
         const chunks = []
         res.on('data', (c) => chunks.push(c))
@@ -140,7 +166,12 @@ function modelInfo(variant) {
  * Download a file from the license server to dest, resuming any existing
  * partial, streaming to onProgress, and verifying SHA-256 before rename.
  */
-async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize, onProgress, what = 'file' }) {
+async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize, requireSha256, onProgress, what = 'file' }) {
+  // Fail closed when the caller requires integrity verification but no
+  // expected hash was supplied — refuse before touching the network/disk.
+  if (requireSha256 && !expectedSha256) {
+    throw new Error(`${what}: no expected sha256 supplied — refusing unverified download`)
+  }
   const partial = dest + '.partial'
   let offset = 0
   if (fs.existsSync(partial)) offset = fs.statSync(partial).size
@@ -169,8 +200,8 @@ async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize,
   }
 
   const actual = await streamSha256(partial)
-  if (expectedSha256 && actual !== expectedSha256) {
-    throw new Error(`${what} checksum mismatch (got ${actual.slice(0, 12)}…, expected ${expectedSha256.slice(0, 12)}…) — delete ${partial} and retry`)
+  if (expectedSha256 && actual !== String(expectedSha256).toLowerCase()) {
+    throw new Error(`${what} checksum mismatch (got ${actual.slice(0, 12)}…, expected ${String(expectedSha256).slice(0, 12)}…) — delete ${partial} and retry`)
   }
   fs.renameSync(partial, dest)
   onProgress?.({ kind: 'download-progress', what, received: fs.statSync(dest).size, total: fs.statSync(dest).size, pct: 100, done: true })
@@ -183,7 +214,7 @@ async function downloadModel(variant, opts = {}) {
   if (!token) throw new Error('no login token — paste it in Settings first')
   const info = modelInfo(variant) || (await fetchRegistry(true)).models?.[variant]
   if (!info) throw new Error(`unknown model variant: ${variant}`)
-  const dest = path.join(MODELS_DIR, info.filename)
+  const dest = safeJoin(MODELS_DIR, info.filename)
   if (fs.existsSync(dest)) {
     if (info.sha256 && (await streamSha256(dest)) === info.sha256) {
       opts.onProgress?.({ kind: 'download-progress', what: variant, received: fs.statSync(dest).size, total: fs.statSync(dest).size, pct: 100, done: true, cached: true })
@@ -201,12 +232,21 @@ async function downloadModel(variant, opts = {}) {
 }
 
 /** Download a jurisdiction pack, then ingest it into the local Qdrant. */
+/** Validation regexes for downloadPack inputs. */
+const JURISDICTION_RE = /^[a-z]{2,3}(-[a-z0-9]+)?$/i
+const VERSION_RE = /^[A-Za-z0-9._-]+$/
+
+/** Download a jurisdiction pack, then ingest it into the local Qdrant. */
 async function downloadPack(jurisdiction, opts = {}) {
-  const token = opts.token || loadToken()
-  if (!token) throw new Error('no login token — paste it in Settings first')
+  // Strict allowlist: jurisdiction must match known pattern; version must contain safe chars only.
+  if (!JURISDICTION_RE.test(String(jurisdiction))) throw new Error(`invalid jurisdiction: ${jurisdiction}`)
   const version = opts.version || (await currentPackVersion(jurisdiction))
   if (!version) throw new Error(`no pack version known for ${jurisdiction}`)
-  const dest = path.join(PACKS_DIR, `${jurisdiction.toLowerCase()}-${version}.lvpack`)
+  const safeJur = String(jurisdiction || '').toLowerCase()
+  const safeVer = String(version || '')
+  if (!/^[a-z0-9-]+$/.test(safeJur)) throw new Error(`unsafe jurisdiction: ${JSON.stringify(jurisdiction)}`)
+  if (!/^[A-Za-z0-9._-]+$/.test(safeVer)) throw new Error(`unsafe pack version: ${JSON.stringify(version)}`)
+  const dest = safeJoin(PACKS_DIR, `${safeJur}-${safeVer}.lvpack`)
   if (fs.existsSync(dest)) {
     opts.onProgress?.({ kind: 'download-progress', what: jurisdiction, received: fs.statSync(dest).size, total: fs.statSync(dest).size, pct: 100, done: true, cached: true })
   } else {
@@ -230,7 +270,7 @@ async function installedModels() {
   try {
     const reg = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'))
     for (const [variant, info] of Object.entries(reg.models || {})) {
-      const p = path.join(MODELS_DIR, info.filename)
+      let p; try { p = safeJoin(MODELS_DIR, info.filename) } catch { out.push({ variant, filename: info.filename, installed: false, size_bytes: info.size_bytes, unsafe: true }); continue }
       const ok = fs.existsSync(p) && (!info.sha256 || (await streamSha256(p)) === info.sha256)
       out.push({ variant, filename: info.filename, installed: ok, size_bytes: info.size_bytes })
     }

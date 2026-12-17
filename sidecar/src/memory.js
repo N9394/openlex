@@ -16,14 +16,24 @@ try { sqlite = require('better-sqlite3') } catch { /* fall back to JSON */ }
 
 // <data dir>/memory (~/.lexvault/memory unless LEXVAULT_DATA_DIR says otherwise).
 const DATA_DIR = path.join(require('./config').DATA_DIR, 'memory')
-fs.mkdirSync(DATA_DIR, { recursive: true })
+fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
 
 const safeId = (docId) => String(docId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')
+
+const _open = new Set()
+function closeAll() {
+  for (const m of Array.from(_open)) { try { m.close() } catch { /* best effort */ } }
+}
 
 function dbFor(docId) {
   const safe = safeId(docId)
   if (sqlite) {
-    const db = sqlite(path.join(DATA_DIR, `${safe}.sqlite`))
+    const dbFile = path.join(DATA_DIR, `${safe}.sqlite`)
+    const db = sqlite(dbFile)
+    // better-sqlite3 creates the file itself (no mode option): tighten it
+    // owner-only after open — this also covers a file created by an older
+    // build. POSIX only; Windows ACLs on the profile protect it there.
+    if (process.platform !== 'win32') { try { fs.chmodSync(dbFile, 0o600) } catch { /* keep the umask mode */ } }
     db.exec(`
       CREATE TABLE IF NOT EXISTS facts (id INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT, claim TEXT, section TEXT, created_at TEXT DEFAULT (datetime('now')));
       CREATE TABLE IF NOT EXISTS glossary (term TEXT PRIMARY KEY, definition TEXT);
@@ -42,6 +52,7 @@ class DocMemory {
   constructor(docId) {
     this.docId = docId
     this.sql = sqlite ? dbFor(docId) : dbFor(docId)
+    _open.add(this)
   }
 
   addFact(entity, claim, section) {
@@ -93,11 +104,15 @@ class DocMemory {
   }
 
   _persistJson() {
-    fs.writeFileSync(this.sql.file, JSON.stringify(this.sql.state, null, 2))
+    fs.writeFileSync(this.sql.file, JSON.stringify(this.sql.state, null, 2), { mode: 0o600 })
   }
 
   close() {
-    if (sqlite && this.sql.close) this.sql.close()
+    _open.delete(this)
+    if (sqlite && this.sql && typeof this.sql.close === 'function') {
+      try { this.sql.close() } catch { /* already closed */ }
+      this.sql = null
+    }
   }
 }
 
@@ -126,4 +141,4 @@ function factsFor(docId) {
   return []
 }
 
-module.exports = { DocMemory, factsFor, DATA_DIR }
+module.exports = { DocMemory, factsFor, DATA_DIR, closeAll }

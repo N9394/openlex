@@ -85,7 +85,7 @@ export function RecordView({ matterId = null }) {
       ${error ? html`<${Note} kind="bad">${error}<//>` : null}
       ${busy ? html`<${Spinner} label=${busy} />` : note ? html`<${Note} kind=${note.kind}>${asciiText(note.text)}<//>` : null}
       ${!entries.length
-        ? html`<${Box} marginTop=${1}><${Text} dimColor wrap="wrap">${left ? 'Nothing left this computer in this selection.' : 'Nothing recorded yet. Each question and each larger piece of work is listed here: when, which AI and where it ran, what was looked up online, and every permission decision — never the content.'}<//><//>`
+        ? html`<${Box} marginTop=${1}><${Text} dimColor wrap="wrap">${left ? 'Nothing left this computer in this selection yet. Press l to show everything, or ask a question and the record fills in here.' : 'Nothing recorded yet. Each question and each larger piece of work is listed here: when, which AI and where it ran, what was looked up online, and every permission decision, never the content. Ask a question or start a task and it is recorded here.'}<//><//>`
         : html`<${Box} flexDirection="column" marginTop=${1}>
           <${Menu} items=${items} maxVisible=${listRows} isActive=${!busy} onHighlight=${(it) => setAt(it.value)} onSelect=${(it) => setAt(it.value)} />
           <${Box} flexDirection="column" marginTop=${1}>
@@ -95,5 +95,7 @@ export function RecordView({ matterId = null }) {
         <//>`}
     <//>`
   }
-  return html`<${Frame} title="AI record" subtitle=${matterId ? matter?.title || '' : 'all matters'} status=${ctx.status(matter)} keys=${`↑↓ choose ${sym.sep} l only sent outside ${sym.sep} p PDF ${sym.sep} c CSV ${sym.sep} v check ${sym.sep} Esc back`}>${body}<//>`
+  const hasEntries = (data?.entries || []).length > 0
+  const keyHints = hasEntries ? `↑↓ choose ${sym.sep} l only sent outside ${sym.sep} p PDF ${sym.sep} c CSV ${sym.sep} v check ${sym.sep} Esc back` : `l only sent outside ${sym.sep} p PDF ${sym.sep} c CSV ${sym.sep} v check ${sym.sep} Esc back`
+  return html`<${Frame} title="AI record" subtitle=${matterId ? matter?.title || '' : 'all matters'} status=${ctx.status(matter)} keys=${keyHints}>${body}<//>`
 }

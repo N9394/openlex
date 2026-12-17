@@ -12,7 +12,7 @@ export function useWindowWidth(): number {
   return w
 }
 
-export const NARROW_APP = 1100 // below: the app sidebar shows icons only
+export const NARROW_APP = 900 // below: the app sidebar shows icons only
 export const NARROW_CHAT = 1280 // below: the conversation list opens over the chat
 
 export function useWindowHeight(): number {

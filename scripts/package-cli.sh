@@ -37,6 +37,9 @@ cp add-in/commands.html add-in/manifest.xml add-in/taskpane.css add-in/taskpane.
 cp -R add-in/assets "$STAGE/add-in/assets"
 cp -R add-in/lib "$STAGE/add-in/lib"
 cp -R docs LICENSE README.md "$STAGE/"
+# The docs screenshots (34 PNGs, 1.97 MB) belong to the docs site, not the CLI:
+# no runtime code reads them, so they are not packaged.
+find "$STAGE/docs" -name '*.png' -delete
 
 # Production dependencies only, no native optional modules, no install scripts.
 (cd "$STAGE/sidecar" && npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --loglevel=error)
@@ -49,6 +52,26 @@ fi
 # No symlinks: Windows' tar.exe cannot create them without admin rights or
 # Developer Mode. npm's .bin links are not used at runtime.
 rm -rf "$STAGE/sidecar/node_modules/.bin"
+# Trim pdfjs-dist to the only build we ship (legacy/build/pdf.mjs). The other
+# subdirs (build/, web/, types/, image_decoders/, standard_fonts/, cmaps) are
+# the viewer UI, TS defs, image decoders and font bundles that text extraction
+# never uses (we run with disableFontFace + useSystemFonts:false and OCR scans
+# via tesseract). Saves ~14 MB unpacked. Keep cmaps? text extraction of CJK
+# PDFs needs cmap files; keep cmaps + standard_fonts to be safe (2 MB).
+rm -rf "$STAGE/sidecar/node_modules/pdfjs-dist/build" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/web" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/types" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/image_decoders" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/legacy/web" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/legacy/image_decoders"
+# Ship runnable code only (installer content audit, 2026-12-17): source maps
+# are read only by a debugger with source maps enabled (we never pass
+# --enable-source-maps), TypeScript declarations are for editors (the product
+# is plain JS), and the npm lockfiles are install metadata, not runtime.
+find "$STAGE" -name '*.map' -delete
+find "$STAGE" -name '*.d.ts' -delete
+find "$STAGE" -name '*.d.mts' -delete
+rm -f "$STAGE/sidecar/package-lock.json" "$STAGE/sidecar/node_modules/.package-lock.json"
 if find "$STAGE" -type l | grep -q .; then
   echo "symlink found — the tarball would not unpack on Windows" >&2
   find "$STAGE" -type l >&2

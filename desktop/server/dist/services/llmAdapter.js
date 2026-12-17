@@ -204,7 +204,7 @@ async function checkLLMHealth() {
         }
         const data = await response.json();
         const availableModels = data.models?.map(m => m.name) || [];
-        const modelAvailable = availableModels.some(m => m.startsWith(model.split(':')[0]));
+        const modelAvailable = availableModels.length > 0 && (model === 'local' || availableModels.some(m => m.startsWith(model.split(':')[0]))); // 'local' is the supervisor's generic env name; any real tag counts (F-04)
         return { availableModels, modelAvailable };
     }
     // Try primary (GPU) Ollama with 5s timeout

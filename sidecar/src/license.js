@@ -15,6 +15,7 @@ const os = require('os')
 const https = require('https')
 const crypto = require('crypto')
 const { LICENSE_URL, LICENSE_PUBLIC_KEY_PATH, LICENSE_CHECK_INTERVAL_MS, OFFLINE_GRACE_MS, USERDATA_DIRS, DATA_DIR } = require('./config')
+const { tlsRejectUnauthorized } = require('./tls_policy')
 
 const LICENSE_PATH = path.join(DATA_DIR, 'license.json')
 const TOKEN_PATH = path.join(DATA_DIR, 'token')
@@ -94,7 +95,7 @@ function phoneHome(token) {
     const req = https.request(
       { hostname: u.hostname, port: u.port || 443, path: u.pathname, method: 'GET',
         headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'OpenLex-Engine' },
-        timeout: 20000 },
+        timeout: 20000, rejectUnauthorized: tlsRejectUnauthorized() },
       (res) => {
         const chunks = []
         res.on('data', (c) => chunks.push(c))
@@ -189,4 +190,4 @@ class LicenseWatchdog {
   }
 }
 
-module.exports = { LicenseWatchdog, loadToken, saveToken }
+module.exports = { LicenseWatchdog, loadToken, saveToken, _verifySignature: verifySignature, _loadPublicKey: loadPublicKey, _readCachedLicense: readCachedLicense }

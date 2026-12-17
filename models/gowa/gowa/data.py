@@ -92,12 +92,12 @@ def shuffle_options(ex: dict, rng: random.Random) -> dict:
 
 
 def split_examples(rows: list[dict], held_out: float = 0.1, seed: int = 13) -> tuple[list[dict], list[dict]]:
-    """Use an explicit "split" when given; otherwise a seeded random held-out share (for calibration and eval)."""
+    """Use an explicit "split" when given (train vs dev/calibration/heldout); otherwise a seeded random held-out share."""
     rng = random.Random(seed)
     train, held = [], []
     for r in rows:
         s = r.get("split")
-        if s in ("test", "validation", "dev", "heldout"):
+        if s in ("test", "validation", "dev", "heldout", "calibration"):
             held.append(r)
         elif s == "train":
             train.append(r)

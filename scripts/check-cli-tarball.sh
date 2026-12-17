@@ -37,6 +37,22 @@ for d in onnxruntime-node onnxruntime-common onnxruntime-web @huggingface/tokeni
   [ ! -e "$ROOT/sidecar/node_modules/$d" ] || fail "sidecar/node_modules/$d in the tarball (the ONNX runtime is for the desktop app only)"
 done
 echo "ok   no ONNX runtime, no tokenizer"
+# Runnable code only (installer content audit, 2026-12-17): package-cli.sh
+# trims source maps, TS declarations, the pdf.js viewer/decoder bundles,
+# npm lock metadata and the docs screenshots; the legacy text-extraction
+# runtime must stay.
+if find "$ROOT" -name '*.map' | grep -q .; then fail "source maps in the tarball"; fi
+if find "$ROOT" \( -name '*.d.ts' -o -name '*.d.mts' \) | grep -q .; then fail "TypeScript declarations in the tarball"; fi
+for d in pdfjs-dist/build pdfjs-dist/web pdfjs-dist/legacy/web pdfjs-dist/image_decoders pdfjs-dist/legacy/image_decoders pdfjs-dist/types; do
+  [ ! -e "$ROOT/sidecar/node_modules/$d" ] || fail "sidecar/node_modules/$d in the tarball (viewer/TS/decoders are not used at runtime)"
+done
+[ ! -e "$ROOT/sidecar/package-lock.json" ] || fail "package-lock.json in the tarball (install metadata, not runtime)"
+if find "$ROOT/docs" -name '*.png' | grep -q .; then fail "docs screenshots in the tarball (docs site only)"; fi
+[ -f "$ROOT/docs/screenshots.md" ] || fail "docs markdown missing from the tarball"
+[ -e "$ROOT/sidecar/node_modules/pdfjs-dist/legacy/build/pdf.mjs" ] || fail "pdfjs legacy runtime missing from the tarball"
+[ -e "$ROOT/sidecar/node_modules/pdfjs-dist/cmaps" ] || fail "pdfjs cmaps missing from the tarball (kept for CJK text extraction)"
+node -e "import('$ROOT/sidecar/node_modules/pdfjs-dist/legacy/build/pdf.mjs').then((m) => { if (typeof m.getDocument !== 'function') process.exit(1) })" || fail "pdfjs legacy runtime does not load from the tarball"
+echo "ok   runnable only: no maps, no .d.ts, no unused pdfjs subdirs, no lockfiles"
 st=$(cd "$TMP" && LEXVAULT_DATA_DIR="$TMP/data" HOME="$TMP/home" node -e "const s=require('$ROOT/sidecar/src/pii_ner').status(); console.log(JSON.stringify({ available: s.available, reason: s.runtime.reason }))")
 [ "$st" = '{"available":false,"reason":"not-bundled"}' ] || fail "name finder status in the tarball: $st (expected not available, not bundled)"
 echo "ok   name finder: not available here (needs the desktop app)"
@@ -47,6 +63,16 @@ for f in sidecar/bin/*.js; do
 done
 [ "$missing" = 0 ] || fail "sidecar/bin files missing from the tarball"
 echo "ok   all sidecar/bin/*.js present ($(ls sidecar/bin/*.js | wc -l | tr -d ' '))"
+# The terminal app ships with the CLI tarball (audit F-34): without tui/ the
+# installed `openlex tui` can never start and the plain commands that borrow
+# its printers crash on the missing module. Every tui/*.mjs of this checkout
+# must be inside, like bin/*.js above.
+tui_missing=0
+for f in sidecar/tui/*.mjs; do
+  if [ ! -f "$ROOT/$f" ]; then echo "missing: $f" >&2; tui_missing=1; fi
+done
+[ "$tui_missing" = 0 ] || fail "sidecar/tui files missing from the tarball"
+echo "ok   all sidecar/tui/*.mjs present ($(ls sidecar/tui/*.mjs | wc -l | tr -d ' '))"
 for f in openlex openlex.cmd LICENSE README.md sidecar/package.json add-in/manifest.xml; do
   [ -e "$ROOT/$f" ] || fail "$f missing"
 done

@@ -98,7 +98,10 @@ const fake = http.createServer((req, res) => {
     let reply = '[]'
     if (prompt.includes('Analyse this document')) {
       if (prompt.includes('mietvertrag.txt')) reply = 'Hier ist das Ergebnis:\n```json\n' + JSON.stringify(DE_REPLY) + '\n```'
-      else if (prompt.includes('long.txt')) reply = JSON.stringify({ risks: [] })
+      else if (prompt.includes('long.txt')) reply = JSON.stringify({ summary: { what: 'Long agreement, read in parts.' }, risks: [] })
+      else if (prompt.includes('empty.txt')) reply = '{}'
+      else if (prompt.includes('garbage.txt')) reply = 'definitely not json'
+      else if (prompt.includes('Word document')) reply = 'no json here'
       else reply = '<think>reading</think>' + JSON.stringify(LEASE_REPLY)
     } else if (prompt.includes('CHECK THE SUGGESTED FIXES')) {
       // Judge: the fixes are listed high → medium → low.
@@ -131,6 +134,8 @@ test.before(async () => {
   fs.mkdirSync(docs)
   fs.writeFileSync(path.join(docs, 'lease.txt'), LEASE)
   fs.writeFileSync(path.join(docs, 'mietvertrag.txt'), MIETVERTRAG)
+  fs.writeFileSync(path.join(docs, 'empty.txt'), LEASE)
+  fs.writeFileSync(path.join(docs, 'garbage.txt'), LEASE)
   const m = require('../src/matters').create({ title: 'Office lease', number: '2026-031' })
   matterId = m.id
   require('../src/library').addFolder(docs, m.id)
@@ -261,6 +266,37 @@ test('small context: the document is split into parts; one model call per part',
   } finally {
     settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test', ctx: null } })
   }
+})
+
+test('analysis: a model giving no usable answer fails the run — no empty report is written (F-06)', async () => {
+  // Empty-object reply and unparseable reply both leave nothing usable:
+  // the run must reject (panel failure + failed record), never return an
+  // analysis with zero findings that the UI could call "Fertig".
+  const progress = []
+  await assert.rejects(policy.withMatter(matterId, () => an.runAnalyse({ matterId, file: path.join(docs, 'empty.txt'), sources, onProgress: (p) => progress.push(p.step) })), /no usable answer/)
+  assert.ok(progress.includes('analyse'), 'the analyse step ran before failing')
+  await assert.rejects(policy.withMatter(matterId, () => an.runAnalyse({ matterId, file: path.join(docs, 'garbage.txt'), sources })), /no usable answer/)
+  const written = fs.readdirSync(path.join(DATA, 'workspace'), { recursive: true }).map(String).join('\n')
+  assert.ok(!/analysis-(empty|garbage)/.test(written), 'no empty report files written')
+})
+
+test('analyse_document in chat: a failed analysis throws so the agent marks a failed step (F-06)', async () => {
+  const { Document } = require('../src/doc')
+  const doc = new Document(LEASE, 'word-doc-unbound-1')
+  await assert.rejects(policy.withMatter(matterId, () => require('../src/tools').dispatch({ doc }, 'analyse_document', {})), /no usable answer/)
+})
+
+test('server /api/analyse: zero analyses and a dead engine are error events, and the record starts first (F-06 pins)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.js'), 'utf8')
+  const routeAt = src.indexOf("p === '/api/analyse'")
+  assert.ok(routeAt > 0)
+  const route = src.slice(routeAt, routeAt + 6500)
+  assert.match(route, /if \(!r\.analyses\.length && !ac\.signal\.aborted\)/, 'zero rendered analyses ⇒ error event, not done')
+  assert.match(route, /rec\.finish\(\{ error: msg \}\)/, 'the failure lands in the record')
+  assert.match(route, /if \(ac\.signal\.aborted\) rec\.finish\(\{ aborted: true \}\)/, 'a user stop mid-analysis records stopped, not failed')
+  const recAt = route.indexOf("activity').start({ matterId, kind: 'analyse'")
+  const readyAt = route.indexOf('await engineReady()')
+  assert.ok(recAt > 0 && readyAt > recAt, 'record starts before the engine check so a dead engine is recorded failed')
 })
 
 test('the analyse_document tool and the /analyse skill run the same workflow on the open document', async () => {

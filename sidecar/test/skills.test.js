@@ -120,7 +120,7 @@ test('agent with a skill: instructions in the system prompt, tools outside the a
   requests.length = 0
   replies.push(JSON.stringify({ reasoning: 'check RIS', tool: 'search_ris', args: { query: 'MRG' } }), 'Final answer.')
   const ctx = { doc: new Document('§ 1 Test clause.', 'doc-skill'), memory: null, session: null, summary: () => '' }
-  const r = await runAction(ctx, 'What applies?', () => {}, { skill })
+  const r = await require('../src/policy').withMatter(null, () => runAction(ctx, 'What applies?', () => {}, { skill }))
   const system = requests[0].messages.find((m) => m.role === 'system').content
   assert.match(system, /ACTIVE SKILL: Only law/)
   assert.match(system, /Always cite the statute first\./)
@@ -132,8 +132,9 @@ test('agent with a skill: instructions in the system prompt, tools outside the a
 
 test('playbook builder: standards kept only with a verbatim quote from the precedents; save to workspace', async () => {
   const wf = require('../src/workflows')
-  const dir = path.join(DATA, 'precedents')
-  fs.mkdirSync(dir)
+  const ws = require('../src/workspace')
+  const dir = path.join(ws.base(), 'precedents')
+  fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'firm-nda.txt'), 'Mutual NDA (firm standard)\n\n5. Term. The obligations end three (3) years after disclosure.\n\n9. Law. Austrian law applies; courts of Vienna.')
   replies.push(JSON.stringify([
     { id: 'term', question: 'How long do the obligations last?', standard: 'Three years after disclosure.', quote: 'The obligations end three (3) years after disclosure.', severity: 'high' },
@@ -151,11 +152,11 @@ test('playbook builder: standards kept only with a verbatim quote from the prece
 test('skill builder: a plain-language request becomes a validated draft (not saved)', async () => {
   replies.push('Sure, here it is:\n```markdown\n---\nname: Whatever Model Says\ntitle: Supplier onboarding check\ndescription: Check a supplier contract against our onboarding rules.\ntriggers: [supplier onboarding, lieferantenvertrag]\noutput: text\n---\n1. Read the contract.\n2. Check payment terms are at least 60 days.\n```')
   const before = skills.list().length
-  const d = await skills.draft({ request: 'Check supplier contracts for 60-day payment terms', name: 'supplier-onboarding' })
+  const d = await require('../src/policy').withMatter(null, () => skills.draft({ request: 'Check supplier contracts for 60-day payment terms', name: 'supplier-onboarding' }))
   assert.strictEqual(d.skill.name, 'supplier-onboarding', 'the requested name wins over the model\'s')
   assert.match(d.content, /^---\nname: supplier-onboarding\n/)
   assert.match(d.skill.body, /60 days/)
   assert.strictEqual(skills.list().length, before, 'drafts are never saved automatically')
   replies.push('I cannot help with that.')
-  await assert.rejects(() => skills.draft({ request: 'x' }), /description|name/)
+  await assert.rejects(() => require('../src/policy').withMatter(null, () => skills.draft({ request: 'x' })), /description|name/)
 })

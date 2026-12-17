@@ -17,7 +17,19 @@ const { spawnSync } = require('child_process')
 
 const QDRANT_LOCAL_URL = process.env.LEXVAULT_LOCAL_QDRANT_URL || 'http://127.0.0.1:16333'
 const COLLECTION = process.env.LEXVAULT_LOCAL_COLLECTION || 'legal_chunks_local'
-const PUBLIC_KEY_PEM = process.env.LEXVAULT_PUBLIC_KEY_PEM || null
+// Dev-only explicit opt-in. Never default/prod: unsigned ingest is allowed ONLY
+// when this is set, and env key overrides are also gated behind it.
+const ALLOW_UNSIGNED_PACKS = process.env.LEXVAULT_ALLOW_UNSIGNED_PACKS === '1'
+// Pinned Ed25519 public key (trust root, B-on-A). Public key only — private key
+// is held offline by the owner. Rotation = ship a new pinned key in a signed
+// release with an old+new overlap window; revocation v1 = drop old key in next
+// signed app release. See docs/security/pack-signing.md.
+const PINNED_PACK_SIGNING_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAugzxMKcg8B2uuzq9E6qHgRgZakiLhGjJudu7jkJwH1Y=
+-----END PUBLIC KEY-----
+`
+// Dev-only key override (explicit, gated). Ignored unless ALLOW_UNSIGNED_PACKS=1.
+const ENV_PUBLIC_KEY_PEM = process.env.LEXVAULT_PUBLIC_KEY_PEM || null
 
 const VECTOR_DIM = 1024
 const BINARY_BYTES = VECTOR_DIM / 8 // 128
@@ -75,9 +87,48 @@ function verifyFiles(manifest, unpackedDir) {
   }
 }
 
-function verifySignature(manifest, unpackedDir) {
-  if (!PUBLIC_KEY_PEM) {
-    console.warn('[pack_ingest] no public key embedded — skipping signature verify (DEV ONLY)')
+function loadPinnedPublicKey() {
+  const pem = String(PINNED_PACK_SIGNING_PUBLIC_KEY_PEM || '').trim()
+  return pem || null
+}
+
+// Resolve which key to use and whether unsigned is allowed.
+// Returns { keyPem: string|null, source: 'pinned'|'env-dev'|'dev-unsigned' }.
+// Throws on prod-unsafe config (env override without dev opt-in) or missing key.
+function resolvePackSigningPublicKey({
+  allowUnsigned = ALLOW_UNSIGNED_PACKS,
+  envKey = ENV_PUBLIC_KEY_PEM,
+  pinned = loadPinnedPublicKey(),
+} = {}) {
+  const devOptIn = allowUnsigned === true
+  const envKeyNorm = (envKey || '').trim() || null
+  const pinnedKey = (pinned || '').trim() || null
+
+  // Dev-only explicit opt-in gate.
+  if (devOptIn) {
+    // Dev may verify against an explicit env key (signed-dev path) or skip
+    // signature entirely (unsigned-dev path). Never the default/prod path.
+    if (envKeyNorm) return { keyPem: envKeyNorm, source: 'env-dev' }
+    return { keyPem: null, source: 'dev-unsigned' }
+  }
+
+  // Prod/default: env override is not allowed (no prod bypass).
+  if (envKeyNorm) {
+    throw new Error('refusing to ingest pack: LEXVAULT_PUBLIC_KEY_PEM is a dev-only override (set LEXVAULT_ALLOW_UNSIGNED_PACKS=1 for explicit opt-in; no prod bypass)')
+  }
+
+  // Default: pinned trust root (B-on-A).
+  if (pinnedKey) return { keyPem: pinnedKey, source: 'pinned' }
+
+  // No key at all in prod/default => fail closed.
+  throw new Error('refusing to ingest pack: no pack-signing public key configured (pinned key missing; set LEXVAULT_ALLOW_UNSIGNED_PACKS=1 for explicit dev-only unsigned opt-in)')
+}
+
+function verifySignature(manifest, unpackedDir, opts = {}) {
+  const { keyPem, source } = resolvePackSigningPublicKey(opts)
+  if (!keyPem) {
+    // dev-unsigned only — resolvePackSigningPublicKey already enforced the gate.
+    console.warn('[pack_ingest] no public key — skipping signature verify (LEXVAULT_ALLOW_UNSIGNED_PACKS=1, DEV ONLY)')
     return
   }
   const sigPath = path.join(unpackedDir, 'signature.ed25519')
@@ -86,7 +137,12 @@ function verifySignature(manifest, unpackedDir) {
   const payload = Object.keys(manifest.files).sort()
     .map(name => `${name}\0${manifest.files[name].sha256}`)
     .join('\n')
-  const publicKey = crypto.createPublicKey(PUBLIC_KEY_PEM)
+  let publicKey
+  try {
+    publicKey = crypto.createPublicKey(keyPem)
+  } catch (err) {
+    throw new Error(`invalid pack-signing public key (${source}): ${err.message}`)
+  }
   const ok = crypto.verify(null, Buffer.from(payload, 'utf8'), publicKey, sig)
   if (!ok) throw new Error('signature did NOT verify — refusing to ingest')
 }
@@ -95,17 +151,35 @@ function verifySignature(manifest, unpackedDir) {
 
 function untar(packPath, destDir) {
   fs.mkdirSync(destDir, { recursive: true })
+  const describe = (label, r) => {
+    const why = r.error ? r.error.message : `exit ${r.status}`
+    const err = r.stderr ? r.stderr.toString().trim().slice(0, 300) : ''
+    return `${label}: ${why}${err ? ` (${err})` : ''}`
+  }
+  // Archive operands are passed relative to their directory on purpose:
+  // GNU tar reads an absolute Windows path (`C:\...`) as a remote host
+  // ('Cannot connect to C: resolve failed') because of the drive-letter
+  // colon, which failed every extraction on Windows/GNU-tar hosts even
+  // though zstd itself worked. `-C`/`-o` path arguments are unaffected.
+  const packDir = path.dirname(path.resolve(packPath))
+  const packFile = `./${path.basename(packPath)}`
   // Native zstd may or may not be available; tar with --zstd if it is
-  const r = spawnSync('tar', ['--zstd', '-xf', packPath, '-C', destDir], { stdio: 'pipe' })
+  const r = spawnSync('tar', ['--zstd', '-xf', packFile, '-C', destDir], { cwd: packDir, stdio: 'pipe' })
   if (r.status === 0) return
+  const attempts = [describe('tar --zstd', r)]
   // Fallback: `zstd -d` to a temporary .tar, then tar. Arguments only —
   // never a shell, so a file name cannot run commands.
   const tmpTar = path.join(destDir, '.openlex-pack.tar')
   try {
-    const z = spawnSync('zstd', ['-d', '-q', '-f', '-o', tmpTar, '--', packPath], { stdio: 'pipe' })
-    if (z.status === 0 && spawnSync('tar', ['-xf', tmpTar, '-C', destDir], { stdio: 'pipe' }).status === 0) return
+    const z = spawnSync('zstd', ['-d', '-q', '-f', '-o', tmpTar, '--', packFile], { cwd: packDir, stdio: 'pipe' })
+    attempts.push(describe('zstd -d', z))
+    if (z.status === 0) {
+      const t = spawnSync('tar', ['-xf', './.openlex-pack.tar'], { cwd: destDir, stdio: 'pipe' })
+      attempts.push(describe('tar -xf', t))
+      if (t.status === 0) return
+    }
   } finally { try { fs.rmSync(tmpTar, { force: true }) } catch { /* gone */ } }
-  throw new Error(`failed to extract ${packPath} (no zstd or tar in PATH?)`)
+  throw new Error(`failed to extract ${packPath} (no zstd or tar in PATH?): ${attempts.join('; ')}`)
 }
 
 // ── Local Qdrant calls ─────────────────────────────────────────────────────
@@ -277,6 +351,15 @@ async function readParquetRows(parquetPath) {
     ),
   }
   const rows = await parquetReadObjects({ file, compressors })
+  // hyparquet returns int64 columns as BigInt. JSON.stringify cannot serialize
+  // BigInt, so an int64 chunk_id would crash the first Qdrant upsert — after
+  // ensureCollection() has already run. Normalise chunk_id to its decimal
+  // string here, at the read boundary: toQdrantId and the payload then see
+  // exactly what a string-id pack produces (safe integers → numeric point
+  // ids, anything else → md5-UUID fallback, payload keeps the decimal text).
+  for (const row of rows) {
+    if (typeof row.chunk_id === 'bigint') row.chunk_id = row.chunk_id.toString()
+  }
   return rows
 }
 
@@ -494,7 +577,17 @@ async function dropStaleVersions(code, keepVersion) {
   return res?.result?.operation_id ? 1 : 0
 }
 
-module.exports = { ingestPack, deleteJurisdiction, dropStaleVersions }
+module.exports = {
+  ingestPack,
+  deleteJurisdiction,
+  dropStaleVersions,
+  // Exported for tests / audit of the trust-root contract.
+  resolvePackSigningPublicKey,
+  loadPinnedPublicKey,
+  PINNED_PACK_SIGNING_PUBLIC_KEY_PEM,
+}
 
-// NOTE: This file is shared with the Electron App (product/electron/sidecars/
-// pack_ingest.js). Keep both in sync when changing ingest behavior.
+// NOTE: This file is shared with the Electron App (desktop/electron/sidecars/
+// pack_ingest.js and sidecar/src/pack_ingest.js). Keep both in sync when
+// changing ingest behavior — sidecar/test/pack_ingest_parity.test.js
+// asserts the two copies are byte-identical.

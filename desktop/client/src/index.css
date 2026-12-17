@@ -128,11 +128,14 @@ body {
   @apply hover:border-accent/30 hover:shadow-card-hover;
 }
 
-/* Input styles */
+/* Input styles. No focus:outline-none here: mouse focus keeps the accent
+   border + soft ring, keyboard focus additionally gets the global 2px
+   :focus-visible outline above (previously inputs only ever showed the
+   1px ring at 30% accent — the weakest focus cue in the app). */
 .input {
   @apply bg-deep-brown border border-tobacco rounded-button px-4 py-3
          text-parchment placeholder:text-antique
-         focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30
+         focus:border-accent focus:ring-1 focus:ring-accent/30
          transition-all duration-200;
 }
 
@@ -194,24 +197,6 @@ input[type="checkbox"]:checked {
   animation: fadeIn 0.3s ease-out forwards;
 }
 
-/* Slide in from left */
-@keyframes slideInLeft {
-  from { transform: translateX(-100%); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
-}
-
-.animate-slide-in {
-  animation: slideInLeft 0.2s ease-out forwards;
-}
-
-/* Stagger children */
-.stagger > *:nth-child(1) { animation-delay: 0ms; }
-.stagger > *:nth-child(2) { animation-delay: 50ms; }
-.stagger > *:nth-child(3) { animation-delay: 100ms; }
-.stagger > *:nth-child(4) { animation-delay: 150ms; }
-.stagger > *:nth-child(5) { animation-delay: 200ms; }
-.stagger > *:nth-child(6) { animation-delay: 250ms; }
-
 /* Sidebar transition */
 .sidebar {
   @apply transition-all duration-300 ease-in-out;
@@ -257,34 +242,33 @@ input[type="checkbox"]:checked {
   overflow: hidden;
 }
 
-/* Verification pulse animation */
-@keyframes verifyPulse {
-  0%, 100% { border-color: rgba(245, 158, 11, 0.4); }
-  50% { border-color: rgba(245, 158, 11, 0.15); }
+/* Dialog close + icon-only controls: a >=24 px hit area around the icon
+   (the bare 18 px X buttons measured 18x18 in the UI audit). */
+.dialog-close {
+  @apply inline-flex items-center justify-center shrink-0 rounded text-antique hover:text-cream;
+  min-width: 28px;
+  min-height: 28px;
+}
+.icon-hit {
+  @apply inline-flex items-center justify-center shrink-0 rounded text-antique hover:text-cream;
+  min-width: 24px;
+  min-height: 24px;
+}
+/* A scroll body's bottom fold fades out, so more-below is visible at first
+   paint instead of a line cut mid-way by the dialog edge. The extra bottom
+   padding keeps the last line above the fade when scrolled to the end. */
+.scroll-fade-b {
+  mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent 100%);
 }
 
-.verify-pulse {
-  animation: verifyPulse 2s ease-in-out infinite;
-}
-
-/* Smooth fade-out from pending pulse to verified border */
-@keyframes verifyComplete {
-  0% { border-color: rgba(245, 158, 11, 0.4); }
-  100% { border-color: rgba(34, 197, 94, 0.3); }
-}
-
-.verify-complete {
-  animation: verifyComplete 0.6s ease-out forwards;
-}
-
-/* Verification transition: pending → verified */
-.verify-transition {
-  transition: border-color 0.5s ease-out, box-shadow 0.5s ease-out;
-}
-
-/* Focus visible for accessibility */
+/* Focus visible for accessibility: 2px accent outline with a 2px offset,
+   matching the Word pane (add-in/taskpane.css). An outline (not a ring
+   box-shadow) keeps the offset gap transparent, so the ring hugs the
+   control on any surface instead of painting an obsidian halo on cards. */
 :focus-visible {
-  @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-obsidian;
+  outline: 2px solid rgb(var(--c-accent));
+  outline-offset: 2px;
 }
 
 /* Prose styles for markdown content */
@@ -422,4 +406,26 @@ input[type="checkbox"]:checked {
 
 .prose-custom-xs li {
   @apply mb-1 text-cream-dark text-xs;
+}
+
+/* Reduced motion (P2-1, mirroring the Word pane): when the OS asks for
+   reduced motion, no decorative motion — transitions stop, entrance
+   animations (fade-in, Tailwind pulse/shimmer) stop, and CSS smooth
+   scrolling is off. The one functional exception is the loading spinner:
+   slowed (2.5s vs 1s) rather than stilled, so progress stays understandable
+   next to its text label. Elements that relied on a `forwards` end-state
+   (fade-in dialogs) simply render in their natural state, which is the
+   animation's end state (status words carry the meaning). The spin
+   keyframes are defined here so the exception does not depend on Tailwind
+   emitting its own. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .animate-spin {
+    animation: spin 2.5s linear infinite !important;
+  }
 }

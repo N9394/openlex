@@ -96,3 +96,44 @@ test('cloud endpoint (Jev-style): blocked by default, allowed only when listed a
   decide.saveConfig(null)
   await assert.rejects(ask, /No decision model configured/)
 })
+
+test('unwrapped non-local decide call fails closed (no matter context): zero bytes leave', async () => {
+  // A cloud (non-local) descriptor whose default rule ALLOWs it: without the
+  // gate, an entry point that forgot withMatter() would send the state under
+  // the default rule even though nobody established whose data it is.
+  decide.saveConfig({ url: 'https://decide.example.test', model: 'jev-latest' })
+  assert.strictEqual(decide.descriptor().local, false)
+  policy.setRule(null, { mode: 'allow-list', providers: ['decide'] })
+  const realFetch = global.fetch
+  let calls = 0
+  global.fetch = (url, opts) => {
+    calls++
+    return realFetch(String(url).replace('https://decide.example.test', `http://127.0.0.1:${kev.address().port}`), opts)
+  }
+  try {
+    await assert.rejects(
+      () => decide.systemOne({ state: 'unwrapped secret text', questions: { a: { type: 'noul' } } }),
+      (e) => e.code === 'POLICY_BLOCKED' && /no matter context/.test(e.message),
+    )
+    assert.strictEqual(calls, 0, 'nothing was sent')
+    // Explicit no-matter context keeps the configured default rule.
+    const ok = await policy.withMatter(null, () => decide.systemOne({ state: 'x', questions: { a: { type: 'noul' } } }))
+    assert.ok(ok.answers.a, 'explicit withMatter(null) still reaches an allowed endpoint')
+    assert.strictEqual(calls, 1)
+    // The blocked attempt is audited with the no-context reason.
+    const audit = fs.readFileSync(policy.AUDIT_PATH, 'utf8').trim().split('\n').map(JSON.parse).filter((e) => e.provider === 'decide')
+    assert.ok(audit.some((e) => e.decision === 'blocked' && /no matter context/.test(e.reason || '')), 'blocked attempt audited')
+  } finally {
+    global.fetch = realFetch
+    decide.saveConfig(null)
+  }
+})
+
+test('unwrapped local decide call still works (the context gate is non-local only)', async () => {
+  decide.saveConfig({ url: `http://127.0.0.1:${kev.address().port}/`, model: 'kev-4b' })
+  const before = seen.length
+  const r = await decide.systemOne({ state: 'Austrian law applies.', questions: { a: { type: 'noul' } } })
+  assert.ok(r.answers.a, 'local endpoint answers without a matter context')
+  assert.strictEqual(seen.length, before + 1)
+  decide.saveConfig(null)
+})

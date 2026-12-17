@@ -58,7 +58,7 @@ export default function SourceKeyCard({ req }: { req: KeyRequest }) {
     <form className="rounded-button border border-accent/40 bg-accent/5 px-4 py-3 text-sm space-y-2" onSubmit={(e) => { e.preventDefault(); save() }}>
       <div className="flex gap-2 items-center text-cream font-medium"><KeyRound size={14} aria-hidden="true" />{t('keyCard.title', 'Your free key for {{name}}', { name: label })}</div>
       {help && <p className="text-xs text-parchment/90">{help}</p>}
-      {req.signIn && !signin && <button type="button" disabled={state === 'busy'} onClick={startSignIn} className="btn-primary">{t('keyCard.signIn', 'Sign in with your browser (free plan)')}</button>}
+      {req.signIn && !signin && <button type="button" disabled={state === 'busy'} onClick={startSignIn} className="btn-secondary">{t('keyCard.signIn', 'Sign in with your browser (free plan)')}</button>}
       {signin && <p className="text-xs text-cream">{signin.userCode ? t('keyCard.typeCode', 'On the page that opened, type this code: {{code}}', { code: signin.userCode }) : t('keyCard.signInPage', 'Sign in on the page that opened, then come back here.')} <a href={signin.pageUrl || signin.url} target="_blank" rel="noreferrer" className="underline">{t('keyCard.openPage', 'Open the page')}</a></p>}
       {req.guide && <a href={req.guide} target="_blank" rel="noreferrer" className="text-xs text-antique underline hover:text-cream">{t('keyCard.guide', 'How to get it, step by step')}</a>}
       <div className="flex gap-2">

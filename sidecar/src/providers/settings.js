@@ -14,21 +14,51 @@ const SETTINGS_PATH = path.join(DATA_DIR, 'providers.json')
 
 const DEFAULTS = { active: 'local', overrides: {} }
 
-function load() {
+/**
+ * Read the saved settings, distinguishing ABSENT from CORRUPT (item 47):
+ * a missing file (ENOENT) is the normal first-run state and yields the
+ * defaults; a file that exists but does not parse (or is not a JSON
+ * object) yields an error. Reads keep falling back to the defaults —
+ * only update() refuses, so a corrupt read can never silently overwrite
+ * the saved overrides.
+ */
+function readSaved() {
+  let raw
+  try { raw = fs.readFileSync(SETTINGS_PATH, 'utf8') } catch (err) {
+    return err && err.code === 'ENOENT' ? { saved: null, error: null } : { saved: null, error: err }
+  }
   try {
-    const saved = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'))
-    return {
-      active: PROVIDERS[saved.active] ? saved.active : DEFAULTS.active,
-      overrides: saved.overrides && typeof saved.overrides === 'object' ? saved.overrides : {},
-    }
-  } catch {
-    return { ...DEFAULTS, overrides: {} }
+    const saved = JSON.parse(raw)
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('must be a JSON object')
+    return { saved, error: null }
+  } catch (err) {
+    return { saved: null, error: err }
   }
 }
 
+function fromSaved(saved) {
+  if (!saved) return { ...DEFAULTS, overrides: {} }
+  return {
+    active: PROVIDERS[saved.active] ? saved.active : DEFAULTS.active,
+    overrides: saved.overrides && typeof saved.overrides === 'object' ? saved.overrides : {},
+  }
+}
+
+function load() {
+  const { saved, error } = readSaved()
+  const out = fromSaved(saved)
+  // Item62: a corrupt providers.json keeps the defaults fallback (routing
+  // never crashes) but surfaces `unreadable: true` instead of looking like
+  // a fresh install — the saved config's loss was otherwise invisible
+  // until update() refused. Absent/valid reads carry no flag key, and
+  // update() builds from fromSaved() so the flag is never persisted.
+  if (error) out.unreadable = true
+  return out
+}
+
 function save(next) {
-  fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true })
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2))
+  fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), { mode: 0o600 })
   return next
 }
 
@@ -37,9 +67,11 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 // EU member-state AWS regions (no London eu-west-2, no Zurich eu-central-2).
 const BEDROCK_EU = ['eu-central-1', 'eu-west-1', 'eu-west-3', 'eu-north-1', 'eu-south-1', 'eu-south-2']
 
-/** Set the active provider and/or merge overrides for one provider. */
+/** Set the active provider and/or merge overrides for one provider. Refused (file untouched) while providers.json exists but cannot be read. */
 function update({ active, provider, overrides } = {}) {
-  const cur = load()
+  const { saved, error } = readSaved()
+  if (error) throw new Error(`providers.json cannot be read; fix it first (${error.message})`)
+  const cur = fromSaved(saved)
   if (active !== undefined) {
     getProvider(active) // throws on unknown
     cur.active = active

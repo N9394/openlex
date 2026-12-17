@@ -11,10 +11,22 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 let cachedIdentity = null
 
+// Electron wraps a rejected invoke handler as
+// "Error invoking remote method 'lexvault:engine': Error: <engine message>".
+// The renderer must never see that wrapper — strip it here, at the bridge,
+// so only the engine's own (localizable) message crosses.
+const cleanInvokeError = (err) => {
+  const msg = String((err && err.message) || err || '')
+  const stripped = msg.replace(/^Error invoking remote method 'lexvault:(?:engine|engineStream|engineStop)':\s*(?:Error:\s*)?/, '').trim()
+  return new Error(stripped || msg || 'engine call failed')
+}
+const cleanInvoke = (p) => Promise.resolve(p).catch((err) => { throw cleanInvokeError(err) })
+
 contextBridge.exposeInMainWorld('lexvault', {
   isElectron: true,
 
-  // Identity (from the signed license file)
+  // Identity (from the signed license file). main/identity.js allowlists
+  // the fields: the licence activation token never reaches the renderer.
   getIdentity: async () => {
     if (cachedIdentity) return cachedIdentity
     cachedIdentity = await ipcRenderer.invoke('lexvault:identity')
@@ -108,6 +120,9 @@ contextBridge.exposeInMainWorld('lexvault', {
   setNotificationsEnabled: (on) => ipcRenderer.invoke('lexvault:setNotificationsEnabled', !!on),
   getNotificationsEnabled: () => ipcRenderer.invoke('lexvault:getNotificationsEnabled'),
 
+  // Keep the Windows title-bar overlay in step with the active theme.
+  setTitleBarTheme: (opts) => ipcRenderer.invoke('lexvault:setTitleBarTheme', opts || {}),
+
   // Clipboard bridge — Electron's clipboard module works in all contexts
   // (including ones where navigator.clipboard.writeText fails). Used as a
   // fallback for the Copy button in Research / Investigate / Workshop.
@@ -118,6 +133,11 @@ contextBridge.exposeInMainWorld('lexvault', {
   // the browser's a.download trick doesn't trigger a download in Electron.
   // Renderer: const buf = await blob.arrayBuffer(); lexvault.saveFile({suggestedName: '...', bytes: buf})
   saveFile: (opts) => ipcRenderer.invoke('lexvault:saveFile', opts),
+
+  // Pick documents to attach via the native open dialog (defaults to Documents /
+  // last-used folder, labels accepted types). Returns { ok, cancelled?, files? }
+  // where each file is { name, data(base64), size, path }.
+  pickFiles: (opts) => ipcRenderer.invoke('lexvault:pickFiles', opts || {}),
 
   // OpenLex hub — offline link with the Word plugin (main/hub-client.js).
   //   hub.status()                 → { connected, sidecar }
@@ -136,15 +156,15 @@ contextBridge.exposeInMainWorld('lexvault', {
   //   engine.stream('/api/workflows/run', body, (ev) => …)  → resolves when done
   //   engine.stream('/api/chat', body, onEvent, 'q-1') · engine.stop('q-1')  → Stop
   engine: {
-    call: (method, path, body) => ipcRenderer.invoke('lexvault:engine', { method, path, body }),
+    call: (method, path, body) => cleanInvoke(ipcRenderer.invoke('lexvault:engine', { method, path, body })),
     stream: (path, body, onEvent, id) => {
       const streamId = id ? String(id) : Math.random().toString(36).slice(2)
       const listener = (_e, msg) => { if (msg.streamId === streamId) onEvent(msg.ev) }
       ipcRenderer.on('lexvault:engine-stream', listener)
-      return ipcRenderer.invoke('lexvault:engineStream', { path, body, streamId })
+      return cleanInvoke(ipcRenderer.invoke('lexvault:engineStream', { path, body, streamId }))
         .finally(() => ipcRenderer.removeListener('lexvault:engine-stream', listener))
     },
-    stop: (streamId) => ipcRenderer.invoke('lexvault:engineStop', { streamId: String(streamId) }),
+    stop: (streamId) => cleanInvoke(ipcRenderer.invoke('lexvault:engineStop', { streamId: String(streamId) })),
   },
 
   // Matters shared with the Word plugin (OpenLex engine matters.js).

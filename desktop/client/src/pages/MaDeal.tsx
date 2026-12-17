@@ -145,12 +145,12 @@ export default function MaDeal() {
             </button>
           )}
           {isPaused && !hasCheckpoint && (
-            <button onClick={handleResume} disabled={pipelineAction} className="btn-primary text-sm flex items-center gap-1">
+            <button onClick={handleResume} disabled={pipelineAction} className={pendingCheckpoint ? 'btn-secondary text-sm flex items-center gap-1' : 'btn-primary text-sm flex items-center gap-1'}>
               <Play size={14} /> Resume
             </button>
           )}
           {(deal.status === 'created' || deal.status === 'failed') && (
-            <button onClick={handleStart} disabled={pipelineAction} className="btn-primary text-sm flex items-center gap-1">
+            <button onClick={handleStart} disabled={pipelineAction} className={pendingCheckpoint ? 'btn-secondary text-sm flex items-center gap-1' : 'btn-primary text-sm flex items-center gap-1'}>
               <Play size={14} /> Start Analysis
             </button>
           )}

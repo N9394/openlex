@@ -13,6 +13,8 @@ const assert = require('assert')
 const crypto = require('crypto')
 const fs = require('fs')
 const http = require('http')
+const https = require('https')
+const { execFileSync } = require('child_process')
 const os = require('os')
 const path = require('path')
 
@@ -38,8 +40,8 @@ const TIERS = {
   },
 }
 
-function mockServer() {
-  return http.createServer((req, res) => {
+function mockServer(certOpts) {
+  return https.createServer(certOpts, (req, res) => {
     const u = new URL(req.url, 'http://localhost')
     if (u.pathname === '/api/app/tiers') {
       res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -82,11 +84,16 @@ async function test(name, fn) {
 // ── main ───────────────────────────────────────────────────────────────────
 ;(async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lexvault-dl-test-'))
-  const server = mockServer()
+  const key = path.join(tmp, 'key.pem')
+  const cert = path.join(tmp, 'cert.pem')
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-keyout', key, '-out', cert, '-days', '1', '-nodes', '-subj', '/CN=127.0.0.1'], { stdio: 'ignore' })
+  const certOpts = { key: fs.readFileSync(key), cert: fs.readFileSync(cert) }
+  const server = mockServer(certOpts)
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const port = server.address().port
   process.env.LEXVAULT_DATA_DIR = tmp
-  process.env.LEXVAULT_LICENSE_URL = `http://127.0.0.1:${port}/api/app/license`
+  process.env.LEXVAULT_LICENSE_URL = `https://127.0.0.1:${port}/api/app/license`
+  process.env.OPENLEX_ALLOW_INSECURE_TLS = '1' // self-signed mock server; explicit dev opt-in
 
   const downloads = require('../src/downloads')
   const { saveToken, loadToken } = require('../src/license')
@@ -153,7 +160,7 @@ async function test(name, fn) {
     const partial = dest + '.partial'
     fs.writeFileSync(partial, PAYLOAD.subarray(0, 500000))
     const seen = []
-    await downloads.downloadFile('http://127.0.0.1:' + port + '/api/app/model/resume-model', dest, {
+    await downloads.downloadFile('https://127.0.0.1:' + port + '/api/app/model/resume-model', dest, {
       token: GOOD_TOKEN,
       expectedSha256: PAYLOAD_SHA,
       onProgress: (e) => seen.push(e),
@@ -171,7 +178,7 @@ async function test(name, fn) {
     const partial = dest + '.partial'
     fs.rmSync(partial, { force: true })
     await assert.rejects(
-      () => downloads.downloadFile('http://127.0.0.1:' + port + '/api/app/model/bad-model', dest, {
+      () => downloads.downloadFile('https://127.0.0.1:' + port + '/api/app/model/bad-model', dest, {
         token: GOOD_TOKEN,
         expectedSha256: '00'.repeat(32), // wrong on purpose
       }),
@@ -190,6 +197,31 @@ async function test(name, fn) {
       () => downloads.downloadModel('no-such-model'),
       (e) => e.message.includes('unknown model variant')
     )
+  })
+
+
+  await test('security: non-loopback http+token rejected (cleartext Bearer blocked)', async () => {
+    saveToken(GOOD_TOKEN)
+    await assert.rejects(
+      () => downloads.downloadFile('http://192.0.2.123:' + port + '/api/app/model/test-model', path.join(tmp, 'models', 'nope.gguf'), { token: GOOD_TOKEN, expectedSha256: PAYLOAD_SHA }),
+      (e) => /non-HTTPS/i.test(e.message)
+    )
+  })
+
+  await test('security: unsafe registry filename rejected (path traversal)', async () => {
+    const regPath = path.join(tmp, 'tiers.json')
+    const orig = fs.readFileSync(regPath, 'utf8')
+    const bad = { schema_version: 2, tiers: {}, models: { bad: { filename: '../../x', size_bytes: 1, sha256: '00' } } }
+    fs.writeFileSync(regPath, JSON.stringify(bad))
+    saveToken(GOOD_TOKEN)
+    try {
+      await assert.rejects(
+        () => downloads.downloadModel('bad'),
+        (e) => /unsafe filename/i.test(e.message)
+      )
+    } finally {
+      fs.writeFileSync(regPath, orig)
+    }
   })
 
   server.close()
