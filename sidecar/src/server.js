@@ -1272,6 +1272,8 @@ async function handle(req, res) {
 
     // Download the local model (Lotus GGUF) — SSE progress.
     if (req.method === 'POST' && p === '/api/download/model') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req)
       const variant = body.variant || config.LLM_MODEL
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
@@ -1288,6 +1290,8 @@ async function handle(req, res) {
 
     // Download + ingest a jurisdiction pack — SSE progress.
     if (req.method === 'POST' && p === '/api/download/pack') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req)
       if (!body.jurisdiction) return sendJson(res, 400, { error: 'missing jurisdiction' })
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
