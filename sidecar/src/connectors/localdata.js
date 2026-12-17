@@ -27,6 +27,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { SourceError, UA } = require('./http')
+const { idleSignal } = require('../idle_fetch')
 
 const root = () => path.join(require('../config').DATA_DIR, 'law-data')
 const dirOf = (id, part = null) => path.join(root(), id, ...(part ? [String(part).toLowerCase().replace(/[^a-z0-9_-]/g, '_')] : []))
@@ -124,12 +125,16 @@ async function remove(c, part) {
  * streamed content matches it; a mismatch removes the partial file.
  */
 async function downloadFile(url, dest, { label = 'The source', onBytes = () => {}, signal, headers = {}, expectedSha256 = null } = {}) {
+  // A large download has no honest total timeout; a stalled one must end.
+  const idle = idleSignal(60000)
+  const abort = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal
   let res
-  try { res = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal }) } catch (err) {
-    if (signal?.aborted) throw err
+  try { res = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal: abort }) } catch (err) {
+    idle.clear()
+    if (signal?.aborted || idle.signal.aborted) throw err
     throw new SourceError(`${label} could not be reached (no internet connection, or the service is down)`, 'offline', String(err?.cause?.code || err.message))
   }
-  if (!res.ok) throw new SourceError(res.status === 404 ? `${label} has no such file` : `${label} is not answering right now; try again later`, res.status === 404 ? 'notfound' : 'down', `HTTP ${res.status}`)
+  if (!res.ok) { idle.clear(); throw new SourceError(res.status === 404 ? `${label} has no such file` : `${label} is not answering right now; try again later`, res.status === 404 ? 'notfound' : 'down', `HTTP ${res.status}`) }
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   const tmp = `${dest}.part`
   const out = fs.createWriteStream(tmp)
@@ -137,6 +142,7 @@ async function downloadFile(url, dest, { label = 'The source', onBytes = () => {
   let n = 0
   try {
     for await (const chunk of res.body) {
+      idle.touch()
       n += chunk.length
       hash?.update(chunk)
       onBytes(chunk.length, n)
@@ -152,7 +158,7 @@ async function downloadFile(url, dest, { label = 'The source', onBytes = () => {
     out.destroy()
     try { fs.rmSync(tmp, { force: true }) } catch { /* none */ }
     throw err
-  }
+  } finally { idle.clear() }
   return n
 }
 
