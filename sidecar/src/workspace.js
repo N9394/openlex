@@ -361,4 +361,30 @@ function runBash(command, maxChars = 8000, timeoutMs = 10000) {
   })
 }
 
-module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, DEFAULT_BASE }
+// ── stored paths: relative to a root, so a restored copy still resolves ──
+const STORE_ROOTS = { ws: () => baseDir, data: () => require('./config').DATA_DIR }
+
+/**
+ * A path as it should be stored in a record: "<root>:<rel>" when it lives
+ * under the workspace or the data dir, else the absolute path unchanged
+ * (an external file is not part of a backup and must not pretend to be).
+ */
+function storable(p) {
+  const abs = path.resolve(String(p))
+  for (const [tag, rootOf] of Object.entries(STORE_ROOTS)) {
+    const rel = path.relative(path.resolve(rootOf()), abs)
+    if (!rel) return `${tag}:.`
+    if (!rel.startsWith('..') && !path.isAbsolute(rel)) return `${tag}:${rel.split(path.sep).join('/')}`
+  }
+  return abs
+}
+
+/** Resolve a stored path against the CURRENT roots (absolute paths pass through). */
+function resolveStored(p) {
+  const s = String(p || '')
+  const m = /^(ws|data):(.*)$/.exec(s)
+  if (!m) return s
+  return path.join(STORE_ROOTS[m[1]](), ...m[2].split('/'))
+}
+
+module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, storable, resolveStored, DEFAULT_BASE }

@@ -187,10 +187,21 @@ function kindOf(name) {
 }
 
 const jobFile = (id) => path.join(DIR, `${id}.json`)
-function save(job) { fs.mkdirSync(DIR, { recursive: true, mode: 0o700 }); job.updatedAt = new Date().toISOString(); fs.writeFileSync(jobFile(job.id), JSON.stringify(job, null, 2), { mode: 0o600 }) }
+const isAtt = (f) => String(f || '').startsWith('att:')
+function save(job) {
+  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 })
+  job.updatedAt = new Date().toISOString()
+  // Store document paths relative to their root (workspace or data dir) so a
+  // restored copy on another machine still resolves them (workspace.storable).
+  const ws = require('./workspace')
+  const persist = { ...job, files: job.files.map((f) => ({ ...f, file: isAtt(f.file) ? f.file : ws.storable(f.file) })) }
+  fs.writeFileSync(jobFile(job.id), JSON.stringify(persist, null, 2), { mode: 0o600 })
+}
 function load(id) {
   if (!ID_RE.test(String(id || ''))) throw new Error('unknown batch')
   const job = JSON.parse(fs.readFileSync(jobFile(id), 'utf8'))
+  const ws = require('./workspace')
+  job.files = (job.files || []).map((f) => ({ ...f, file: isAtt(f.file) ? f.file : ws.resolveStored(f.file) }))
   // A run cut short (the engine stopped) can be resumed.
   if ((job.state === 'running' || job.state === 'finishing') && !running.has(id)) { job.state = 'stopped'; job.note = 'The run was interrupted (OpenLex closed). Resume to go on.' }
   return job

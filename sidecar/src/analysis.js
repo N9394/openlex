@@ -601,11 +601,12 @@ async function analyseOne({ matterId, file, text, name, meta = null, focus = '',
     docx: ws.writeFileBinary(`${folder}/${base}.docx`, toDocx(analysis)),
   }
   out.json = ws.resolve(`${folder}/${base}.json`)
-  analysis.files = { ...out }
+  analysis.document = { ...analysis.document, ...(file ? { path: ws.storable(file) } : {}) }
+  analysis.files = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, ws.storable(v)]))
   const stored = stripPos(analysis)
   ws.writeFile(`${folder}/${base}.json`, JSON.stringify(stored, null, 2))
   register(stored)
-  return stored
+  return resolvePaths(stored)
 }
 
 // ── scores (the old Upload analysis showed these; deterministic here) ──
@@ -644,10 +645,19 @@ function register(a) {
   } catch (err) { console.warn('[analysis] could not register', err.message) }
 }
 
-/** A stored analysis by id (throws when unknown). */
+/** Resolve the stored document and export paths against the current roots (a restored copy). */
+function resolvePaths(a) {
+  const ws = require('./workspace')
+  const out = { ...a }
+  if (out.document?.path) out.document = { ...out.document, path: ws.resolveStored(out.document.path) }
+  if (out.files) out.files = Object.fromEntries(Object.entries(out.files).map(([k, v]) => [k, ws.resolveStored(v)]))
+  return out
+}
+
+/** A stored analysis by id (throws when unknown). Paths are resolved for the current roots. */
 function get(id) {
   if (!AN_ID.test(String(id || ''))) throw new Error('unknown analysis')
-  return JSON.parse(fs.readFileSync(path.join(REG_DIR(), `${id}.json`), 'utf8'))
+  return resolvePaths(JSON.parse(fs.readFileSync(path.join(REG_DIR(), `${id}.json`), 'utf8')))
 }
 
 /** JSON without the internal sort positions. */
