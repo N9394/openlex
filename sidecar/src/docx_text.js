@@ -10,7 +10,7 @@ const zlib = require('zlib')
 
 const MAX_INFLATED = 256 * 1024 * 1024 // one part of a Word/Excel file, uncompressed
 
-function readZipEntry(buf, name) {
+function zipEntry(buf, name) {
   // End of central directory: signature 0x06054b50, within the last 64K.
   let eocd = -1
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
@@ -36,15 +36,20 @@ function readZipEntry(buf, name) {
       const lNameLen = buf.readUInt16LE(localOff + 26)
       const lExtraLen = buf.readUInt16LE(localOff + 28)
       const start = localOff + 30 + lNameLen + lExtraLen
-      const data = buf.subarray(start, start + compSize)
-      if (method === 0) return data
-      // A zip bomb (a few MB that inflate to gigabytes) must not exhaust memory.
-      if (method === 8) return zlib.inflateRawSync(data, { maxOutputLength: MAX_INFLATED })
-      throw new Error(`unsupported zip compression ${method}`)
+      return { method, data: buf.subarray(start, start + compSize) }
     }
     p += 46 + nameLen + extraLen + commentLen
   }
   return null
+}
+
+function readZipEntry(buf, name) {
+  const e = zipEntry(buf, name)
+  if (!e) return null
+  if (e.method === 0) return e.data
+  // A zip bomb (a few MB that inflate to gigabytes) must not exhaust memory.
+  if (e.method === 8) return zlib.inflateRawSync(e.data, { maxOutputLength: MAX_INFLATED })
+  throw new Error(`unsupported zip compression ${e.method}`)
 }
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
@@ -71,4 +76,4 @@ function docxText(file) {
   return xmlToText(xml.toString('utf8'))
 }
 
-module.exports = { docxText, readZipEntry, xmlToText }
+module.exports = { docxText, readZipEntry, zipEntry, xmlToText, MAX_INFLATED }
