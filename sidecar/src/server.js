@@ -1098,17 +1098,26 @@ async function handle(req, res) {
       return sendJson(res, 200, { active: cur.active, ...(cur.unreadable ? { unreadable: true } : {}), groups: PROVIDER_GROUPS, providers: list, display: act ? act.display : null })
     }
 
-    // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): check, or switch on.
-    if (p === '/api/providers/retention') {
+    // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): read cached state, or switch on / refresh explicitly.
+    if (p === '/api/providers/retention' || p === '/api/providers/retention/refresh') {
       try {
         const retention = require('./providers/bedrock_retention')
+        const isRefresh = p === '/api/providers/retention/refresh'
         const id = req.method === 'GET' ? (url.searchParams.get('provider') || 'bedrock') : ((await readBody(req)).provider || 'bedrock')
         if (id !== 'bedrock') return sendJson(res, 400, { error: 'zero retention can be set here only for AWS Bedrock' })
         const d = providerSettings.resolve('bedrock')
         const key = await secrets.getKey('bedrock')
         if (!key) return sendJson(res, 400, { error: 'AWS Bedrock: no API key set yet', code: 'NO_KEY' })
-        if (req.method === 'GET') return sendJson(res, 200, { ok: true, ...(await retention.check(d, key)) })
-        if (req.method === 'POST') {
+        if (req.method === 'GET' && !isRefresh) {
+          // Read-only: return cached state only. No outbound network, no disk write.
+          const cached = retention.remembered(d.region || 'eu-central-1')
+          return sendJson(res, 200, { ok: true, mode: cached?.mode ?? null, confirmed: !!cached?.confirmed, checkedAt: cached?.checkedAt ?? null })
+        }
+        if (req.method === 'POST' && isRefresh) {
+          const st = await retention.check(d, key)
+          return sendJson(res, 200, { ok: true, ...st })
+        }
+        if (req.method === 'POST' && !isRefresh) {
           const r = await retention.setNone(d, key)
           hub.publish('provider-changed', { provider: 'bedrock' }, clientOf(req))
           return sendJson(res, 200, r)
