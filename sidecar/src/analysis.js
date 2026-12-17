@@ -636,18 +636,64 @@ function readability(text, lang = 'en') {
 // ── the analyses this computer made (for the chat card, exports, DocumentView) ──
 const REG_DIR = () => path.join(require('./config').DATA_DIR, 'analyses')
 const AN_ID = /^an_[a-f0-9]{16}$/
+const ANALYSIS_ARRAYS = ['keyTerms', 'deadlines', 'obligations', 'risks', 'clauses']
+const ANALYSIS_MAX_CHARS = 64 * 1024 * 1024
+
+function badAnalysis(why) {
+  const e = new Error(`the saved analysis is not readable: ${why}`)
+  e.code = 'BAD_ANALYSIS'
+  return e
+}
+
+/**
+ * Check a stored analysis at the registry boundary: every field the exports and
+ * the chat card index without a check is present and of the right type. A record
+ * written before the version field is migrated in memory as v1.
+ */
+function validateAnalysis(a) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) throw badAnalysis('not a JSON object')
+  if (!AN_ID.test(String(a.id || ''))) throw badAnalysis('missing or invalid id')
+  if (a.version !== undefined && (!Number.isInteger(a.version) || a.version < 1)) throw badAnalysis('version must be a positive integer')
+  const out = { ...a, version: a.version || 1 }
+  for (const k of ANALYSIS_ARRAYS) {
+    if (out[k] === undefined) {
+      if (out.version >= 2) throw badAnalysis(`${k} is missing`)
+      out[k] = []
+    }
+    if (!Array.isArray(out[k])) throw badAnalysis(`${k} must be a list`)
+    out[k].forEach((x, i) => { if (!x || typeof x !== 'object' || Array.isArray(x)) throw badAnalysis(`${k}[${i}] must be an object`) })
+  }
+  for (const k of ['stats', 'overall', 'document']) {
+    if (out[k] === undefined || out[k] === null) continue // the exports guard a missing overall
+    if (typeof out[k] !== 'object' || Array.isArray(out[k])) throw badAnalysis(`${k} must be an object`)
+  }
+  return out
+}
 
 function register(a) {
+  const checked = validateAnalysis(a) // a malformed central record is refused, not stored
   try {
     fs.mkdirSync(REG_DIR(), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(path.join(REG_DIR(), `${a.id}.json`), JSON.stringify(a), { mode: 0o600 })
+    const file = path.join(REG_DIR(), `${checked.id}.json`)
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(checked), { mode: 0o600 })
+    fs.renameSync(tmp, file)
   } catch (err) { console.warn('[analysis] could not register', err.message) }
 }
 
-/** A stored analysis by id (throws when unknown). */
+/** A stored analysis by id (throws when unknown or unreadable). */
 function get(id) {
   if (!AN_ID.test(String(id || ''))) throw new Error('unknown analysis')
-  return JSON.parse(fs.readFileSync(path.join(REG_DIR(), `${id}.json`), 'utf8'))
+  const file = path.join(REG_DIR(), `${id}.json`)
+  let raw
+  try { raw = fs.readFileSync(file, 'utf8') } catch (err) {
+    if (err.code === 'ENOENT') throw new Error(`unknown analysis: ${id}`)
+    throw err
+  }
+  if (raw.length > ANALYSIS_MAX_CHARS) throw badAnalysis(`the file is larger than ${ANALYSIS_MAX_CHARS} characters (${file})`)
+  let parsed
+  try { parsed = JSON.parse(raw) } catch { throw badAnalysis(`not valid JSON (${file})`) }
+  return validateAnalysis(parsed)
 }
 
 /** JSON without the internal sort positions. */
@@ -918,4 +964,4 @@ function brief(a) {
   return lines.join('\n')
 }
 
-module.exports = { lawLookup, askObject, locate: locate, labelsFor, languageLabel, webAllowed, stepWords, runAnalyse, detectLanguage, firstObject, level, toMarkdown, toDocx, toCsv, toPdf, rows, exportAnalysis, get, brief, splitParts, partChars, setLawSources, overallRisk, readability, LABELS, searchLocal, searchWeb }
+module.exports = { lawLookup, askObject, validateAnalysis, locate: locate, labelsFor, languageLabel, webAllowed, stepWords, runAnalyse, detectLanguage, firstObject, level, toMarkdown, toDocx, toCsv, toPdf, rows, exportAnalysis, register, get, brief, splitParts, partChars, setLawSources, overallRisk, readability, LABELS, searchLocal, searchWeb }
