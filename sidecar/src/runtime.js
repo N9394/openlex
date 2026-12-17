@@ -99,8 +99,10 @@ function serverBuild() {
   return cachedBuild
 }
 
+const serverExe = (platform = process.platform) => (platform === 'win32' ? 'llama-server.exe' : 'llama-server')
+
 function findLlamaServer() {
-  const exe = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'
+  const exe = serverExe()
   const candidates = []
   for (const dir of USERDATA_DIRS) candidates.push(path.join(dir, 'bin', exe))
   // Dev layout: <repo>/sidecar/bin/llama-server
@@ -428,4 +430,4 @@ function stop() {
   }
 }
 
-module.exports = { ensureLlama, isOwned, stop, resolveModelPath, serverBuild, tierConfig, switchModel, safeJoin }
+module.exports = { serverExe, ensureLlama, isOwned, stop, resolveModelPath, serverBuild, tierConfig, switchModel, safeJoin }
