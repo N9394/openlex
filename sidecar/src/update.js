@@ -88,8 +88,7 @@ async function extractZip(zipPath, destDir) {
  * payload zip contains top-level dirs `sidecar/` and `add-in/` mirroring
  * the install layout. Restart happens after swap via spawn + process.exit.
  */
-async function applyUpdate(artifactPath, onEvent) {
-  const installRoot = path.resolve(__dirname, '..', '..')
+async function applyUpdate(artifactPath, onEvent, installRoot = path.resolve(__dirname, '..', '..')) {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-update-'))
   onEvent?.({ kind: 'extracting' })
   await extractZip(artifactPath, stage)
@@ -139,7 +138,10 @@ async function applyUpdate(artifactPath, onEvent) {
       const marker = path.join(installRoot, 'sidecar', 'src', '.version')
       fs.writeFileSync(marker, String(this.pendingVersion || '').trim() || PLUGIN_VERSION)
     } catch {} // marker is best-effort — package.json fallback still exists
-  return backup
+  // Success: the rollback backup contains a copy of client code/data; remove it.
+  // On rollback (catch above) the backup is intentionally kept.
+  try { fs.rmSync(backup, { recursive: true, force: true }) } catch { /* best-effort */ }
+  return null
 }
 
 class Updater {
@@ -304,4 +306,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip }
+module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, applyUpdate }
