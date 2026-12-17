@@ -14,10 +14,12 @@ const path = require('path')
 
 // OPENLEX_WORKSPACE overrides the default (tests, portable installs); the
 // user's Settings choice still wins over both.
-const DEFAULT_BASE = process.env.OPENLEX_WORKSPACE ? path.resolve(process.env.OPENLEX_WORKSPACE)
-  : process.platform === 'win32'
-    ? path.join(process.env.USERPROFILE || 'C:\\Users\\public', 'LexVault')
-    : path.join(os.homedir(), 'LexVault')
+/** Default workspace root for a platform: OPENLEX_WORKSPACE, else the per-user folder (USERPROFILE on Windows). */
+function defaultBase(platform = process.platform, env = process.env, homeDir = os.homedir()) {
+  if (env.OPENLEX_WORKSPACE) return path.resolve(env.OPENLEX_WORKSPACE)
+  return platform === 'win32' ? path.join(env.USERPROFILE || 'C:\\Users\\public', 'LexVault') : path.join(homeDir, 'LexVault')
+}
+const DEFAULT_BASE = defaultBase()
 
 let baseDir = DEFAULT_BASE
 
@@ -361,4 +363,4 @@ function runBash(command, maxChars = 8000, timeoutMs = 10000) {
   })
 }
 
-module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, DEFAULT_BASE }
+module.exports = { setBase, base, resolve, realBase, matterFolder, keepVersion, historyDirFor, writeFile, writeFileBinary, appendFile, readFile, listFiles, search, runBash, checkCommand, parseCommand, splitArgs, sandboxFor, versions, restoreVersion, DEFAULT_BASE, defaultBase }

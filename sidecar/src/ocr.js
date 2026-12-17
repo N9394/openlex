@@ -119,10 +119,10 @@ function which(bin) {
   return null
 }
 
-function backend() {
+function backend(platform = process.platform) {
   if (process.env.OPENLEX_OCR === '0') return null
-  if (process.platform === 'darwin') return 'vision'
-  if (process.platform === 'win32') return 'windows'
+  if (platform === 'darwin') return 'vision'
+  if (platform === 'win32') return 'windows'
   if (which('tesseract') && which('pdftoppm')) return 'tesseract'
   return null
 }
