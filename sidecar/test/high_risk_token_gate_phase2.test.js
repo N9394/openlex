@@ -94,10 +94,14 @@ test.before(async () => {
   assert.strictEqual(seeded.status, 200, `workspace seed failed: ${seeded.text}`)
 })
 
-test.after(() => {
-  if (child && !child.killed) child.kill('SIGTERM')
+test.after(async () => {
   if (mock) mock.close()
-  fs.rmSync(DATA, { recursive: true, force: true })
+  if (child && !child.killed) {
+    child.kill('SIGTERM')
+    // Windows keeps the sqlite file locked until the engine is really gone.
+    await Promise.race([new Promise((r) => child.once('exit', r)), new Promise((r) => setTimeout(r, 5000))])
+  }
+  fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
 })
 
 const WRONG = { Authorization: `Bearer ${'0'.repeat(64)}` }
