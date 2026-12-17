@@ -633,14 +633,54 @@ const AN_ID = /^an_[a-f0-9]{16}$/
 function register(a) {
   try {
     fs.mkdirSync(REG_DIR(), { recursive: true })
-    fs.writeFileSync(path.join(REG_DIR(), `${a.id}.json`), JSON.stringify(a))
+    const f = path.join(REG_DIR(), `${a.id}.json`)
+    // Preserve a corrupt store: never overwrite it silently.
+    if (fs.existsSync(f)) {
+      let raw
+      try { raw = fs.readFileSync(f, 'utf8') } catch { raw = null }
+      if (raw !== null) {
+        try { JSON.parse(raw) } catch (err) {
+          try { fs.copyFileSync(f, `${f}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+          console.warn('[analysis] could not register: store corrupt', a.id)
+          return
+        }
+      }
+    }
+    fs.writeFileSync(f, JSON.stringify(a))
   } catch (err) { console.warn('[analysis] could not register', err.message) }
 }
 
 /** A stored analysis by id (throws when unknown). */
+function isAnalysis(p) {
+  return !!p && typeof p === 'object' && !Array.isArray(p) && typeof p.id === 'string' && p.id.length > 0
+}
+
+function backupCorrupt(f, err) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = `${f}.corrupt-${ts}`
+  try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+  const e = new Error(`analysis store is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+  e.code = 'ANALYSIS_CORRUPT'
+  return e
+}
+
 function get(id) {
   if (!AN_ID.test(String(id || ''))) throw new Error('unknown analysis')
-  return JSON.parse(fs.readFileSync(path.join(REG_DIR(), `${id}.json`), 'utf8'))
+  const f = path.join(REG_DIR(), `${id}.json`)
+  let raw
+  try { raw = fs.readFileSync(f, 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') throw new Error('unknown analysis')
+    throw err
+  }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (err) { throw backupCorrupt(f, err) }
+  if (!isAnalysis(parsed)) {
+    const e = new Error(`analysis store is corrupt: ${path.basename(f)} (not an analysis)`)
+    e.code = 'ANALYSIS_CORRUPT'
+    try { fs.copyFileSync(f, `${f}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+    throw e
+  }
+  return parsed
 }
 
 /** JSON without the internal sort positions. */
@@ -908,4 +948,4 @@ function brief(a) {
   return lines.join('\n')
 }
 
-module.exports = { lawLookup, askObject, locate: locate, labelsFor, languageLabel, webAllowed, stepWords, runAnalyse, detectLanguage, firstObject, level, toMarkdown, toDocx, toCsv, toPdf, rows, exportAnalysis, get, brief, splitParts, partChars, setLawSources, overallRisk, readability, LABELS, searchLocal, searchWeb }
+module.exports = { lawLookup, askObject, locate: locate, labelsFor, languageLabel, webAllowed, stepWords, runAnalyse, detectLanguage, firstObject, level, toMarkdown, toDocx, toCsv, toPdf, rows, exportAnalysis, get, register, brief, splitParts, partChars, setLawSources, overallRisk, readability, LABELS, searchLocal, searchWeb }
