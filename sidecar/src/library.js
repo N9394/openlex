@@ -39,17 +39,23 @@ function _configure({ embed, qdrant } = {}) {
 }
 
 // ── state ────────────────────────────────────────────────────────────────
+/** A missing file is the first run; a damaged one keeps the empty fallback for readers but carries `unreadable`, and writeState() refuses it (the providers.json pattern). */
 function readState() {
   try {
     const s = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'))
     return { folders: Array.isArray(s.folders) ? s.folders : [], files: s.files && typeof s.files === 'object' ? s.files : {} }
-  } catch { return { folders: [], files: {} } }
+  } catch (err) {
+    if (err.code === 'ENOENT') return { folders: [], files: {} }
+    return { folders: [], files: {}, unreadable: err }
+  }
 }
 
 function writeState(s) {
+  if (s.unreadable) throw new Error(`library.json cannot be read; fix it first (${s.unreadable.message})`)
+  const { unreadable, ...body } = s
   fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true })
   const tmp = `${STATE_PATH}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(s, null, 2), { mode: 0o600 })
+  fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, STATE_PATH)
 }
 

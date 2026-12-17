@@ -26,19 +26,23 @@ const MATTERS_PATH = path.join(DATA_DIR, 'matters.json')
 const STATUSES = ['open', 'on-hold', 'closed']
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
+/** The saved state. A missing file is the first run; a damaged one keeps the empty fallback for readers but carries `unreadable`, and write() refuses it (the providers.json pattern). */
 function read() {
   try {
     const d = JSON.parse(fs.readFileSync(MATTERS_PATH, 'utf8'))
     return { matters: Array.isArray(d.matters) ? d.matters : [], active: d.active && typeof d.active === 'object' ? d.active : {} }
-  } catch {
-    return { matters: [], active: {} }
+  } catch (err) {
+    if (err.code === 'ENOENT') return { matters: [], active: {} }
+    return { matters: [], active: {}, unreadable: err }
   }
 }
 
 function write(d) {
+  if (d.unreadable) throw new Error(`matters.json cannot be read; fix it first (${d.unreadable.message})`)
+  const { unreadable, ...body } = d
   fs.mkdirSync(path.dirname(MATTERS_PATH), { recursive: true })
   const tmp = `${MATTERS_PATH}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(d, null, 2), { mode: 0o600 })
+  fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, MATTERS_PATH)
 }
 

@@ -640,14 +640,23 @@ const AN_ID = /^an_[a-f0-9]{16}$/
 function register(a) {
   try {
     fs.mkdirSync(REG_DIR(), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(path.join(REG_DIR(), `${a.id}.json`), JSON.stringify(a), { mode: 0o600 })
+    const file = path.join(REG_DIR(), `${a.id}.json`)
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(a), { mode: 0o600 })
+    fs.renameSync(tmp, file)
   } catch (err) { console.warn('[analysis] could not register', err.message) }
 }
 
-/** A stored analysis by id (throws when unknown). */
+/** A stored analysis by id (throws when unknown or unreadable). */
 function get(id) {
   if (!AN_ID.test(String(id || ''))) throw new Error('unknown analysis')
-  return JSON.parse(fs.readFileSync(path.join(REG_DIR(), `${id}.json`), 'utf8'))
+  const file = path.join(REG_DIR(), `${id}.json`)
+  let raw
+  try { raw = fs.readFileSync(file, 'utf8') } catch (err) {
+    if (err.code === 'ENOENT') throw new Error(`unknown analysis: ${id}`)
+    throw err
+  }
+  try { return JSON.parse(raw) } catch { throw new Error(`analysis ${id} is unreadable (${file}); export it again or restore the file`) }
 }
 
 /** JSON without the internal sort positions. */

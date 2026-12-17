@@ -58,7 +58,9 @@ function load() {
 
 function save(next) {
   fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), { mode: 0o600 })
+  const tmp = `${SETTINGS_PATH}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 })
+  fs.renameSync(tmp, SETTINGS_PATH)
   return next
 }
 
