@@ -1639,6 +1639,8 @@ async function handle(req, res) {
     }
 
     if (req.method === 'POST' && p === '/api/chat') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req, 20)
       const entry = getDoc(body)
       // Attached documents (POST /api/document/read): their text becomes the
