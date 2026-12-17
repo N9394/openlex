@@ -11,6 +11,12 @@
  * Only the license watchdog touches the network.
  */
 
+// Reuse V8's compiled code across boots: Node keeps a module compile cache on
+// disk, so a repeat start does not recompile every required file. Feature
+// detected because older Node 20 builds do not have it.
+const { enableCompileCache } = require('module')
+if (typeof enableCompileCache === 'function') enableCompileCache()
+
 const http = require('http')
 const fs = require('fs')
 const path = require('path')
