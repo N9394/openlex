@@ -203,19 +203,35 @@ async function readDocument(src = {}, opts = {}) {
   let text = ''
   let attachments
   let kind = KINDS[ext] || 'text'
-  if (ext === '.docx') text = require('./docx_text').docxText(buf)
-  else if (ext === '.pdf') text = await require('./pdf_text').pdfText(buf, { ocr: opts.ocr !== false })
-  else if (ext === '.xlsx') text = xlsxText(buf)
-  else if (ext === '.eml') ({ text, attachments } = await emlText(buf, opts))
-  else if (ext === '.html' || ext === '.htm') text = htmlText(buf.toString('utf8'))
-  else if (ext === '.rtf') text = rtfText(buf.toString('latin1'))
-  else if (TEXT_EXT.has(ext) || !ext) {
-    // Binary check: a NUL byte in the first 8 KB is not text.
-    if (buf.subarray(0, 8192).includes(0)) { const e = new Error(`${name}: this kind of file cannot be read; save it as Word, PDF or text`); e.code = 'UNSUPPORTED'; throw e }
-    text = buf.toString('utf8').replace(/^﻿/, '')
-  } else {
-    const e = new Error(`${name}: this kind of file cannot be read; save it as Word, PDF or text`)
-    e.code = 'UNSUPPORTED'
+  // The binary parsers throw their own raw errors (pdf.js, zlib, the zip
+  // reader). The lawyer gets one coded, plain sentence instead; the original
+  // error stays on `cause` for the logs. Already-coded errors pass through.
+  const binary = ext === '.docx' || ext === '.pdf' || ext === '.xlsx'
+  try {
+    if (ext === '.docx') text = require('./docx_text').docxText(buf)
+    else if (ext === '.pdf') text = await require('./pdf_text').pdfText(buf, { ocr: opts.ocr !== false })
+    else if (ext === '.xlsx') text = xlsxText(buf)
+    else if (ext === '.eml') ({ text, attachments } = await emlText(buf, opts))
+    else if (ext === '.html' || ext === '.htm') text = htmlText(buf.toString('utf8'))
+    else if (ext === '.rtf') text = rtfText(buf.toString('latin1'))
+    else if (TEXT_EXT.has(ext) || !ext) {
+      // Binary check: a NUL byte in the first 8 KB is not text.
+      if (buf.subarray(0, 8192).includes(0)) { const e = new Error(`${name}: this kind of file cannot be read; save it as Word, PDF or text`); e.code = 'UNSUPPORTED'; throw e }
+      text = buf.toString('utf8').replace(/^﻿/, '')
+    } else {
+      const e = new Error(`${name}: this kind of file cannot be read; save it as Word, PDF or text`)
+      e.code = 'UNSUPPORTED'
+      throw e
+    }
+  } catch (err) {
+    if (!binary || (err && err.code)) throw err
+    const what = { '.docx': 'Word', '.pdf': 'PDF', '.xlsx': 'Excel' }[ext]
+    // OCR already speaks plainly about a scan with no text; keep that sentence.
+    const message = /^no text layer/.test(String(err && err.message))
+      ? `${name}: ${err.message}`
+      : `${name}: the file could not be read. It may be damaged, or not a real ${what} file.`
+    const e = new Error(message, { cause: err })
+    e.code = 'UNREADABLE'
     throw e
   }
   text = String(text || '').replace(/\r\n/g, '\n')
