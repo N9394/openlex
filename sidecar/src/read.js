@@ -82,9 +82,49 @@ function rtfText(rtf) {
 }
 
 // ── Excel (.xlsx): shared strings + every sheet, rows as tab-separated lines ──
+// Excel stores a date as a number and says it is a date only in the cell's
+// number format (styles.xml), so a deadline list would otherwise read as
+// serials. The epoch is 1899-12-30: it matches the real calendar from serial 61
+// on, and Excel's non-existent 1900-02-29 (serial 60) is why the day is added
+// back below 61.
+const EXCEL_EPOCH = Date.UTC(1899, 11, 30)
+const DATE_FMT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47])
+
+/** Is a custom number format a date/time? Quoted literals, [sections] and \escapes are not tokens. */
+function isDateFormat(code) {
+  const bare = String(code || '').replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '').replace(/\\./g, '')
+  return /[ydhs]/i.test(bare)
+}
+
+/** The cellXfs indexes whose number format is a date/time (a Set of style ids). */
+function dateStyles(stylesXml) {
+  const custom = {}
+  for (const m of stylesXml.matchAll(/<numFmt\b[^>]*>/g)) {
+    const id = (m[0].match(/numFmtId="(\d+)"/) || [])[1]
+    if (id !== undefined) custom[id] = decodeEntities((m[0].match(/formatCode="([^"]*)"/) || [])[1] || '')
+  }
+  const ids = new Set()
+  const xfs = (stylesXml.match(/<cellXfs\b[\s\S]*?<\/cellXfs>/) || [''])[0]
+  let i = 0
+  for (const m of xfs.matchAll(/<xf\b[^>]*>/g)) {
+    const id = +((m[0].match(/numFmtId="(\d+)"/) || [])[1] || 0)
+    if (DATE_FMT_IDS.has(id) || isDateFormat(custom[id])) ids.add(i)
+    i++
+  }
+  return ids
+}
+
+/** An Excel serial to a UTC date, with the time appended when it is not midnight. */
+function excelDate(serial) {
+  const secs = Math.round(serial * 86400) + (serial < 61 ? 86400 : 0)
+  const iso = new Date(EXCEL_EPOCH + secs * 1000).toISOString()
+  return secs % 86400 === 0 ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${iso.slice(11, 19)}`
+}
+
 function xlsxText(buf) {
   const { readZipEntry } = require('./docx_text')
   const xml = (name) => { const b = readZipEntry(buf, name); return b ? b.toString('utf8') : '' }
+  const styles = dateStyles(xml('xl/styles.xml'))
   const shared = []
   for (const si of xml('xl/sharedStrings.xml').match(/<si>[\s\S]*?<\/si>/g) || []) {
     shared.push(decodeEntities((si.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('')))
@@ -111,9 +151,14 @@ function xlsxText(buf) {
         const ref = (c.match(/\br="([A-Z]+)\d+"/) || [])[1]
         const col = ref ? [...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : cells.length
         const type = (c.match(/\bt="([^"]+)"/) || [])[1]
+        const style = +((c.match(/\bs="(\d+)"/) || [])[1] || 0)
+        const formula = (c.match(/<f\b[^>]*>([\s\S]*?)<\/f>/) || [])[1]
         let v = (c.match(/<v>([\s\S]*?)<\/v>/) || [])[1]
         if (type === 's') v = shared[+v] ?? ''
         else if (type === 'inlineStr') v = (c.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('')
+        else if (type === 'b') v = v === '1' ? 'TRUE' : v === '0' ? 'FALSE' : v
+        else if (styles.has(style) && v !== undefined && Number.isFinite(Number(v))) v = excelDate(Number(v))
+        if (v === undefined && formula !== undefined) v = `[uncached formula: ${formula.trim() || 'no expression'}]`
         v = decodeEntities(v ?? '')
         while (cells.length < col) cells.push('')
         cells[col] = String(v).replace(/[\t\n]+/g, ' ')
