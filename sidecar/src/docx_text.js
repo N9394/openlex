@@ -3,7 +3,9 @@ const path = require('path')
 /**
  * Plain text from a .docx without dependencies: read the zip central
  * directory, inflate word/document.xml, keep paragraph breaks, strip tags.
- * Good enough for indexing (no tables-as-grids, no footnotes ordering).
+ * Revision markup resolves to the accepted text (insertions kept, deletions
+ * and field instructions dropped). Good enough for indexing (no
+ * tables-as-grids, no footnotes ordering).
  */
 
 const fs = require('fs')
@@ -50,8 +52,47 @@ function readZipEntry(buf, name) {
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
+// Revision markup resolves to the accepted text, the document as it reads
+// after every change is accepted: insertions (w:ins) and moved-to text
+// (w:moveTo) stay; deletions (w:del), moved-from text (w:moveFrom) and field
+// instructions (w:instrText) are not part of the page. A self-closing
+// marker (<w:del .../>, a deleted paragraph mark) has no body and is left
+// alone. Hidden text (w:vanish) is kept on purpose: the injection check
+// must see what the lawyer cannot.
+// One linear pass with a stack, not a lazy regex: with the regex, a file of
+// unclosed deletions rescans the rest of the document per opening tag (a
+// 340 KB crafted file took 2.4 s). A range is cut only when its closing tag
+// exists, so malformed markup without one drops nothing.
+const GONE_TAG = /<(\/?)w:(del|moveFrom|instrText|delText)\b[^>]*?(\/?)>/g
+
+function dropRevisions(xml) {
+  const cuts = []
+  const open = []
+  GONE_TAG.lastIndex = 0
+  for (let m; (m = GONE_TAG.exec(xml));) {
+    const [, closing, name, selfClose] = m
+    if (selfClose) continue
+    if (!closing) { open.push({ name, from: m.index + m[0].length }); continue }
+    let i = open.length - 1
+    while (i >= 0 && open[i].name !== name) i--
+    if (i < 0) continue
+    cuts.push([open[i].from, m.index])
+    open.length = i
+  }
+  if (!cuts.length) return xml
+  cuts.sort((a, b) => a[0] - b[0])
+  let out = ''
+  let at = 0
+  for (const [from, to] of cuts) {
+    if (to <= at) continue
+    out += xml.slice(at, Math.max(from, at))
+    at = to
+  }
+  return out + xml.slice(at)
+}
+
 function xmlToText(xml) {
-  return xml
+  return dropRevisions(xml)
     .replace(/<w:tab\/>/g, '\t')
     .replace(/<w:(br|cr)\/>/g, '\n')
     .replace(/<\/w:p>/g, '\n')
