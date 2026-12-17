@@ -283,6 +283,24 @@ test('fileAsyncBuffer slices exact ranges from an fd and clamps at EOF', async (
   }
 })
 
+test('ingestPack rejects a manifest count that disagrees with the parquet before any upsert', async (t) => {
+  const s = stagePack(t, {
+    files: {
+      'dense.bin': Buffer.alloc(128),
+      'sparse.bin': Buffer.from([0, 0, 0, 0]),
+      'chunks.parquet': fs.readFileSync(PARQUET_FIXTURE),
+    },
+    chunkCount: 1,
+  })
+  const mod = loadPackIngest()
+  const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+  await assert.rejects(
+    quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+    /parquet rows 4 != manifest count 1/
+  )
+  assert.equal(calls.filter((c) => c.url.includes('/points')).length, 0)
+})
+
 test('ingestPack refuses a pack whose signature does not verify (bad-sig)', async (t) => {
   const { publicKey } = crypto.generateKeyPairSync('ed25519')
   const pem = publicKey.export({ type: 'spki', format: 'pem' })
