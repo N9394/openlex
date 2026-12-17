@@ -83,10 +83,19 @@ function readManifest(unpackedDir) {
   return m
 }
 
+// Streaming: a pack's parquet is multi-GB and the pod's budget is 5 GB, so
+// the trust check must not materialise the file it verifies (readFileSync
+// also throws past 2 GiB on 64-bit builds).
 function sha256OfFile(p) {
   const h = crypto.createHash('sha256')
-  const buf = fs.readFileSync(p)
-  h.update(buf)
+  const fd = fs.openSync(p, 'r')
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024)
+    let n
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n))
+  } finally {
+    fs.closeSync(fd)
+  }
   return h.digest('hex')
 }
 
@@ -602,6 +611,7 @@ module.exports = {
   resolveQdrantUrl,
   DEFAULT_QDRANT_LOCAL_URL,
   QDRANT_LOCAL_URL,
+  sha256OfFile,
 }
 
 // NOTE: This file is shared with the Electron App (desktop/electron/sidecars/
