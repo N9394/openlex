@@ -34,7 +34,17 @@ function dbFor(docId) {
   // JSON fallback (no native module)
   const file = path.join(DATA_DIR, `${safe}.json`)
   const state = { facts: [], glossary: {}, suggestions: [] }
-  if (fs.existsSync(file)) Object.assign(state, JSON.parse(fs.readFileSync(file, 'utf8')))
+  if (fs.existsSync(file)) {
+    let raw
+    try { raw = fs.readFileSync(file, 'utf8') } catch (err) {
+      if (err && err.code !== 'ENOENT') throw err
+    }
+    if (raw !== undefined) {
+      let parsed
+      try { parsed = JSON.parse(raw) } catch (err) { throw backupCorrupt(file, err) }
+      Object.assign(state, parsed)
+    }
+  }
   return { file, state }
 }
 
@@ -106,23 +116,42 @@ class DocMemory {
  * [{ entity, claim, section, at }]. Never creates a store (the matter
  * overview reads every linked document; most have none).
  */
+function backupCorrupt(file, err) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = `${file}.corrupt-${ts}`
+  try { fs.copyFileSync(file, backup) } catch { /* best effort */ }
+  const e = new Error(`memory store is corrupt: ${path.basename(file)} (${String(err && err.message || err).slice(0, 120)})`)
+  e.code = 'MEMORY_CORRUPT'
+  e.cause = err
+  return e
+}
+
 function factsFor(docId) {
   const safe = safeId(docId)
   const sqlFile = path.join(DATA_DIR, `${safe}.sqlite`)
   const jsonFile = path.join(DATA_DIR, `${safe}.json`)
-  try {
-    if (sqlite && fs.existsSync(sqlFile)) {
-      const db = sqlite(sqlFile, { readonly: true })
-      try {
-        return db.prepare('SELECT entity, claim, section, created_at FROM facts ORDER BY id').all()
-          .map((f) => ({ entity: f.entity, claim: f.claim, section: f.section, at: f.created_at ? `${String(f.created_at).replace(' ', 'T')}Z` : null }))
-      } finally { db.close() }
+  if (sqlite && fs.existsSync(sqlFile)) {
+    let db
+    try {
+      db = sqlite(sqlFile, { readonly: true })
+      return db.prepare('SELECT entity, claim, section, created_at FROM facts ORDER BY id').all()
+        .map((f) => ({ entity: f.entity, claim: f.claim, section: f.section, at: f.created_at ? `${String(f.created_at).replace(' ', 'T')}Z` : null }))
+    } catch (err) {
+      throw backupCorrupt(sqlFile, err)
+    } finally {
+      try { db && db.close() } catch { /* ignore */ }
     }
-    if (fs.existsSync(jsonFile)) {
-      const state = JSON.parse(fs.readFileSync(jsonFile, 'utf8'))
-      return (state.facts || []).map((f) => ({ entity: f.entity, claim: f.claim, section: f.section, at: f.created_at || null }))
+  }
+  if (fs.existsSync(jsonFile)) {
+    let raw
+    try { raw = fs.readFileSync(jsonFile, 'utf8') } catch (err) {
+      if (err && err.code === 'ENOENT') return []
+      throw err
     }
-  } catch { /* unreadable store: no facts */ }
+    let state
+    try { state = JSON.parse(raw) } catch (err) { throw backupCorrupt(jsonFile, err) }
+    return (state.facts || []).map((f) => ({ entity: f.entity, claim: f.claim, section: f.section, at: f.created_at || null }))
+  }
   return []
 }
 
