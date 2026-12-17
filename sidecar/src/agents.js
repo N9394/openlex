@@ -317,7 +317,8 @@ function remove(name, { scope = 'user' } = {}) {
  */
 async function propose({ sessionId, matterId = null } = {}) {
   const { Session } = require('./session')
-  const asks = new Session(String(sessionId || '')).history().filter((m) => m.role === 'user').map((m) => String(m.content || '').trim()).filter(Boolean).slice(-12)
+  let asks = []
+  try { asks = new Session(String(sessionId || '')).history().filter((m) => m.role === 'user').map((m) => String(m.content || '').trim()).filter(Boolean).slice(-12) } catch { asks = [] }
   if (!asks.length) throw new Error('This conversation has no questions yet.')
   const fallback = { title: 'My agent', description: `Works the way you asked in “${asks[0].slice(0, 60)}”.`, instructions: `Work the way the lawyer asked in this conversation:\n${asks.map((a) => `- ${a.slice(0, 300)}`).join('\n')}\n${CITE}`, groups: ['law', 'austria', 'eu', 'otherLaw', 'documents', 'firm'], depth: 'balanced' }
   try {

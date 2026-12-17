@@ -43,19 +43,35 @@ function sessionPath(id) {
 }
 
 function readLines(file) {
+  let raw
   try {
-    const out = []
-    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-      if (!line.trim()) continue
-      try {
-        const m = JSON.parse(line)
-        if (m && m.role && typeof m.content === 'string') out.push(m)
-      } catch { /* skip corrupt line */ }
-    }
-    return out
-  } catch {
-    return []
+    raw = fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return []
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${file}.corrupt-${ts}`
+    try { fs.copyFileSync(file, backup) } catch { /* best effort */ }
+    const e = new Error(`session store is corrupt: ${path.basename(file)} (${String(err && err.message || err).slice(0, 120)})`)
+    e.code = 'SESSIONS_CORRUPT'
+    throw e
   }
+  const out = []
+  let corruptCount = 0
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const m = JSON.parse(line)
+      if (m && m.role && typeof m.content === 'string') out.push(m)
+      else corruptCount++
+    } catch { corruptCount++ }
+  }
+  if (corruptCount > 0) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${file}.corrupt-${ts}`
+    try { fs.copyFileSync(file, backup) } catch { /* best effort */ }
+    try { console.warn(`session store has ${corruptCount} corrupt line(s): ${file}`) } catch { /* ignore */ }
+  }
+  return out
 }
 
 /** Small, safe copies of what an answer was based on and where its data went. */
@@ -93,6 +109,29 @@ class Session {
   append(userMessage, assistantText, meta = {}) {
     try {
       fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 })
+      // Fail-closed: refuse to append to a corrupt session file.
+      try {
+        const raw = fs.readFileSync(this.path, 'utf8')
+        let corruptCount = 0
+        for (const line of raw.split('\n')) {
+          if (!line.trim()) continue
+          try {
+            const m = JSON.parse(line)
+            if (!m || !m.role || typeof m.content !== 'string') corruptCount++
+          } catch { corruptCount++ }
+        }
+        if (corruptCount > 0) {
+          const ts = new Date().toISOString().replace(/[:.]/g, '-')
+          const backup = `${this.path}.corrupt-${ts}`
+          try { fs.copyFileSync(this.path, backup) } catch { /* best effort */ }
+          const e = new Error(`session store is corrupt: ${path.basename(this.path)} (${corruptCount} corrupt line(s))`)
+          e.code = 'SESSIONS_CORRUPT'
+          throw e
+        }
+      } catch (err) {
+        if (err && err.code === 'SESSIONS_CORRUPT') throw err
+        if (err && err.code !== 'ENOENT') throw err
+      }
       const base = { at: new Date().toISOString(), ...(meta.client ? { client: str(meta.client, 20) } : {}), ...(meta.matterId ? { matterId: str(meta.matterId, 80) } : {}) }
       const sources = compactSources(meta.sources)
       const data = compactData(meta.data)
@@ -122,6 +161,17 @@ class Session {
   /** Keep only the last MAX_KEEP exchanges (rewrite the file). */
   trim() {
     try {
+      // Refuse to rewrite when the file has corrupt lines: rewriting would
+      // silently drop them. Preserve corrupt bytes.
+      let raw
+      try { raw = fs.readFileSync(this.path, 'utf8') } catch { return }
+      for (const line of raw.split('\n')) {
+        if (!line.trim()) continue
+        try {
+          const m = JSON.parse(line)
+          if (!m || !m.role || typeof m.content !== 'string') return
+        } catch { return }
+      }
       const all = this.history()
       const keep = all.slice(-MAX_KEEP * 2)
       if (keep.length === all.length) return
@@ -174,7 +224,8 @@ function list({ matterId = null, forDoc = null, limit = 50, all = false } = {}) 
   for (const f of files) {
     const id = f.slice(0, -'.jsonl'.length)
     const file = path.join(DIR(), f)
-    const msgs = readLines(file)
+    let msgs
+    try { msgs = readLines(file) } catch { continue }
     if (!msgs.length) continue
     const mid = matterOf(id, msgs, forDoc)
     if (!all && (matterId || null) !== (mid || null)) continue
