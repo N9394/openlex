@@ -934,8 +934,13 @@ async function main() {
 }
 
 // Errors in plain words (bin/friendly.js), never a stack trace; usage lines are shown as they are.
+// Exit contract: 0 success, 1 failure, 2 usage (bad or missing arguments), 130 interrupted.
 if (require.main === module) {
-  main().catch((err) => { console.error(`openlex: ${/^usage:/.test(err.message) ? err.message : friendly(err)}`); process.exitCode = 1 })
+  main().catch((err) => {
+    const usage = /^usage:/.test(err.message)
+    console.error(`openlex: ${usage ? err.message : friendly(err)}`)
+    process.exitCode = usage ? 2 : 1
+  })
 }
 
 module.exports = { startTui, tuiMissingMessage, cliModule }
