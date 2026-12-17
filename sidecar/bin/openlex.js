@@ -20,6 +20,7 @@
  *   openlex compare OLD NEW [--matter ID] [--no-rate]
  *   openlex analyse FILE… [--matter ID]  risks, deadlines, obligations, key terms — quotes checked; report saved in the matter folder
  *   openlex matters [new "Title" [--client X] [--privileged] | privileged ID [--off]]   privileged = never leaves this computer
+ *   openlex matters purge ID [--yes]   what deleting a matter removes (dry run), --yes deletes it
  *   openlex matters show ID | export ID [--format docx|pdf|md]   the matter at a glance, or as a "matter memo" file
  *   openlex recall "liability cap" --matter ID [--summary]   search everything stored for the matter
  *   openlex record [--matter ID] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--left] [--export pdf|csv|md] [--verify] [--keep-months N|all]   the AI record: what the AI did, never any content
@@ -535,6 +536,14 @@ async function main() {
         const r = await request('POST', '/api/matters', { title: arg, client: a.client, number: a.number, privileged: !!a.privileged })
         if (a.json) return console.log(JSON.stringify(r, null, 2))
         return console.log(`${r.matter.id}  ${r.matter.title}${r.matter.privileged ? '  [privileged: stays on this machine]' : ''}`)
+      }
+      if (sub === 'purge') {
+        if (!arg) throw new Error('usage: openlex matters purge ID [--yes]')
+        const r = await request('POST', '/api/matters/purge', { id: arg, yes: !!a.yes })
+        if (a.json) return console.log(JSON.stringify(r, null, 2))
+        for (const s of r.stores) console.log(`${s.store.padEnd(18)} ${String(s.files).padStart(5)} files ${String(s.records).padStart(6)} records ${String(s.bytes).padStart(10)} B${s.note ? `  (${s.note})` : ''}`)
+        for (const k of r.kept) console.log(`kept ${k.store}: ${k.records} metadata lines - ${k.reason}`)
+        return console.log(r.purged ? `purged ${r.matter.id} (${r.total?.records ?? r.stores.reduce((n, s) => n + s.records, 0)} records)` : `dry run for ${r.matter.id}: nothing removed; add --yes to delete`)
       }
       if (sub === 'privileged') {
         if (!arg) throw new Error('usage: openlex matters privileged ID [--off]')
