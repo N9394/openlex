@@ -13,6 +13,7 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 
 
 ### Changed
+- **The document model no longer keeps a compressed copy of every section.** Each section keeps its token count (the map needs it); the compressed text is computed on first use and cached. The 25 MB Word pipeline peak fell from ~537 MB to ~460 MB with identical output.
 - **Large Word files need far less memory.** The Word reader now inflates and strips the document in bounded chunks instead of holding the whole part several times over: the reader path for a 25 MB Word file fell from ~962 MB to ~458 MB peak memory, with byte-identical extracted text and the same oversized-part guard.
 - **The CLI tarball ships runnable code only.** Source maps, TypeScript declarations (`.d.ts` and `.d.mts`), the pdf.js viewer/image-decoder bundles (including the `legacy/` copies), npm lock metadata and the docs screenshots (34 PNGs, kept in the repo for the docs site) are no longer packaged; nothing reads them at runtime (we never pass `--enable-source-maps`, the engine imports only `pdfjs-dist/legacy/build/pdf.mjs`, and the product is plain JS). The text-extraction runtime and its `cmaps`/`standard_fonts` stay. Measured: 13.60 MB → 10.09 MB installer and 47.83 MB → 30.92 MB unpacked on current main; on the 0.3.4 tree 15.99 MB → 8.16 MB and 62.64 MB → 28.76 MB. The full sidecar suite passes.
 

@@ -27,8 +27,20 @@ class Document {
     this.text = String(text || '')
     this.docId = docId || `doc-${Math.random().toString(36).slice(2, 8)}`
     this.sections = splitSections(this.text, 2000, paraStyles).map((s, i) => {
-      const compressed = compressSection(s.text)
-      return { ...s, index: i, compressed, tokens: estimateTokens(compressed), flagged: false }
+      // The token count is needed by the map, the compressed text only by the
+      // sections a request actually sends: keep the count, do not retain a
+      // second copy of every section (recomputed on demand, same output).
+      const sec = { ...s, index: i, tokens: estimateTokens(compressSection(s.text)), flagged: false }
+      Object.defineProperty(sec, 'compressed', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          const value = compressSection(this.text)
+          Object.defineProperty(this, 'compressed', { value, enumerable: true, configurable: true })
+          return value
+        },
+      })
+      return sec
     })
     this.glossary = []
     this._map = null
