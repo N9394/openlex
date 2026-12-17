@@ -336,21 +336,40 @@ function readSparseVectors(buf, count) {
 // Pure-JS read via hyparquet (no Python, no native deps). Supports the ZSTD
 // compression that build_pack.py uses for chunks.parquet.
 
+// hyparquet's AsyncBuffer over an fd: each slice() reads only the requested
+// byte range, so a multi-GB chunks.parquet never sits in memory whole.
+function fileAsyncBuffer(p) {
+  const fd = fs.openSync(p, 'r')
+  const { size } = fs.fstatSync(fd)
+  return {
+    byteLength: size,
+    slice: async (start, end) => {
+      const len = Math.max(0, Math.min(end ?? size, size) - start)
+      const buf = Buffer.allocUnsafe(len)
+      let off = 0
+      while (off < len) {
+        const n = fs.readSync(fd, buf, off, len - off, start + off)
+        if (!n) break
+        off += n
+      }
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + off)
+    },
+    close: () => fs.closeSync(fd),
+  }
+}
+
 async function readParquetRows(parquetPath) {
   // hyparquet ships ESM; load via dynamic import so this CommonJS module
   // can stay CommonJS (rest of supervisor + main expects require()).
   const { parquetReadObjects } = await import('hyparquet')
   const { compressors } = await import('hyparquet-compressors')
-  const buf = fs.readFileSync(parquetPath)
-  // hyparquet expects an AsyncBuffer-shaped object: { byteLength, slice(start, end) }
-  const file = {
-    byteLength: buf.byteLength,
-    slice: async (start, end) => buf.subarray(start, end ?? buf.byteLength).buffer.slice(
-      buf.subarray(start, end ?? buf.byteLength).byteOffset,
-      buf.subarray(start, end ?? buf.byteLength).byteOffset + buf.subarray(start, end ?? buf.byteLength).byteLength
-    ),
+  const file = fileAsyncBuffer(parquetPath)
+  let rows
+  try {
+    rows = await parquetReadObjects({ file, compressors })
+  } finally {
+    file.close()
   }
-  const rows = await parquetReadObjects({ file, compressors })
   // hyparquet returns int64 columns as BigInt. JSON.stringify cannot serialize
   // BigInt, so an int64 chunk_id would crash the first Qdrant upsert — after
   // ensureCollection() has already run. Normalise chunk_id to its decimal
@@ -583,6 +602,8 @@ module.exports = {
   dropStaleVersions,
   // Exported for tests / audit of the trust-root contract.
   resolvePackSigningPublicKey,
+  readParquetRows,
+  fileAsyncBuffer,
   loadPinnedPublicKey,
   PINNED_PACK_SIGNING_PUBLIC_KEY_PEM,
 }
