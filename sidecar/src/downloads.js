@@ -153,11 +153,13 @@ async function fetchRegistry(force = false) {
   return reg
 }
 
+function readRegistryCache() {
+  try { return JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8')) } catch { return null }
+}
+
 function modelInfo(variant) {
-  try {
-    const reg = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'))
-    return reg.models?.[variant] || null
-  } catch { return null }
+  const reg = readRegistryCache()
+  return reg?.models?.[variant] || null
 }
 
 // ── Downloads ──────────────────────────────────────────────────────────────
@@ -278,4 +280,4 @@ async function installedModels() {
   return out
 }
 
-module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, fetchJson, modelInfo, licenseBase }
+module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, readRegistryCache, fetchJson, modelInfo, licenseBase }
