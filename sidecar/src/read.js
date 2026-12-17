@@ -71,6 +71,9 @@ function rtfText(rtf) {
 }
 
 // ── Excel (.xlsx): shared strings + every sheet, rows as tab-separated lines ──
+// Excel's grid is 16,384 columns (XFD). A crafted cell ref must not allocate past it.
+const XLSX_MAX_COLS = 16384
+
 function xlsxText(buf) {
   const { readZipEntry } = require('./docx_text')
   const xml = (name) => { const b = readZipEntry(buf, name); return b ? b.toString('utf8') : '' }
@@ -98,7 +101,7 @@ function xlsxText(buf) {
       const cells = []
       for (const c of row.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []) {
         const ref = (c.match(/\br="([A-Z]+)\d+"/) || [])[1]
-        const col = ref ? [...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : cells.length
+        const col = ref ? Math.min([...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1, XLSX_MAX_COLS - 1) : cells.length
         const type = (c.match(/\bt="([^"]+)"/) || [])[1]
         let v = (c.match(/<v>([\s\S]*?)<\/v>/) || [])[1]
         if (type === 's') v = shared[+v] ?? ''
