@@ -37,6 +37,9 @@ cp add-in/commands.html add-in/manifest.xml add-in/taskpane.css add-in/taskpane.
 cp -R add-in/assets "$STAGE/add-in/assets"
 cp -R add-in/lib "$STAGE/add-in/lib"
 cp -R docs LICENSE README.md "$STAGE/"
+# The docs screenshots (34 PNGs, 1.97 MB) belong to the docs site, not the CLI:
+# no runtime code reads them, so they are not packaged.
+find "$STAGE/docs" -name '*.png' -delete
 
 # Production dependencies only, no native optional modules, no install scripts.
 (cd "$STAGE/sidecar" && npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund --loglevel=error)
