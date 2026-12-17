@@ -1107,7 +1107,12 @@ async function handle(req, res) {
         const d = providerSettings.resolve('bedrock')
         const key = await secrets.getKey('bedrock')
         if (!key) return sendJson(res, 400, { error: 'AWS Bedrock: no API key set yet', code: 'NO_KEY' })
-        if (req.method === 'GET') return sendJson(res, 200, { ok: true, ...(await retention.check(d, key)) })
+        if (req.method === 'GET') {
+          // A read must not touch AWS or the disk: answer from the remembered
+          // state; only POST runs the live check and switch.
+          const remembered = retention.remembered(d.region || 'eu-central-1')
+          return sendJson(res, 200, { ok: true, ...(remembered || {}) })
+        }
         if (req.method === 'POST') {
           const r = await retention.setNone(d, key)
           hub.publish('provider-changed', { provider: 'bedrock' }, clientOf(req))
