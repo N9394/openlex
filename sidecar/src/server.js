@@ -1299,16 +1299,36 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/api/setup/status') {
+      // Option A: GET cache-only. Read local registry file; never trigger network/disk write on GET.
+      available = []
+      reg = null
+      registryPath = path.join(downloads.DATA_DIR, 'tiers.json')
+      if (fs.existsSync(registryPath)) {
+        try {
+          reg = JSON.parse(fs.readFileSync(registryPath, 'utf8'))
+          available = reg.models ? Object.keys(reg.models) : []
+        } catch { /* keep available = [] */ }
+      }
       return sendJson(res, 200, {
         token: !!loadToken(),
         model: resolveModelPath() ? config.LLM_MODEL : null,
         models: await downloads.installedModels(),
         packs: packStore.installedJurisdictions(),
-        available: await downloads.fetchRegistry().then((r) => r.models ? Object.keys(r.models) : []).catch(() => []),
+        available,
+        _cache: { 'registryPath': registryPath, 'hit': reg !== null },
       })
     }
 
-    // Save the login token (the one paste-out-of-website token).
+    
+    // Refresh the registry cache from the license server (force fetch + write).
+    if (req.method === 'POST' && p === '/api/setup/refresh') {
+      const result = await downloads.fetchRegistry(true)
+      return sendJson(res, 200, {
+        ok: true,
+        modelsFetched: Object.keys(result.models || {}),
+        cachePath: path.join(downloads.DATA_DIR, 'tiers.json'),
+      })
+    }// Save the login token (the one paste-out-of-website token).
     if (req.method === 'POST' && p === '/api/config/token') {
       const body = await readBody(req)
       if (!body.token) return sendJson(res, 400, { error: 'missing token' })
