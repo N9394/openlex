@@ -453,6 +453,8 @@ async function handle(req, res) {
 
     // ── Web: the lawyer signs in to sites in a visible browser window ────
     if (req.method === 'POST' && p === '/api/web/login') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req)
       try { return sendJson(res, 200, await require('./web/browser').openForLogin(body.url)) }
       catch (err) { return sendJson(res, 400, { error: err.message }) }
@@ -460,6 +462,8 @@ async function handle(req, res) {
 
     // ── Outlook: file an email into a matter (searchable + in workflows) ─
     if (req.method === 'POST' && p === '/api/mail/file') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req, 20)
       try {
         const m = matters.get(body.matterId)
