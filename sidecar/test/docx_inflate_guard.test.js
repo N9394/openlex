@@ -42,4 +42,5 @@ test('a Word part declared over the inflate cap gets a plain coded error, and a 
     () => readZipEntry(buf, 'word/document.xml'),
     (e) => e.code === 'FILE_TOO_LARGE' && /1024 MB of text/.test(e.message) && /Split it/.test(e.message),
   )
+  assert.throws(() => docxText(buf), (e) => e.code === 'FILE_TOO_LARGE')
 })
