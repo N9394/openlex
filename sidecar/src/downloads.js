@@ -167,11 +167,16 @@ function modelInfo(variant) {
  * partial, streaming to onProgress, and verifying SHA-256 before rename.
  */
 async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize, requireSha256, onProgress, what = 'file' }) {
-  // Fail closed when the caller requires integrity verification but no
-  // expected hash was supplied — refuse before touching the network/disk.
-  if (requireSha256 && !expectedSha256) {
-    throw new Error(`${what}: no expected sha256 supplied — refusing unverified download`)
+  // Fail closed: refuse to download without an expected hash (defense-in-depth).
+  if (typeof expectedSha256 !== 'string' || !expectedSha256.trim()) {
+    // Back-compat: allow explicit opt-out only when caller passes requireSha256 === false.
+    if (requireSha256 === false) {
+      // explicit opt-out (not used by updater); still verify if hash becomes available
+    } else {
+      throw new Error(`${what} checksum required — refusing to download without expected sha256`)
+    }
   }
+  if (typeof expectedSha256 === 'string' && expectedSha256.trim()) expectedSha256 = expectedSha256.trim().toLowerCase()
   const partial = dest + '.partial'
   let offset = 0
   if (fs.existsSync(partial)) offset = fs.statSync(partial).size
@@ -200,8 +205,13 @@ async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize,
   }
 
   const actual = await streamSha256(partial)
-  if (expectedSha256 && actual !== String(expectedSha256).toLowerCase()) {
-    throw new Error(`${what} checksum mismatch (got ${actual.slice(0, 12)}…, expected ${String(expectedSha256).slice(0, 12)}…) — delete ${partial} and retry`)
+  if (typeof expectedSha256 === 'string' && expectedSha256) {
+    if (actual !== expectedSha256) {
+      throw new Error(`${what} checksum mismatch (got ${actual.slice(0, 12)}…, expected ${expectedSha256.slice(0, 12)}…) — delete ${partial} and retry`)
+    }
+  } else if (requireSha256 !== false) {
+    // should not reach: missing hash was rejected above
+    throw new Error(`${what} checksum required — refusing to download without expected sha256`)
   }
   fs.renameSync(partial, dest)
   onProgress?.({ kind: 'download-progress', what, received: fs.statSync(dest).size, total: fs.statSync(dest).size, pct: 100, done: true })
@@ -252,6 +262,9 @@ async function downloadPack(jurisdiction, opts = {}) {
   } else {
     await downloadFile(`${licenseBase()}/api/app/packs/${jurisdiction.toLowerCase()}/${version}`, dest, {
       token, onProgress: opts.onProgress, what: jurisdiction,
+      // Pack integrity is verified on ingest (signature + sha256) in pack_ingest.js.
+      // The pack download API does not provide a sha256 here; keep explicit opt-out.
+      requireSha256: false,
     })
   }
   // Ingest (signature + sha256 verify inside pack_ingest.js) → registry.
