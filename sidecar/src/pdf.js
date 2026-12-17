@@ -176,13 +176,15 @@ function renderPdf(blocks) {
   rawObjects[2] = `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${nPages} >>`
 
   const chunks = []
-  chunks.push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')
+  let pos = 0
+  const emit = (str) => { chunks.push(str); pos += Buffer.byteLength(str, 'latin1') }
+  emit('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')
   const offsets = []
   for (let num = 1; num < rawObjects.length; num++) {
-    offsets[num] = Buffer.byteLength(chunks.join(''), 'latin1')
-    chunks.push(`${num} 0 obj\n${rawObjects[num]}\nendobj\n`)
+    offsets[num] = pos
+    emit(`${num} 0 obj\n${rawObjects[num]}\nendobj\n`)
   }
-  const xrefPos = Buffer.byteLength(chunks.join(''), 'latin1')
+  const xrefPos = pos
   let xref = `xref\n0 ${rawObjects.length}\n0000000000 65535 f \n`
   for (let num = 1; num < rawObjects.length; num++) {
     xref += String(offsets[num]).padStart(10, '0') + ' 00000 n \n'
