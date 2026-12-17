@@ -93,7 +93,13 @@ test('commands: JSON decision on stdout, exit 2 = deny, timeout fails open unles
   const d = await hooks.run('before_tool', { tool: 'write_file' })
   assert.deepStrictEqual([d.decision, d.reason], ['deny', 'Matter closed for edits'])
   assert.strictEqual((await hooks.run('before_tool', { tool: 'search_law' })).decision, 'allow', 'match scopes the command')
-  assert.strictEqual((await hooks.run('after_workflow', { workflow: 'review' })).decision, 'allow', 'timeout fails open by default')
+  const wf = await hooks.run('after_workflow', { workflow: 'review' })
+  assert.strictEqual(wf.decision, 'deny', 'content-bearing events fail closed by default')
+  assert.match(wf.reason, /timed out/)
+  // explicit opt-out still allows
+  setHooks({ after_workflow: [{ type: 'command', command: sleeper, timeoutMs: 200, onError: 'allow' }] })
+  assert.strictEqual((await hooks.run('after_workflow', { workflow: 'review' })).decision, 'allow', 'explicit onError allow keeps fail-open')
+  setHooks({ on_suggestion: [{ type: 'command', command: flagger }], before_tool: [{ type: 'command', command: denier, match: { tool: 'write_file' } }], after_workflow: [{ type: 'command', command: sleeper, timeoutMs: 200 }], before_model: [{ type: 'command', command: sleeper, timeoutMs: 200, onError: 'deny' }] })
   const closed = await hooks.run('before_model', { role: 'write' })
   assert.strictEqual(closed.decision, 'deny')
   assert.match(closed.reason, /timed out/)
@@ -132,6 +138,40 @@ test('before_tool deny inside the agent loop; before_web deny in the web guard',
   assert.match(events.find((e) => e.kind === 'blocked').plain, /^Not done — your firm's rules don't allow it: checking RIS, Austria's official law database/)
   assert.ok(calls.cloud > before)
   assert.strictEqual(await require('../src/web/guard').webHook('data.bka.gv.at', 'search_ris'), 'BLOCKED by firm rule: RIS disabled.')
+})
+
+test('command hooks reject shell metacharacters and run without shell', async () => {
+  for (const bad of ['echo hi; echo pwned', 'echo hi | cat', 'echo $(whoami)', 'echo `whoami`']) {
+    setHooks({ before_tool: [{ type: 'command', command: bad }] })
+    const r = await hooks.run('before_tool', { tool: 'search_law' })
+    assert.strictEqual(r.decision, 'deny', `metachar should be rejected: ${bad}`)
+    assert.match(r.reason, /forbidden shell metacharacters|failed/)
+  }
+})
+
+test('command hooks get explicit env allowlist (PATH + OPENLEX_* only)', async () => {
+  const envCheck = script(`const bad = ['OPENAI_API_KEY','LEXVAULT_KEK','AWS_SECRET_ACCESS_KEY'].filter(k=>process.env[k]); const ok = !!process.env.PATH && process.env.OPENLEX_HOOK_EVENT === 'after_workflow'; console.log(JSON.stringify({decision: (!bad.length && ok) ? 'allow' : 'deny', message: bad.join(',') || 'ok'}))`)
+  process.env.OPENAI_API_KEY = 'secret-value'
+  process.env.AWS_SECRET_ACCESS_KEY = 'secret-value'
+  setHooks({ after_workflow: [{ type: 'command', command: envCheck, onError: 'deny' }] })
+  const r = await hooks.run('after_workflow', { workflow: 'review' })
+  assert.strictEqual(r.decision, 'allow', r.reason || r.message || 'env leak')
+  delete process.env.OPENAI_API_KEY
+  delete process.env.AWS_SECRET_ACCESS_KEY
+})
+
+test('command hooks onError defaults to deny for content-bearing events', async () => {
+  const sleeper = script('setTimeout(()=>{}, 5000)')
+  for (const event of ['before_answer', 'on_suggestion', 'before_tool', 'after_workflow']) {
+    setHooks({ [event]: [{ type: 'command', command: sleeper, timeoutMs: 100 }] })
+    const payload = event === 'before_answer' ? { text: 'x' } : event === 'on_suggestion' ? { text: 'x' } : event === 'before_tool' ? { tool: 't' } : { workflow: 'w' }
+    const r = await hooks.run(event, payload)
+    assert.strictEqual(r.decision, 'deny', `${event} should fail closed by default`)
+  }
+  // non-content event (before_web not listed) defaults to fail-open
+  setHooks({ before_model: [{ type: 'command', command: sleeper, timeoutMs: 100 }] })
+  const m = await hooks.run('before_model', { role: 'write' })
+  assert.strictEqual(m.decision, 'allow', 'before_model not in content-bearing default-deny list')
 })
 
 test('a tool that throws does not end the agent run', async () => {
