@@ -521,7 +521,7 @@ async function handle(req, res) {
         const date = String(body.date || new Date().toISOString()).slice(0, 10)
         const subject = String(body.subject || '(no subject)').slice(0, 200)
         const safe = subject.replace(/[^\p{L}\p{N} _.-]+/gu, '_').slice(0, 80).trim() || 'email'
-        const folder = `${ws.matterFolder(m.number ? `${m.number} ${m.title}` : m.title)}/mail`
+        const folder = `${require('./matterpath').folder(m.id)}/mail`
         const md = [`# ${subject}`, '', `From: ${body.from || ''}`, `To: ${body.to || ''}`, `Date: ${body.date || ''}`, '', '---', '', String(body.body || '')].join('\n')
         const file = ws.writeFile(`${folder}/${date} ${safe}.md`, md)
         // Register the matter's mail folder in the firm library once; index now.
@@ -1645,7 +1645,7 @@ async function handle(req, res) {
         require('./workspace').setBase(require('./agent-config').load().workspace)
         const entry = body.docId ? getDoc(body) : null
         const matterId = body.matterId || (entry ? matterIdFor(body, entry) : null)
-        const file = require('./review').exportReview({ title: body.title, side: body.side, findings: body.findings, format: body.format, matterLabel: require('./workflows').matterLabel(matterId) })
+        const file = require('./review').exportReview({ title: body.title, side: body.side, findings: body.findings, format: body.format, matterId })
         return sendJson(res, 200, { file })
       } catch (err) {
         return sendJson(res, 400, { error: safeErrMessage(err) })
@@ -1982,6 +1982,7 @@ async function handle(req, res) {
       const fo = require('./folder')
       const perms = require('./permissions')
       require('./workspace').setBase(require('./agent-config').load().workspace)
+      if (body.matterId) body.path = require('./matterpath').normaliseSavePath(body.matterId, body.path)
       let dir
       try { dir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
       return fo.run(dir, () => {

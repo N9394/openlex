@@ -447,7 +447,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
       const blocked = guard.checkWeb(u.hostname, name) || await guard.webHook(u.hostname, name, u)
       if (blocked) return { output: blocked }
       try {
-        const r = await require('./web/browser').downloadToMatter(u.href, require('./workspace').matterFolder(currentMatterName()))
+        const r = await require('./web/browser').downloadToMatter(u.href, require('./matterpath').folderFor(currentMatterName()))
         return { output: `DOWNLOADED ${r.file} (${r.contentType || 'unknown type'}, ${Math.round(r.bytes / 1024)} KB) from ${r.finalUrl} at ${r.fetchedAt}, sha256 ${r.sha256.slice(0, 12)}… → ${r.path}` }
       } catch (err) {
         return { output: `DOWNLOAD ERROR: ${safeErrMessage(err)}` }
@@ -468,7 +468,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
           const links = r.links.slice(0, 15).map((l) => `- ${l.text}: ${l.href}`).join('\n')
           return { output: `PAGE ${r.finalUrl} (HTTP ${r.status})\nTITLE ${r.title}\n\n${r.text.slice(0, 8000)}${r.text.length > 8000 || r.truncated ? '\n…[truncated]' : ''}\n\nLINKS\n${links}` }
         }
-        const r = await browser.saveToMatter(u.href, require('./workspace').matterFolder(currentMatterName()))
+        const r = await browser.saveToMatter(u.href, require('./matterpath').folderFor(currentMatterName()))
         return { output: `SAVED "${r.title}" (${r.finalUrl}) at ${r.fetchedAt} — page text, screenshot and provenance (sha256 ${r.sha256.text.slice(0, 12)}…) in ${path.dirname(r.files[0])}` }
       } catch (err) {
         return { output: `BROWSER ERROR: ${safeErrMessage(err)}` }
@@ -638,7 +638,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
       const out = exportFile(model, String(args.format || 'csv').toLowerCase())
       if (!out) return { output: 'ERROR: unknown format — use csv, xml, json, md, dat, ics or pdf' }
       try {
-        const rel = `${ws.matterFolder((args.matter || currentMatterName()))}/${(args.matter || currentMatterName())}.${out.ext}`
+        const rel = `${require('./matterpath').folderFor(args.matter || currentMatterName())}/${(args.matter || currentMatterName())}.${out.ext}`
         const p = Buffer.isBuffer(out.content) ? ws.writeFileBinary(rel, out.content) : ws.writeFile(rel, out.content)
         const counts = `${model.clauses.length} clauses · ${model.obligations.length} obligations · ${model.deadlines.length} deadlines`
         return { output: `exported ${out.ext.toUpperCase()} → ${p} (${counts})` }

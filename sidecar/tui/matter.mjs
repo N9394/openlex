@@ -49,6 +49,8 @@ import { LawSources } from './sources.mjs'
 import { copyText, onExit } from './clip.mjs'
 
 const require = createRequire(import.meta.url)
+// One matter-folder key for the engine and this TUI (MF1).
+const { matterKey } = require('../src/matterkey.js')
 
 // Conversations survive going back to the matter list (for this session).
 const conversations = new Map()
@@ -113,8 +115,8 @@ export function examples({ folder = false, matter = false } = {}) {
 const PROVIDER_WORDS = { claude: 'anthropic', computer: 'local', 'this-computer': 'local', gpt: 'openai', firm: 'custom' }
 let seq = 0
 
-/** Folder name the engine uses for a matter's files (workspace.matterFolder). */
-const folderName = (m) => String(m ? (m.number ? `${m.number} ${m.title}` : m.title) : 'default').replace(/[^\w\-.]/g, '_').slice(0, 80)
+/** Folder name the engine uses for a matter's files: the shared id key (MF1). */
+const folderName = (m) => String(matterKey(m?.id)).replace(/[^\w\-.]/g, '_').slice(0, 80)
 
 export function Matter({ matterId = null }) {
   const ctx = useAppCtx()

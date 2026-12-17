@@ -370,7 +370,7 @@ test('exports: Word, PDF and CSV are valid files in the matter folder', () => {
   const xml = require('../src/docx_text').readZipEntry(wb, 'word/document.xml').toString('utf8')
   assert.match(xml, /Legal terms in plain words/)
   assert.match(xml, /Overall risk/)
-  assert.ok(fs.existsSync(w.file) && /2026-77_Shop_contract[\\/]analysis-shop-contract\.docx$/.test(w.file))
+  assert.ok(fs.existsSync(w.file) && w.file.includes(path.join(require('../src/matterpath').folder(matterId), 'analysis-shop-contract.docx')), w.file)
 
   const p = an.exportAnalysis(analysis.id, 'pdf')
   const pb = Buffer.from(p.data, 'base64')

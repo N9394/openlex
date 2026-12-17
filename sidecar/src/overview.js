@@ -70,7 +70,7 @@ function matterOrThrow(id) {
 /** The matter's workspace folder (absolute), and its files one level deep. */
 function folderOf(matterId) {
   const ws = require('./workspace')
-  try { return ws.resolve(ws.matterFolder(wf.matterLabel(matterId))) } catch { return null }
+  try { return ws.resolve(require('./matterpath').readFolder(matterId)) } catch { return null }
 }
 function filesIn(dir, depth = 1) {
   const out = []
@@ -485,7 +485,7 @@ function exportMemo(id, format = 'docx', { now = new Date() } = {}) {
   if (!['docx', 'pdf', 'md'].includes(fmt)) throw new Error('format must be docx, pdf or md')
   const ov = overview(id, { now })
   const ws = require('./workspace')
-  const rel = `${ws.matterFolder(wf.matterLabel(id))}/matter-memo-${now.toISOString().slice(0, 10)}.${fmt}`
+  const rel = `${require('./matterpath').folder(id)}/matter-memo-${now.toISOString().slice(0, 10)}.${fmt}`
   if (fmt === 'md') return { file: ws.writeFile(rel, toMarkdown(ov)), format: fmt }
   if (fmt === 'pdf') {
     const { renderPdf } = require('./pdf')

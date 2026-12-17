@@ -322,7 +322,7 @@ function folderFor(d) {
   try {
     const m = require('./matters').get(d.matterId)
     if (!m) return QUICK_FOLDER // dangling matterId: never the hidden "default" folder
-    return require('./workspace').matterFolder(m.number ? `${m.number} ${m.title}` : m.title)
+    return require('./matterpath').folder(d.matterId)
   } catch { return QUICK_FOLDER }
 }
 

@@ -839,7 +839,7 @@ function exportRecord({ matterId = null, from = null, to = null, left = false, f
   if (r.total > r.entries.length) r.entries = build(opts.matterId, opts.lang).filter((x) => matches(x, { ...opts, left: opts.left }))
   const v = verify(opts.lang)
   const ws = require('./workspace')
-  const folder = opts.matterId ? ws.matterFolder(require('./workflows').matterLabel(opts.matterId)) : 'records'
+  const folder = opts.matterId ? require('./matterpath').folder(opts.matterId) : 'records'
   const name = `ai-record-${stamp(now).replace(/[ :]/g, '-')}.${fmt}`
   const rel = `${folder}/${name}`
   if (write === false) {

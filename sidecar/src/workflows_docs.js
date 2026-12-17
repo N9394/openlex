@@ -205,7 +205,7 @@ async function runTranslate({ matterId, file, target = 'en', glossary: glossaryN
   })
 
   const ws = require('./workspace')
-  const folder = ws.matterFolder(wf.matterLabel(matterId))
+  const folder = require('./matterpath').folder(matterId)
   const base = `${safeBase(name)}.${target}`
   const translated = docxBuffer(paras.map((p, i) => ({
     text: out[i] || `[NOT TRANSLATED] ${p}`,
@@ -330,7 +330,7 @@ async function runCompare({ matterId, fileA, fileB, rate = true, onProgress, sig
   const counts = rows.reduce((c, r) => { c[r.materiality || 'unrated'] = (c[r.materiality || 'unrated'] || 0) + 1; return c }, {})
 
   const ws = require('./workspace')
-  const folder = ws.matterFolder(wf.matterLabel(matterId))
+  const folder = require('./matterpath').folder(matterId)
   const base = `compare-${safeBase(nameA)}-vs-${safeBase(nameB)}-${stamp()}`
   const blocks = [
     { text: `${nameA} → ${nameB}`, style: 'Title' },

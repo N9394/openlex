@@ -85,13 +85,13 @@ test('write:false renders every kind and writes nothing (cancel leaves no file)'
 
 test('write:false suggestions point at the matter folder, records at the records folder', () => {
   const note = saved.exportItem(item.id, 'docx', { write: false })
-  assert.match(note.file, /2026-99_Export_contract[\\/]saved-Notice-periods\.docx$/, note.file)
+  assert.match(note.file, new RegExp(`${require('../src/matterpath').folder(matterId)}[\\\\/]saved-Notice-periods\\.docx$`), note.file)
   const list = saved.exportList({ matterId, format: 'csv', write: false })
-  assert.match(list.file, /2026-99_Export_contract[\\/]saved-items\.csv$/, list.file)
+  assert.match(list.file, new RegExp(`${require('../src/matterpath').folder(matterId)}[\\\\/]saved-items\\.csv$`), list.file)
   const rec = record.exportRecord({ format: 'csv', write: false })
   assert.match(rec.file, /[\\/]records[\\/]ai-record-[\d-]+-[\d-]+\.csv$/, rec.file)
   const recMatter = record.exportRecord({ matterId, format: 'pdf', write: false })
-  assert.match(recMatter.file, /2026-99_Export_contract[\\/]ai-record-[\d-]+-[\d-]+\.pdf$/, recMatter.file)
+  assert.match(recMatter.file, new RegExp(`${require('../src/matterpath').folder(matterId)}[\\\\/]ai-record-[\\d-]+-[\\d-]+\\.pdf$`), recMatter.file)
 })
 
 test('rendered bytes are the real documents (PDF explains itself by existing)', () => {
