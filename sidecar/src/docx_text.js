@@ -29,6 +29,7 @@ function zipEntry(buf, name) {
     if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('corrupt zip directory')
     const method = buf.readUInt16LE(p + 10)
     const compSize = buf.readUInt32LE(p + 20)
+    const uncompSize = buf.readUInt32LE(p + 24)
     const nameLen = buf.readUInt16LE(p + 28)
     const extraLen = buf.readUInt16LE(p + 30)
     const commentLen = buf.readUInt16LE(p + 32)
@@ -39,7 +40,7 @@ function zipEntry(buf, name) {
       const lNameLen = buf.readUInt16LE(localOff + 26)
       const lExtraLen = buf.readUInt16LE(localOff + 28)
       const start = localOff + 30 + lNameLen + lExtraLen
-      return { method, data: buf.subarray(start, start + compSize) }
+      return { method, data: buf.subarray(start, start + compSize), uncompSize }
     }
     p += 46 + nameLen + extraLen + commentLen
   }
@@ -51,7 +52,18 @@ function readZipEntry(buf, name) {
   if (!e) return null
   if (e.method === 0) return e.data
   // A zip bomb (a few MB that inflate to gigabytes) must not exhaust memory.
-  if (e.method === 8) return zlib.inflateRawSync(e.data, { maxOutputLength: MAX_INFLATED })
+  if (e.method === 8) {
+    // Refuse from the directory's own size first: a doomed 256 MB inflate
+    // costs the memory it was trying to avoid, and "file could not be
+    // read" blames a file that is simply too big for this reader.
+    if (e.uncompSize > MAX_INFLATED) {
+      const mb = (n) => Math.round(n / 1048576)
+      const err = new Error(`this Word file holds ${mb(e.uncompSize)} MB of text in one part; the reader's limit is ${mb(MAX_INFLATED)} MB. Split it into smaller files.`)
+      err.code = 'FILE_TOO_LARGE'
+      throw err
+    }
+    return zlib.inflateRawSync(e.data, { maxOutputLength: MAX_INFLATED })
+  }
   throw new Error(`unsupported zip compression ${e.method}`)
 }
 
