@@ -17,6 +17,7 @@ const http = require('http')
 const { spawn } = require('child_process')
 
 const guard = require('../src/request_guard')
+const { readBody } = require('../src/read_body')
 const PORT = 18001
 const req = (headers) => ({ headers })
 const verdict = (headers, trusted = new Set()) => guard.check(req(headers), { port: PORT, trusted })
@@ -228,5 +229,74 @@ test('static serving refuses symlink escape from add-in root (fail-closed)', asy
     child.kill()
     await new Promise((r) => setTimeout(r, 200))
     fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
+
+test('trusted loopback origin is allowed and CORS/Vary reflect the origin', async () => {
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-guard-vary-'))
+  const port = 19800 + Math.floor(Math.random() * 150)
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+    env: { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', OPENLEX_TRUSTED_ORIGINS: '' },
+    stdio: 'ignore',
+  })
+  try {
+    let up = false
+    for (let i = 0; i < 150 && !up; i++) {
+      try { up = (await call(port, '/health')).status === 200 } catch { /* starting */ }
+      if (!up) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(up, 'engine started')
+    const origin = `https://localhost:${port}`
+    const res = await call(port, '/api/sessions', { Host: `localhost:${port}`, Origin: origin, 'Sec-Fetch-Site': 'same-origin' })
+    assert.strictEqual(res.status, 200)
+    assert.strictEqual(res.headers['access-control-allow-origin'], origin)
+    assert.match(String(res.headers.vary || ''), /Origin/)
+    // wrong host still refused even with a trusted-looking origin
+    assert.strictEqual((await call(port, '/api/sessions', { Host: `evil.example:${port}`, Origin: origin })).status, 421)
+    // foreign origin refused
+    assert.strictEqual((await call(port, '/api/sessions', { Host: `localhost:${port}`, Origin: 'https://evil.example' })).status, 403)
+  } finally {
+    child.kill()
+    await new Promise((r) => setTimeout(r, 200))
+    fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
+
+test('readBody rejects oversized body and invalid JSON (no silent accept)', async () => {
+  const { PassThrough } = require('stream')
+
+  // invalid JSON
+  {
+    const req = new PassThrough()
+    const p = readBody(req, 5)
+    req.end(Buffer.from('{not json'))
+    await assert.rejects(p, (err) => err.message === 'invalid JSON' && err.status === 400)
+  }
+
+  // over limit (default 5 MB)
+  {
+    const req = new PassThrough()
+    let paused = false
+    req.pause = () => { paused = true }
+    const p = readBody(req, 5)
+    req.write(Buffer.alloc(5 * 1024 * 1024 + 10, 0x61))
+    await assert.rejects(p, (err) => err.message === 'body too large' && err.status === 413)
+    assert.strictEqual(paused, true, 'oversized body must be paused, not drained silently')
+  }
+
+  // valid small JSON
+  {
+    const req = new PassThrough()
+    const p = readBody(req, 5)
+    req.end(Buffer.from(JSON.stringify({ ok: true })))
+    assert.deepStrictEqual(await p, { ok: true })
+  }
+
+  // empty body -> {}
+  {
+    const req = new PassThrough()
+    const p = readBody(req, 5)
+    req.end()
+    assert.deepStrictEqual(await p, {})
   }
 })
