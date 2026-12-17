@@ -1028,6 +1028,14 @@ async function handle(req, res) {
     }
 
     // ── Model providers (bring your own model / key) ────────────────────
+    // Auth gate: provider config and secrets must not be readable or mutable
+    // by an unauthenticated local caller (pane or hub token). Only the
+    // /api/providers* surface is gated here; /api/local/* and /api/spend
+    // keep their own handling.
+    if (p === '/api/providers' || p.startsWith('/api/providers/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+    }
     if (req.method === 'GET' && p === '/api/providers') {
       const cur = providerSettings.load()
       const list = []

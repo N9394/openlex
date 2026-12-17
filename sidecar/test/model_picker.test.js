@@ -305,12 +305,12 @@ function startEngine(env) {
     env: { ...process.env, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_LLM_URL_STRICT: '1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', ...env },
     stdio: 'ignore',
   })
-  return { child, port }
+  return { child, port, dataDir: (env && env.LEXVAULT_DATA_DIR) || process.env.LEXVAULT_DATA_DIR }
 }
 
-function call(port, method, p, body) {
+function call(port, method, p, body, headers) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers: body ? { 'Content-Type': 'application/json' } : {} }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) } }, (res) => {
       let raw = ''
       res.on('data', (c) => { raw += c })
       res.on('end', () => {
@@ -374,7 +374,7 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     assert.deepStrictEqual(evs.at(-1), { type: 'done', model: 'qwen3:14b', active: 'local-server' })
     assert.ok(seen.some((x) => x.url === '/api/pull' && x.body.model === 'qwen3:14b' && x.body.stream === true))
 
-    const pv = await call(eng.port, 'GET', '/api/providers')
+    const pv = await call(eng.port, 'GET', '/api/providers', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })
     assert.strictEqual(pv.active, 'local-server')
     assert.deepStrictEqual(pv.groups, ['local', 'recommended', 'eu', 'firm-cloud', 'gateway', 'direct', 'other'])
     assert.deepStrictEqual(pv.display, { en: 'On this computer · Qwen3 14B', de: 'Auf diesem Computer · Qwen3 14B', local: true, viaUs: false })
@@ -384,13 +384,13 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     assert.deepStrictEqual([or.group, or.plan, or.euProviders, or.noticeSeen, or.usParent], ['gateway', 'standard', true, false, true])
     assert.ok(or.about.de && or.company.en)
 
-    const n = await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock')
+    const n = await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })
     assert.strictEqual(n.seen, false)
     assert.match(n.notice.de.summary, /Amazon Web Services/)
-    assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'bedrock' })).ok, true)
-    assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock')).seen, true)
-    assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'nope' })).status, 400)
-    assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=local')).notice, null)
+    assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'bedrock' }, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).ok, true)
+    assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).seen, true)
+    assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'nope' }, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).status, 400)
+    assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=local', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).notice, null)
 
     // Spending meter: nothing spent yet, no limit.
     const sp = await call(eng.port, 'GET', '/api/spend')
@@ -440,7 +440,7 @@ test('engine: the models on this computer — list, switch (Ollama at once, a GG
     // Ollama: at once, no restart.
     let r = await call(eng.port, 'POST', '/api/local/use', { name: 'llama3.2' })
     assert.deepStrictEqual([r.ok, r.restarted, r.model.id], [true, false, 'ollama:llama3.2:3b'])
-    assert.strictEqual((await call(eng.port, 'GET', '/api/providers')).display.en, 'On this computer · Llama3.2 3B')
+    assert.strictEqual((await call(eng.port, 'GET', '/api/providers', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).display.en, 'On this computer · Llama3.2 3B')
     assert.match((await call(eng.port, 'POST', '/api/local/remove', { id: 'ollama:llama3.2:3b' })).error, /in use/)
 
     // A GGUF file: remembered, llama-server (the stand-in) started with it.
@@ -448,7 +448,7 @@ test('engine: the models on this computer — list, switch (Ollama at once, a GG
     assert.deepStrictEqual([r.ok, r.restarted, r.seconds], [true, true, 20], JSON.stringify(r))
     assert.strictEqual(fs.readFileSync(marker, 'utf8'), path.join(dataDir, 'models', 'Qwen3-8B-Q4_K_M.gguf'))
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'local-model.json'), 'utf8')).file, path.join(dataDir, 'models', 'Qwen3-8B-Q4_K_M.gguf'))
-    const pv = await call(eng.port, 'GET', '/api/providers')
+    const pv = await call(eng.port, 'GET', '/api/providers', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })
     assert.strictEqual(pv.active, 'local')
     assert.strictEqual(pv.display.en, 'On this computer · Qwen3 8B')
     list = await call(eng.port, 'GET', '/api/local/models')
