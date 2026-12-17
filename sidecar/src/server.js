@@ -1298,14 +1298,32 @@ async function handle(req, res) {
       }
     }
 
+    // Cache-only: no network, no tiers.json write. Use POST /api/setup/status/refresh
+    // (hub/pane token gated by global POST guard) to fetch the remote registry.
     if (req.method === 'GET' && p === '/api/setup/status') {
+      const cached = downloads.readRegistryCache()
       return sendJson(res, 200, {
         token: !!loadToken(),
         model: resolveModelPath() ? config.LLM_MODEL : null,
         models: await downloads.installedModels(),
         packs: packStore.installedJurisdictions(),
-        available: await downloads.fetchRegistry().then((r) => r.models ? Object.keys(r.models) : []).catch(() => []),
+        available: cached?.models ? Object.keys(cached.models) : [],
       })
+    }
+
+    if (req.method === 'POST' && p === '/api/setup/status/refresh') {
+      try {
+        const reg = await downloads.fetchRegistry(true)
+        return sendJson(res, 200, {
+          token: !!loadToken(),
+          model: resolveModelPath() ? config.LLM_MODEL : null,
+          models: await downloads.installedModels(),
+          packs: packStore.installedJurisdictions(),
+          available: reg?.models ? Object.keys(reg.models) : [],
+        })
+      } catch (err) {
+        return sendJson(res, 502, { error: err.message })
+      }
     }
 
     // Save the login token (the one paste-out-of-website token).

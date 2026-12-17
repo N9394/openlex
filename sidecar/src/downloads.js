@@ -144,9 +144,15 @@ function streamSha256(p) {
 
 // ── Tier registry (cached; etag short-circuit) ─────────────────────────────
 
+function readRegistryCache() {
+  if (!fs.existsSync(REGISTRY_PATH)) return null
+  try { return JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8')) } catch { return null }
+}
+
 async function fetchRegistry(force = false) {
-  if (!force && fs.existsSync(REGISTRY_PATH)) {
-    try { return JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8')) } catch { /* refetch */ }
+  if (!force) {
+    const cached = readRegistryCache()
+    if (cached) return cached
   }
   const reg = await fetchJson(licenseBase() + '/api/app/tiers')
   fs.writeFileSync(REGISTRY_PATH, JSON.stringify(reg, null, 2))
@@ -278,4 +284,4 @@ async function installedModels() {
   return out
 }
 
-module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, fetchJson, modelInfo, licenseBase }
+module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, readRegistryCache, fetchJson, modelInfo, licenseBase }
