@@ -25,6 +25,7 @@
  */
 
 const fs = require('fs')
+const { withLock } = require('./store_lock')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -215,8 +216,10 @@ async function summarize(items) {
 // ── check ────────────────────────────────────────────────────────────────
 function appendAlerts(alerts) {
   if (!alerts.length) return
-  fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
-  fs.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
+  withLock(ALERTS, () => {
+    fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
+    fs.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
+  })
 }
 
 /** Check one monitor now. Returns { alerts, checked, error? }. */
@@ -284,11 +287,13 @@ function alerts({ matterId, unread = false, limit = 100 } = {}) {
 }
 
 function markRead(ids) {
-  const want = new Set(ids === 'all' ? readAlerts().map((a) => a.id) : ids || [])
-  const all = readAlerts().map((a) => (want.has(a.id) ? { ...a, read: true } : a))
-  fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
-  fs.writeFileSync(ALERTS, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
-  return all.filter((a) => !a.read).length
+  return withLock(ALERTS, () => {
+    const want = new Set(ids === 'all' ? readAlerts().map((a) => a.id) : ids || [])
+    const all = readAlerts().map((a) => (want.has(a.id) ? { ...a, read: true } : a))
+    fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
+    fs.writeFileSync(ALERTS, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
+    return all.filter((a) => !a.read).length
+  })
 }
 
 /** File an alert into its matter's folder as a short note (provenance kept). */
