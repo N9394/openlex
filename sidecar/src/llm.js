@@ -223,6 +223,32 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
       restorer?.flush()
       r = { ...r, content: red.restore(r.content), reasoning: red.restore(r.reasoning) }
     }
+    try {
+      const tr = require('./token_recorder')
+      if (tr.isActive()) {
+        tr.capture({
+          workflow: opts.workflow || tr.current()?.workflow || null,
+          profile: opts.profile || tr.current()?.profile || null,
+          kind,
+          phase: opts.phase || null,
+          role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase || null,
+          provider: p.id,
+          model: p.model || null,
+          local: !!p.local,
+          region: p.region || null,
+          matterId: matter,
+          usage: r.usage || null,
+          inChars: chars(messagesOut),
+          outChars: (r.content || '').length + (r.reasoning || '').length,
+          ms: Date.now() - t0,
+          route_reason: routeReason || null,
+          ok: true,
+        })
+      }
+    } catch (err) {
+      if (err && err.code === 'TOKEN_USAGE_MISSING') throw err
+      console.warn('[token-recorder] not recorded:', safeErrMessage(err))
+    }
     try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local, reservation }) } catch (err) { console.warn('[spend] not recorded:', safeErrMessage(err)) }
     policy.audit({ provider: p.id, model: p.model || null, ...(p.region ? { region: p.region } : {}), matter, call: kind, ...(opts.role || opts.phase ? { role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed', ok: true, ms: Date.now() - t0, inChars: chars(messagesOut), outChars: (r.content || '').length, ...(red ? { redacted: red.replaced, hidden: red.hidden, ...note } : {}) })
     return r
