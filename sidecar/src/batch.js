@@ -12,7 +12,11 @@
  *
  * Jobs are kept in ~/.lexvault/batches/<id>.json, file by file
  * (waiting / reading / done / failed / skipped), so a stopped run — or one
- * cut short by closing the app — resumes where it was. Each document goes
+ * cut short by closing the app — resumes where it was. The job file is
+ * written atomically, a damaged one is reported (never silently dropped),
+ * and a document keeps its attempt id across a resume: if its analysis was
+ * already written, that record is adopted instead of analysing it twice.
+ * Each document goes
  * through the full analysis (analysis.js) with the matter's data policy;
  * each result is a normal analysis (exports, chat card).
  *
@@ -168,6 +172,14 @@ const KINDS = {
   analyse: {
     perDoc: [3500, 2500],
     async one(o) {
+      // A document interrupted mid-run keeps its attempt id. If its analysis
+      // was already written before the interruption, adopt that record instead
+      // of analysing (and charging) the same document a second time.
+      const analysis = require('./analysis')
+      if (o.attemptId) {
+        const prior = analysis.find(analysis.analysisIdFor(o.attemptId))
+        if (prior) return { analysisId: prior.id, resultId: prior.id, risks: prior.stats ? { high: prior.stats.high || 0, medium: prior.stats.medium || 0, low: prior.stats.low || 0 } : null, resumed: true }
+      }
       const r = await runner(o)
       const a = r.analyses?.[0]
       return { analysisId: a?.id || null, resultId: a?.id || null, risks: a ? { high: a.stats.high, medium: a.stats.medium, low: a.stats.low } : null }
@@ -187,10 +199,43 @@ function kindOf(name) {
 }
 
 const jobFile = (id) => path.join(DIR, `${id}.json`)
-function save(job) { fs.mkdirSync(DIR, { recursive: true, mode: 0o700 }); job.updatedAt = new Date().toISOString(); fs.writeFileSync(jobFile(job.id), JSON.stringify(job, null, 2), { mode: 0o600 }) }
+
+/**
+ * Write a job so a crash cannot leave a half-written file: the JSON goes to
+ * a temp file in the same directory, is flushed to disk, and only then
+ * replaces the live job file. A kill at any point leaves either the old
+ * version or the new one, never a truncated one.
+ */
+function save(job) {
+  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 })
+  job.updatedAt = new Date().toISOString()
+  const target = jobFile(job.id)
+  const tmp = `${target}.${process.pid}.tmp`
+  const data = JSON.stringify(job, null, 2)
+  const fd = fs.openSync(tmp, 'w', 0o600)
+  try { fs.writeFileSync(fd, data); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+  fs.renameSync(tmp, target)
+  // The rename itself must reach the disk, or a power loss can undo it.
+  try { const dfd = fs.openSync(DIR, 'r'); try { fs.fsyncSync(dfd) } finally { fs.closeSync(dfd) } } catch { /* not supported everywhere */ }
+}
+
+/** A damaged job file: one plain error, the file kept (never silently dropped). */
+function corruptError(id, err) {
+  const e = new Error(`Batch ${id} could not be read: its job file is damaged. The file was kept. Analyses it finished are still in the matter folder.`)
+  e.code = 'UNREADABLE'
+  e.cause = err
+  return e
+}
+
 function load(id) {
   if (!ID_RE.test(String(id || ''))) throw new Error('unknown batch')
-  const job = JSON.parse(fs.readFileSync(jobFile(id), 'utf8'))
+  let raw
+  try { raw = fs.readFileSync(jobFile(id), 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') throw new Error('unknown batch')
+    throw corruptError(id, err)
+  }
+  let job
+  try { job = JSON.parse(raw) } catch (err) { throw corruptError(id, err) }
   // A run cut short (the engine stopped) can be resumed.
   if ((job.state === 'running' || job.state === 'finishing') && !running.has(id)) { job.state = 'stopped'; job.note = 'The run was interrupted (OpenLex closed). Resume to go on.' }
   return job
@@ -278,11 +323,14 @@ function run(id) {
         }
         next.status = 'reading'
         next.startedAt = new Date().toISOString()
+        // One id per document attempt, kept across a resume: the analysis id
+        // is derived from it, so a resumed document cannot leave two analyses.
+        if (!next.attemptId) next.attemptId = crypto.randomBytes(8).toString('hex')
         job.state = 'running'
         save(job)
         try {
           const checked = (fn) => (job.redaction ? policy.withRedaction({ gated: true, review: job.redaction }, fn) : fn())
-          const r = await checked(() => policy.withMatter(job.matterId, () => K.one({ matterId: job.matterId, ...(next.file.startsWith('att:') ? { attachments: [next.file.slice(4)] } : { file: next.file }), name: next.name, focus: job.focus, options: job.options || {}, job, signal: ac.signal })))
+          const r = await checked(() => policy.withMatter(job.matterId, () => K.one({ matterId: job.matterId, ...(next.file.startsWith('att:') ? { attachments: [next.file.slice(4)] } : { file: next.file }), name: next.name, focus: job.focus, options: job.options || {}, job, attemptId: next.attemptId, signal: ac.signal })))
           const fresh = load(id)
           const f = fresh.files.find((x) => x.file === next.file)
           // Stopped while this document was read: it is read again on resume (a partial analysis is not "done").
@@ -333,8 +381,16 @@ function get(id) { return summary(load(id)) }
 function list(matterId = null) {
   let names = []
   try { names = fs.readdirSync(DIR).filter((f) => f.endsWith('.json')) } catch { return [] }
-  return names.map((f) => { try { return summary(load(f.replace(/\.json$/, ''))) } catch { return null } })
-    .filter((j) => j && (!matterId || j.matterId === matterId))
+  return names.map((f) => {
+    const id = f.replace(/\.json$/, '')
+    try { return summary(load(id)) } catch (err) {
+      // A damaged job is shown with its error, not hidden (it can still be
+      // inspected or deleted by hand; its finished analyses are in the matter folder).
+      if (err && err.code === 'UNREADABLE') return { id, state: 'corrupt', corrupt: true, error: err.message, createdAt: null }
+      return null
+    }
+  })
+    .filter((j) => j && (!matterId || j.matterId === matterId || j.corrupt))
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
     .map(({ files, ...rest }) => rest)
 }

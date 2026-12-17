@@ -366,7 +366,7 @@ async function runAnalyse(o = {}) {
   const files = []
   for (const [i, input] of inputs.entries()) {
     if (o.signal?.aborted) break
-    const a = await analyseOne({ matterId: o.matterId, onProgress: o.onProgress, signal: o.signal, sources: o.sources, file: input.file, text: input.text, name: input.name, meta: input.meta, focus: o.focus, index: i, total: inputs.length })
+    const a = await analyseOne({ matterId: o.matterId, onProgress: o.onProgress, signal: o.signal, sources: o.sources, file: input.file, text: input.text, name: input.name, meta: input.meta, focus: o.focus, index: i, total: inputs.length, attemptId: o.attemptId })
     analyses.push(a)
     files.push(...Object.values(a.files))
   }
@@ -381,7 +381,7 @@ async function runAnalyse(o = {}) {
   return { analyses, files, stats, count: analyses.reduce((n, a) => n + a.risks.length, 0), summary: analyses.map(brief).join('\n\n') }
 }
 
-async function analyseOne({ matterId, file, text, name, meta = null, focus = '', onProgress, signal, sources = {}, index = 0, total = 1 }) {
+async function analyseOne({ matterId, file, text, name, meta = null, focus = '', onProgress, signal, sources = {}, index = 0, total = 1, attemptId = null }) {
   name = name || path.basename(file)
   onProgress?.({ step: 'read', index: index + 1, total, name })
   const read = require('./read')
@@ -578,7 +578,7 @@ async function analyseOne({ matterId, file, text, name, meta = null, focus = '',
   }
 
   for (const lv of LEVELS) stats[lv] = risks.filter((r) => r.level === lv).length
-  const id = `an_${require('crypto').randomBytes(8).toString('hex')}`
+  const id = attemptId ? analysisIdFor(attemptId) : `an_${require('crypto').randomBytes(8).toString('hex')}`
   const analysis = {
     version: 2,
     kind: 'analysis',
@@ -642,6 +642,17 @@ function register(a) {
     fs.mkdirSync(REG_DIR(), { recursive: true, mode: 0o700 })
     fs.writeFileSync(path.join(REG_DIR(), `${a.id}.json`), JSON.stringify(a), { mode: 0o600 })
   } catch (err) { console.warn('[analysis] could not register', err.message) }
+}
+
+/** The analysis id a batch attempt writes to: a resumed document overwrites it instead of adding a second one. */
+function analysisIdFor(attemptId) {
+  return `an_${require('crypto').createHash('sha256').update(String(attemptId)).digest('hex').slice(0, 16)}`
+}
+
+/** A stored analysis by id, or null (get throws for an unknown one). */
+function find(id) {
+  if (!AN_ID.test(String(id || ''))) return null
+  try { return JSON.parse(fs.readFileSync(path.join(REG_DIR(), `${id}.json`), 'utf8')) } catch { return null }
 }
 
 /** A stored analysis by id (throws when unknown). */
@@ -918,4 +929,4 @@ function brief(a) {
   return lines.join('\n')
 }
 
-module.exports = { lawLookup, askObject, locate: locate, labelsFor, languageLabel, webAllowed, stepWords, runAnalyse, detectLanguage, firstObject, level, toMarkdown, toDocx, toCsv, toPdf, rows, exportAnalysis, get, brief, splitParts, partChars, setLawSources, overallRisk, readability, LABELS, searchLocal, searchWeb }
+module.exports = { analysisIdFor, find, lawLookup, askObject, locate: locate, labelsFor, languageLabel, webAllowed, stepWords, runAnalyse, detectLanguage, firstObject, level, toMarkdown, toDocx, toCsv, toPdf, rows, exportAnalysis, get, brief, splitParts, partChars, setLawSources, overallRisk, readability, LABELS, searchLocal, searchWeb }
