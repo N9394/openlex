@@ -36,6 +36,52 @@
     "docx:500": {
       "rssMB": 71.4,
       "wallMs": 156
+    },
+    "pdf:5mb": {
+      "rssMB": 180.9,
+      "wallMs": 3091
+    },
+    "pdf:10mb": {
+      "rssMB": 244.2,
+      "wallMs": 6077
+    },
+    "pdf:25mb": {
+      "rssMB": 325.3,
+      "wallMs": 9283
+    },
+    "pdf:50mb": {
+      "rssMB": 374.4,
+      "wallMs": 11086
+    },
+    "pdf:100mb": {
+      "rssMB": 497.5,
+      "wallMs": 12969
+    },
+    "docx:5mb": {
+      "rssMB": 273.3,
+      "wallMs": 1044
+    },
+    "docx:10mb": {
+      "rssMB": 456.4,
+      "wallMs": 1909
+    },
+    "docx:25mb": {
+      "rssMB": 1004.2,
+      "wallMs": 4793
     }
+  },
+  "unreadable": [
+    {
+      "key": "docx:50mb",
+      "error": "probe failed (3): RangeError [ERR_BUFFER_TOO_LARGE]: Cannot create a Buffer larger than 268435456 bytes"
+    },
+    {
+      "key": "docx:100mb",
+      "error": "skipped: an earlier point in this series was unreadable"
+    }
+  ],
+  "byteAxis": {
+    "generated": "2026-12-17T17:39:25.853Z",
+    "runs": 3
   }
 }

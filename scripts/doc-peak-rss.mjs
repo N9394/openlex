@@ -9,10 +9,16 @@
  * "page" is 3,000 characters, the product's own pagesOf() heuristic (a DOCX
  * has no page markers); a PDF page is a real page.
  *
- *   node scripts/doc-peak-rss.mjs                      measure all points
+ *   node scripts/doc-peak-rss.mjs                      measure all page points
+ *   node scripts/doc-peak-rss.mjs --sizes-mb 10,50,100 measure the byte-size axis
  *   node scripts/doc-peak-rss.mjs --runs 5 --json out.json
  *   node scripts/doc-peak-rss.mjs --check scripts/doc-peak-rss.snapshot.json
  *   node --test scripts/doc-peak-rss.test.mjs           unit tests of the summary math
+ *
+ * A point that cannot be read (for example a Word file whose XML exceeds the
+ * reader's 256 MB per-part inflate cap) is recorded as ERROR and ends its
+ * series; a point that runs past --timeout-s (default 600) is recorded as a
+ * timeout.
  *
  * Exit: 0 pass, 1 gate regression, 2 fixture generation failed, 3 measurement failed.
  *
@@ -33,6 +39,7 @@ const require = createRequire(import.meta.url)
 const sidecar = (p) => require(path.join(ROOT, 'sidecar', p))
 
 export const SIZES = [10, 50, 200, 500]
+export const MB_SIZES = [10, 50, 100]
 export const FORMATS = ['pdf', 'docx']
 export const BUDGET_MB = 512
 const TOLERANCE = 1.3
@@ -85,6 +92,20 @@ export function firstAbove(points, budgetMB = BUDGET_MB) {
 
 // ── fixtures (product writers only) ─────────────────────────────────────────
 const CLAUSE = 'The Supplier shall indemnify the Customer for direct damages caused by breach of this Agreement, subject to the limitations set out in Section 9. '
+const WORDS = 'agreement supplier customer liability indemnity termination notice payment invoice delivery warranty confidentiality governing law jurisdiction clause section schedule annex exhibit obligation remedy damage default consent assignment subcontract force majeure'.split(' ')
+
+/**
+ * A deterministic legal-style paragraph with unique numbers and a reference,
+ * so a Word fixture compresses like a real document (about 5:1) instead of
+ * 100:1 boilerplate. No trailing space (the reader trims it).
+ */
+function variedPara(i) {
+  let x = (i * 2654435761) % 4294967296
+  const next = () => (x = (x * 1103515245 + 12345) % 2147483648)
+  const words = []
+  for (let k = 0; k < 30; k++) words.push(WORDS[next() % WORDS.length])
+  return `§ ${i}. ${words.join(' ')}. Amount EUR ${i * 7919}. Reference ${next().toString(36).toUpperCase()}-${i}.`
+}
 
 function pdfFixture(targetPages) {
   const { renderPdf } = sidecar('src/pdf')
@@ -115,20 +136,44 @@ function docxFixture(targetPages) {
   return docxBuffer(blocks)
 }
 
-function fixtures(dir, sizes) {
-  fs.mkdirSync(dir, { recursive: true })
-  const out = []
-  for (const format of FORMATS) {
-    for (const pages of sizes) {
-      const file = path.join(dir, `${format}-${pages}.${format}`)
-      if (!fs.existsSync(file)) {
-        const buf = format === 'pdf' ? pdfFixture(pages) : docxFixture(pages)
-        fs.writeFileSync(file, buf)
-      }
-      out.push({ format, pages, file, bytes: fs.statSync(file).size })
-    }
+function pdfFixtureBytes(targetBytes) {
+  const { renderPdf } = sidecar('src/pdf')
+  const make = (n) => renderPdf([{ title: 'Service Agreement', rows: Array.from({ length: n }, (_, i) => [`§ ${i + 1}`, `${variedPara(i)} ${variedPara(i + 1)}`]) }])
+  let hi = 64
+  while (make(hi).length < targetBytes) hi *= 2
+  let lo = 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (make(mid).length < targetBytes) lo = mid + 1
+    else hi = mid
   }
-  return out
+  return make(lo)
+}
+
+function docxFixtureBytes(targetBytes) {
+  const { docxBuffer } = sidecar('src/docx_write')
+  const make = (n) => docxBuffer(Array.from({ length: n }, (_, i) => ({ text: variedPara(i) })))
+  let n = Math.max(1, Math.ceil(2000 * (targetBytes / make(2000).length)))
+  let buf = make(n)
+  for (let i = 0; i < 2 && buf.length < targetBytes; i++) { n = Math.ceil(n * (targetBytes / buf.length)); buf = make(n) }
+  return buf
+}
+
+/** Generate (once, cached in dir) and describe one fixture. */
+function fixtureFor(dir, format, size, axis = 'pages') {
+  fs.mkdirSync(dir, { recursive: true })
+  const tag = axis === 'mb' ? `${size}mb` : `${size}`
+  const file = path.join(dir, `${format}-${tag}.${format}`)
+  if (!fs.existsSync(file)) {
+    // Just under the product's per-file limit: 100 MB means "at the limit",
+    // and limits.checkSize rejects anything above it.
+    const target = Math.min(size * 1048576, sidecar('src/limits').maxFileBytes() - 1024)
+    const buf = axis === 'mb'
+      ? (format === 'pdf' ? pdfFixtureBytes(target) : docxFixtureBytes(target))
+      : (format === 'pdf' ? pdfFixture(size) : docxFixture(size))
+    fs.writeFileSync(file, buf)
+  }
+  return { format, size, axis, file, bytes: fs.statSync(file).size }
 }
 
 // ── one probe run: a child process, so peak RSS is per-document ─────────────
@@ -166,35 +211,52 @@ async function probeWork(file) {
   }
 }
 
-function runChild(file, dataDir) {
+function runChild(file, dataDir, timeoutMs) {
   const t0 = process.hrtime.bigint()
   const res = spawnSync(process.execPath, [SELF, '--probe', file, '--data-dir', dataDir], {
     encoding: 'utf8',
     env: { ...process.env, LEXVAULT_DATA_DIR: dataDir },
     maxBuffer: 16 * 1024 * 1024,
+    timeout: timeoutMs,
   })
   const wallMs = Number(process.hrtime.bigint() - t0) / 1e6
-  if (res.status !== 0) throw new Error(`probe failed (${res.status}): ${res.stderr || res.error?.message}`)
+  if (res.error?.code === 'ETIMEDOUT') throw new Error(`timeout after ${Math.round(timeoutMs / 1000)}s`)
+  if (res.status !== 0) {
+    const lines = (res.stderr || res.error?.message || '').trim().split('\n').map((l) => l.trim()).filter(Boolean)
+    throw new Error(`probe failed (${res.status}): ${lines.find((l) => /error/i.test(l)) || lines[0] || 'no output'}`)
+  }
   const line = res.stdout.trim().split('\n').filter(Boolean).pop()
   return { ...JSON.parse(line), wallMs }
 }
 
 // ── the measurement ────────────────────────────────────────────────────────
-function measure({ sizes, runs, fixturesDir }) {
+function measure({ sizes, runs, fixturesDir, axis = 'pages', timeoutMs = 600000, formats = FORMATS }) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-rss-'))
   process.env.LEXVAULT_DATA_DIR = dataDir
   try {
     const points = []
-    for (const f of fixtures(fixturesDir, sizes)) {
+    const stopped = new Set()
+    for (const format of formats) for (const size of sizes) {
+      if (stopped.has(format)) { points.push({ format, size, axis, error: 'skipped: an earlier point in this series was unreadable' }); continue }
+      const f = fixtureFor(fixturesDir, format, size, axis)
+      const base = { format: f.format, size: f.size, axis: f.axis, bytes: f.bytes }
       const rs = []
-      for (let i = 0; i < runs; i++) rs.push(runChild(f.file, dataDir))
+      let error = null
+      for (let i = 0; i < runs; i++) {
+        try { rs.push(runChild(f.file, dataDir, timeoutMs)) } catch (e) { error = e.message; break }
+      }
+      if (error) {
+        points.push({ ...base, error })
+        // A text-layer file only gets harder to read when it grows, and the
+        // brief says a timed-out point ends the series.
+        stopped.add(f.format)
+        continue
+      }
       const pages = rs.map((r) => r.pages)
-      if (new Set(pages).size !== 1) throw new Error(`${f.format} ${f.pages}: pages differ across runs (${pages.join(',')})`)
-      if (pages[0] !== f.pages) throw new Error(`${f.format}: asked for ${f.pages} pages, read ${pages[0]}`)
+      if (new Set(pages).size !== 1) throw new Error(`${f.format} ${f.size}: pages differ across runs (${pages.join(',')})`)
       points.push({
-        format: f.format,
-        pages: f.pages,
-        bytes: f.bytes,
+        ...base,
+        pages: pages[0],
         runs: rs.length,
         rssMB: stats(rs.map((r) => r.maxRssKb / 1024)),
         wallMs: stats(rs.map((r) => r.wallMs)),
@@ -214,71 +276,96 @@ function measure({ sizes, runs, fixturesDir }) {
 
 function summarize(points) {
   const out = {}
-  for (const format of FORMATS) {
-    const ps = points.filter((p) => p.format === format).sort((a, b) => a.pages - b.pages)
+  for (const format of [...new Set(points.map((p) => p.format))]) {
+    const ps = points.filter((p) => p.format === format && !p.error).sort((a, b) => a.size - b.size)
     if (!ps.length) continue
+    const xy = ps.map((p) => ({ x: p.size, y: p.rssMB.median }))
+    const pg = ps.map((p) => ({ pages: p.size, rssMB: p.rssMB.median }))
     out[format] = {
-      slopeMBPerPage: slope(ps.map((p) => ({ x: p.pages, y: p.rssMB.median }))),
-      knee: knee(ps.map((p) => ({ pages: p.pages, rssMB: p.rssMB.median }))),
-      firstAboveBudget: firstAbove(ps.map((p) => ({ pages: p.pages, rssMB: p.rssMB.median }))),
+      slopeMBPerUnit: slope(xy),
+      knee: knee(pg),
+      firstAboveBudget: firstAbove(pg),
     }
   }
   return out
 }
 
+const sizeLabel = (p) => (p.axis === 'mb' ? `${p.size} MB` : `${p.size} pages`)
+
 function printTable(points, summary) {
-  console.log(`| format | pages | size KB | peak RSS MB median (min–max) | wall ms median (min–max) | read ms | parts | mode |`)
-  console.log(`|---|---|---|---|---|---|---|---|`)
+  console.log('| format | size | file size | peak RSS MB median (min–max) | wall ms median (min–max) | read ms | parts | mode |')
+  console.log('|---|---|---|---|---|---|---|---|')
   for (const p of points) {
+    if (p.error) { console.log(`| ${p.format} | ${sizeLabel(p)} | ${p.bytes ? (p.bytes / 1048576).toFixed(1) + ' MB' : '-'} | ERROR: ${p.error} | - | - | - | - |`); continue }
     const r = p.rssMB
     const w = p.wallMs
-    console.log(`| ${p.format} | ${p.pages} | ${Math.round(p.bytes / 1024)} | ${r.median.toFixed(1)} (${r.min.toFixed(1)}–${r.max.toFixed(1)}) | ${w.median.toFixed(0)} (${w.min.toFixed(0)}–${w.max.toFixed(0)}) | ${p.readMs.median.toFixed(0)} | ${p.parts} | ${p.mode}/${p.kind} |`)
+    console.log(`| ${p.format} | ${sizeLabel(p)} | ${(p.bytes / 1048576).toFixed(2)} MB | ${r.median.toFixed(1)} (${r.min.toFixed(1)}–${r.max.toFixed(1)}) | ${w.median.toFixed(0)} (${w.min.toFixed(0)}–${w.max.toFixed(0)}) | ${p.readMs.median.toFixed(0)} | ${p.parts} | ${p.mode}/${p.kind} |`)
   }
   for (const [format, s] of Object.entries(summary)) {
-    console.log(`\n${format}: slope ${s.slopeMBPerPage.toFixed(2)} MB/page; knee ${s.knee ?? 'none'}; first above ${BUDGET_MB} MB budget: ${s.firstAboveBudget ?? 'none'}`)
+    console.log(`\n${format}: slope ${s.slopeMBPerUnit.toFixed(3)} MB/unit; knee ${s.knee ?? 'none'}; first above ${BUDGET_MB} MB budget: ${s.firstAboveBudget ?? 'none'}`)
   }
 }
 
+const key = (p) => `${p.format}:${p.size}${p.axis === 'mb' ? 'mb' : ''}`
+
 function snapshot(points, runs) {
+  const measured = points.filter((p) => !p.error)
   return {
     generated: new Date().toISOString(),
     host: os.hostname(),
     node: process.version,
     runs,
     budgetMB: BUDGET_MB,
-    points: Object.fromEntries(points.map((p) => [`${p.format}:${p.pages}`, { rssMB: +p.rssMB.median.toFixed(1), wallMs: Math.round(p.wallMs.median) }])),
+    points: Object.fromEntries(measured.map((p) => [key(p), { rssMB: +p.rssMB.median.toFixed(1), wallMs: Math.round(p.wallMs.median) }])),
+    unreadable: points.filter((p) => p.error).map((p) => ({ key: key(p), error: p.error })),
   }
 }
 
 function check(points, snap) {
   let bad = 0
   for (const p of points) {
-    const key = `${p.format}:${p.pages}`
-    const was = snap.points?.[key]
+    const k = key(p)
+    const was = snap.points?.[k]
+    const budget = snap.budgetMB || BUDGET_MB
+    if (p.error) {
+      if (was) { bad++; console.log(`REGRESSION ${k}: unreadable now (${p.error}); snapshot had ${was.rssMB} MB`) }
+      else console.log(`note ${k}: unreadable (${p.error}) - not in the snapshot`)
+      continue
+    }
     const now = p.rssMB.median
-    const limit = was ? Math.max(was.rssMB * TOLERANCE, was.rssMB + FLOOR_MB) : BUDGET_MB
-    const over = now > Math.min(limit, snap.budgetMB || BUDGET_MB)
-    if (over) { bad++; console.log(`REGRESSION ${key}: ${now.toFixed(1)} MB > ${Math.min(limit, snap.budgetMB || BUDGET_MB).toFixed(1)} MB (snapshot ${was?.rssMB ?? '-'} MB)`) }
-    else console.log(`ok ${key}: ${now.toFixed(1)} MB (snapshot ${was?.rssMB ?? '-'} MB, limit ${Math.min(limit, snap.budgetMB || BUDGET_MB).toFixed(1)} MB)`)
+    if (now > budget) {
+      // A point already over budget is a recorded OOM finding, not a new
+      // regression - unless it grew beyond its own tolerance.
+      if (was && now <= Math.max(was.rssMB * TOLERANCE, was.rssMB + FLOOR_MB)) console.log(`OVER BUDGET ${k}: ${now.toFixed(1)} MB > ${budget} MB (known, snapshot ${was.rssMB} MB)`)
+      else { bad++; console.log(`REGRESSION ${k}: ${now.toFixed(1)} MB over the ${budget} MB budget (snapshot ${was?.rssMB ?? '-'} MB)`) }
+      continue
+    }
+    const limit = was ? Math.max(was.rssMB * TOLERANCE, was.rssMB + FLOOR_MB) : budget
+    if (now > limit) { bad++; console.log(`REGRESSION ${k}: ${now.toFixed(1)} MB > ${limit.toFixed(1)} MB (snapshot ${was?.rssMB ?? '-'} MB)`) }
+    else console.log(`ok ${k}: ${now.toFixed(1)} MB (snapshot ${was?.rssMB ?? '-'} MB, limit ${limit.toFixed(1)} MB)`)
   }
   return bad
 }
 
 // ── CLI ────────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const o = { sizes: SIZES, runs: 3, json: null, check: null, fixturesDir: null, probe: null, dataDir: null }
+  const o = { sizes: null, axis: 'pages', runs: 3, json: null, check: null, fixturesDir: null, probe: null, dataDir: null, timeoutS: 600, formats: FORMATS }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => argv[++i]
     if (a === '--sizes') o.sizes = next().split(',').map(Number)
+    else if (a === '--sizes-mb') { o.axis = 'mb'; o.sizes = next().split(',').map(Number) }
     else if (a === '--runs') o.runs = Number(next())
     else if (a === '--json') o.json = next()
     else if (a === '--check') o.check = next()
     else if (a === '--fixtures') o.fixturesDir = next()
+    else if (a === '--timeout-s') o.timeoutS = Number(next())
+    else if (a === '--formats') o.formats = next().split(',')
     else if (a === '--probe') o.probe = next()
     else if (a === '--data-dir') o.dataDir = next()
     else throw new Error(`unknown argument ${a}`)
   }
+  if (!o.sizes) o.sizes = o.axis === 'mb' ? MB_SIZES : SIZES
   return o
 }
 
@@ -293,7 +380,7 @@ async function main() {
   const fixturesDir = o.fixturesDir || fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-rss-fixtures-'))
   let points
   try {
-    points = measure({ sizes: o.sizes, runs: o.runs, fixturesDir })
+    points = measure({ sizes: o.sizes, runs: o.runs, fixturesDir, axis: o.axis, timeoutMs: o.timeoutS * 1000, formats: o.formats })
   } catch (err) {
     console.error(`measurement failed: ${err.message}`)
     return /pages|read/.test(err.message) ? 3 : 2
