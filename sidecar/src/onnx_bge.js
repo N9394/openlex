@@ -62,7 +62,7 @@ function downloadHfFile(name) {
   if (fs.existsSync(dest) && fs.statSync(dest).size > 0) return Promise.resolve()
   return new Promise((resolve, reject) => {
     const req = (u) => {
-      https.get(u, { headers: { 'User-Agent': 'OpenLex-Engine' }, rejectUnauthorized: tlsRejectUnauthorized() }, (res) => {
+      https.get(u, { headers: { 'User-Agent': 'OpenLex-Engine' }, rejectUnauthorized: tlsRejectUnauthorized(), timeout: 30000 }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume()
           return req(new URL(res.headers.location, u).toString())
@@ -76,7 +76,7 @@ function downloadHfFile(name) {
         sink.on('finish', () => sink.close(resolve))
         sink.on('error', reject)
         res.on('error', reject)
-      }).on('error', reject)
+      }).on('error', reject).on('timeout', function () { this.destroy(new Error(`HF download timed out for ${name}`)) })
     }
     req(`https://huggingface.co/${HF_REPO}/resolve/main/${name}`)
   })
