@@ -56,22 +56,52 @@ function cleanRule(rule) {
   return out
 }
 
-function load() {
-  try {
-    const saved = JSON.parse(fs.readFileSync(POLICY_PATH, 'utf8'))
-    const matters = {}
-    for (const [id, rule] of Object.entries(saved.matters || {})) {
-      try { matters[id] = cleanRule(rule) } catch { /* drop invalid rule */ }
-    }
-    let def
-    try { def = cleanRule(saved.default) } catch { def = DEFAULT_POLICY.default }
-    return { default: def, matters }
-  } catch {
-    return { default: { ...DEFAULT_POLICY.default }, matters: {} }
+function isPolicyObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+
+function backupCorruptPolicy(err) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = `${POLICY_PATH}.corrupt-${ts}`
+  try { fs.copyFileSync(POLICY_PATH, backup) } catch { /* best effort */ }
+  const e = new Error(`policy store is corrupt: ${path.basename(POLICY_PATH)} (${String(err && err.message || err).slice(0, 120)})`)
+  e.code = 'POLICY_CORRUPT'
+  e.path = POLICY_PATH
+  e.backup = backup
+  return e
+}
+
+function assertNotCorrupt() {
+  let raw
+  try { raw = fs.readFileSync(POLICY_PATH, 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') return
+    throw err
   }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (err) { throw backupCorruptPolicy(err) }
+  if (!isPolicyObject(parsed)) throw backupCorruptPolicy(new Error('not a policy object'))
+}
+
+function load() {
+  let raw
+  try { raw = fs.readFileSync(POLICY_PATH, 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') return { default: { ...DEFAULT_POLICY.default }, matters: {} }
+    throw err
+  }
+  let saved
+  try { saved = JSON.parse(raw) } catch (err) { throw backupCorruptPolicy(err) }
+  if (!isPolicyObject(saved)) throw backupCorruptPolicy(new Error('not a policy object'))
+  const matters = {}
+  for (const [id, rule] of Object.entries(saved.matters || {})) {
+    try { matters[id] = cleanRule(rule) } catch { /* drop invalid rule */ }
+  }
+  let def
+  try { def = cleanRule(saved.default) } catch { def = DEFAULT_POLICY.default }
+  return { default: def, matters }
 }
 
 function save(policy) {
+  assertNotCorrupt()
   const clean = { default: cleanRule(policy.default), matters: {} }
   for (const [id, rule] of Object.entries(policy.matters || {})) clean.matters[id] = cleanRule(rule)
   fs.mkdirSync(path.dirname(POLICY_PATH), { recursive: true })
