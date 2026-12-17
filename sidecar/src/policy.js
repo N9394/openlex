@@ -33,6 +33,7 @@ const fs = require('fs')
 const path = require('path')
 const { AsyncLocalStorage } = require('async_hooks')
 const { DATA_DIR } = require('./config')
+const { withLock } = require('./store_lock')
 
 const POLICY_PATH = path.join(DATA_DIR, 'policy.json')
 const AUDIT_PATH = path.join(DATA_DIR, 'audit', 'llm-calls.jsonl')
@@ -73,25 +74,46 @@ function load() {
   }
 }
 
-function save(policy) {
+function saveRaw(policy) {
   const clean = { default: cleanRule(policy.default), matters: {} }
   for (const [id, rule] of Object.entries(policy.matters || {})) clean.matters[id] = cleanRule(rule)
   fs.mkdirSync(path.dirname(POLICY_PATH), { recursive: true })
-  fs.writeFileSync(POLICY_PATH, JSON.stringify(clean, null, 2))
+  const tmp = `${POLICY_PATH}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(clean, null, 2), { mode: 0o600 })
+  fs.renameSync(tmp, POLICY_PATH)
   return clean
+}
+
+/** Persist a policy under its cross-process lock (two processes share the file). */
+function save(policy) {
+  return withLock(POLICY_PATH, () => saveRaw(policy))
+}
+
+/**
+ * Read-modify-write of policy.json under its cross-process lock. fn gets the
+ * parsed policy and returns the result; a throw writes nothing.
+ */
+function mutate(fn) {
+  return withLock(POLICY_PATH, () => {
+    const p = load()
+    const out = fn(p)
+    saveRaw(p)
+    return out
+  })
 }
 
 /** Set the rule for one matter (or the default when matterId is null). */
 function setRule(matterId, rule) {
-  const p = load()
-  const clean = cleanRule(rule)
-  // Privileged matters stay on this machine: loosening one means unmarking it first.
-  if (matterId && clean.mode !== 'local-only' && isPrivileged(matterId)) {
-    throw new Error('this matter is privileged and stays on this machine; unmark it as privileged first')
-  }
-  if (matterId) p.matters[matterId] = clean
-  else p.default = clean
-  return save(p)
+  return mutate((p) => {
+    const clean = cleanRule(rule)
+    // Privileged matters stay on this machine: loosening one means unmarking it first.
+    if (matterId && clean.mode !== 'local-only' && isPrivileged(matterId)) {
+      throw new Error('this matter is privileged and stays on this machine; unmark it as privileged first')
+    }
+    if (matterId) p.matters[matterId] = clean
+    else p.default = clean
+    return clean
+  })
 }
 
 /**
