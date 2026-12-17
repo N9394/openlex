@@ -120,16 +120,60 @@ function tokens(usage) {
   return { in: Number(inT) || 0, out: Number(outT) || 0, cacheRead: Number(cacheRead) || 0, cacheWrite: Number(cacheWrite) || 0 }
 }
 
-function load(m = month()) {
+/**
+ * Read one month's ledger, distinguishing ABSENT from CORRUPT (item 47
+ * pattern): a missing file is the normal first-run state and yields an
+ * empty ledger; a file that exists but does not parse as a ledger yields
+ * an error, because a damaged ledger must never read as zero spend.
+ */
+function read(m = month()) {
+  let raw
+  try { raw = fs.readFileSync(fileFor(m), 'utf8') } catch (err) {
+    return { data: null, error: err && err.code === 'ENOENT' ? null : err }
+  }
   try {
-    const j = JSON.parse(fs.readFileSync(fileFor(m), 'utf8'))
-    return { month: m, byModel: j.byModel || {}, byMatter: j.byMatter || {} }
-  } catch { return { month: m, byModel: {}, byMatter: {} } }
+    const j = JSON.parse(raw)
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not a JSON object')
+    if (j.byModel != null && (typeof j.byModel !== 'object' || Array.isArray(j.byModel))) throw new Error('byModel is not an object')
+    if (j.byMatter != null && (typeof j.byMatter !== 'object' || Array.isArray(j.byMatter))) throw new Error('byMatter is not an object')
+    return { data: { month: m, byModel: j.byModel || {}, byMatter: j.byMatter || {} }, error: null }
+  } catch (err) { return { data: null, error: err } }
 }
 
+function load(m = month()) {
+  const { data } = read(m)
+  return data || { month: m, byModel: {}, byMatter: {} }
+}
+
+/** Keep a damaged ledger beside its own name; its bytes are never overwritten. */
+function keepDamaged(file) {
+  let aside = `${file}.corrupt`
+  for (let i = 2; fs.existsSync(aside); i++) aside = `${file}.corrupt-${i}`
+  fs.renameSync(file, aside)
+  return aside
+}
+
+/** Write the ledger atomically (temp file, flush to disk, rename). */
 function save(data) {
   fs.mkdirSync(DIR, { recursive: true })
-  fs.writeFileSync(fileFor(data.month), JSON.stringify(data, null, 2))
+  const file = fileFor(data.month)
+  if (read(data.month).error) keepDamaged(file)
+  const tmp = `${file}.tmp-${process.pid}`
+  const fd = fs.openSync(tmp, 'w')
+  try {
+    fs.writeFileSync(fd, JSON.stringify(data, null, 2))
+    fs.fsyncSync(fd)
+  } finally { fs.closeSync(fd) }
+  fs.renameSync(tmp, file)
+}
+
+/** The refusal for an unreadable ledger, coded like a reached cap so callers route to the local AI. */
+function ledgerError() {
+  const { error } = read()
+  if (!error) return null
+  const e = new Error(`This month's spending record cannot be read (${fileFor(month())}), so the monthly limit for online AI cannot be checked. Move the damaged file aside, or use the AI on this computer (/model local).`)
+  e.code = 'SPEND_CAP'
+  return e
 }
 
 const totalOf = (data) => round2(Object.values(data.byModel).reduce((n, x) => n + (x.cost || 0), 0))
@@ -198,7 +242,8 @@ function settings() {
 
 /** This month in numbers, for the meter and its details. */
 function status() {
-  const data = load()
+  const { data: ledger, error: ledgerErr } = read()
+  const data = ledger || { month: month(), byModel: {}, byMatter: {} }
   const { cap, warnAt, locked, firmUnreadable } = settings()
   const total = totalOf(data)
   const ratio = cap ? total / cap : 0
@@ -214,8 +259,10 @@ function status() {
     // Item59: an unreadable firm layer means the cap is UNKNOWN, so the
     // meter must not say ok/unlimited while check() fails closed.
     firmUnreadable,
+    // A damaged ledger is reported, never shown as a fresh month with 0 spend.
+    ...(ledgerErr ? { unreadable: true, ledgerError: ledgerErr.message } : {}),
     ratio: round2(ratio),
-    level: firmUnreadable ? 'error' : cap && ratio >= 1 ? 'stop' : cap && ratio >= warnAt ? 'warn' : 'ok',
+    level: firmUnreadable || ledgerErr ? 'error' : cap && ratio >= 1 ? 'stop' : cap && ratio >= warnAt ? 'warn' : 'ok',
     byModel: Object.values(data.byModel).map((x) => ({ ...x, cost: round2(x.cost) })).sort((a, b) => b.cost - a.cost),
     byMatter: Object.entries(data.byMatter).map(([matterId, cost]) => ({ matterId: matterId || null, cost: round2(cost) })).sort((a, b) => b.cost - a.cost),
     estimates: { note: table.note, usdToEur: table.usdToEur, asOf: table.usdToEurAsOf, custom: table.custom },
@@ -231,6 +278,8 @@ function capError(cap, total) {
 /** Peek before a cloud call: stop when this month's cap is reached. Never reserves. */
 function check(provider) {
   if (!provider || provider.local) return
+  const bad = ledgerError()
+  if (bad) throw bad
   const { cap, firmUnreadable } = settings()
   if (firmUnreadable) {
     // Fail closed (item 47): with the firm layer unreadable the firm cap
@@ -281,6 +330,8 @@ function reserve(provider, opts = {}) {
   const finish = () => { if (!done) { done = true; outstanding.delete(handle) } }
   const handle = { amount, settle: finish, release: finish }
   if (!p.id || p.local) return handle
+  const bad = ledgerError()
+  if (bad) throw bad
   const { cap, firmUnreadable } = settings()
   if (firmUnreadable) {
     // Fail closed (item 47): with the firm layer unreadable the firm cap

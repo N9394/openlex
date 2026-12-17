@@ -133,3 +133,50 @@ test('openlex.json → "prices" (firm layer) comes before prices.json and the bu
   fs.writeFileSync(path.join(FIRM, 'openlex.json'), JSON.stringify({}))
   assert.strictEqual(spend.priceFor('anthropic', 'claude-sonnet-5-5').in, 2)
 })
+
+test('a damaged ledger is reported, never read as zero, and blocks cloud calls', () => {
+  const file = path.join(spend.DIR, `${spend.month()}.json`)
+  const good = fs.readFileSync(file)
+  const before = spend.status().total
+  assert.ok(before > 0)
+  try {
+    fs.writeFileSync(file, '[]')
+    assert.strictEqual(spend.status().unreadable, true, 'a non-ledger JSON is damage too')
+    // a kill mid-write: half the bytes on disk
+    fs.writeFileSync(file, good.subarray(0, Math.floor(good.length / 2)))
+    const st = spend.status()
+    assert.strictEqual(st.unreadable, true, 'the damage is reported, not shown as a fresh month')
+    assert.strictEqual(st.level, 'error')
+    assert.ok(st.ledgerError)
+    assert.throws(() => spend.check('anthropic'), (e) => e.code === 'SPEND_CAP' && /spending record/.test(e.message))
+    assert.throws(() => spend.reserve('anthropic', { inChars: 1000, maxTokens: 10 }), (e) => e.code === 'SPEND_CAP')
+    assert.doesNotThrow(() => spend.check({ id: 'local', local: true }), 'the AI on this computer is never stopped')
+
+    // a call that already happened still records, but never over the damaged bytes
+    const cost = spend.record({ provider: 'mistral', model: 'mistral-large-latest', usage: { prompt_tokens: 1000, completion_tokens: 100 } })
+    const aside = fs.readdirSync(spend.DIR).filter((n) => n.includes('.corrupt'))
+    assert.strictEqual(aside.length, 1, 'the damaged file is kept, not overwritten')
+    assert.strictEqual(fs.statSync(path.join(spend.DIR, aside[0])).size, Math.floor(good.length / 2))
+    assert.ok(cost > 0)
+    close(spend.status().total, Math.round(cost * 100) / 100)
+    assert.strictEqual(spend.status().unreadable, undefined, 'a valid ledger carries no damage flag')
+    fs.rmSync(path.join(spend.DIR, aside[0]))
+  } finally {
+    fs.writeFileSync(file, good)
+  }
+  assert.strictEqual(spend.status().total, before)
+})
+
+test('the ledger write is atomic: a failure before the rename leaves the previous version', () => {
+  const file = path.join(spend.DIR, `${spend.month()}.json`)
+  const before = fs.readFileSync(file, 'utf8')
+  const rename = fs.renameSync
+  fs.renameSync = () => { throw new Error('simulated crash') }
+  try {
+    assert.throws(() => spend.record({ provider: 'mistral', model: 'mistral-large-latest', usage: { prompt_tokens: 10, completion_tokens: 1 } }), /simulated crash/)
+  } finally {
+    fs.renameSync = rename
+  }
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), before, 'the previous ledger is intact')
+  for (const n of fs.readdirSync(spend.DIR).filter((x) => x.includes('.tmp-'))) fs.rmSync(path.join(spend.DIR, n))
+})
