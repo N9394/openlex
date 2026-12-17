@@ -2,7 +2,9 @@
 /**
  * Plain text from a .docx without dependencies: read the zip central
  * directory, inflate word/document.xml, keep paragraph breaks, strip tags.
- * Good enough for indexing (no tables-as-grids, no footnotes ordering).
+ * Footnotes and endnotes are appended in marked sections (legal text lives
+ * there); comments are skipped by decision. Good enough for indexing
+ * (no tables-as-grids).
  */
 
 const fs = require('fs')
@@ -64,11 +66,23 @@ function xmlToText(xml) {
     .trim()
 }
 
+// Parts that carry legal text outside the main body, in reading order.
+// Comments (word/comments.xml) are deliberately left out: they are review
+// chatter, not the document, and would read as if they were its text.
+const EXTRA_PARTS = [['word/footnotes.xml', 'Footnotes'], ['word/endnotes.xml', 'Endnotes']]
+
 function docxText(file) {
   const buf = Buffer.isBuffer(file) ? file : fs.readFileSync(file)
   const xml = readZipEntry(buf, 'word/document.xml')
   if (!xml) throw new Error('no word/document.xml — not a Word document')
-  return xmlToText(xml.toString('utf8'))
+  const sections = [xmlToText(xml.toString('utf8'))]
+  for (const [name, label] of EXTRA_PARTS) {
+    const part = readZipEntry(buf, name)
+    if (!part) continue
+    const text = xmlToText(part.toString('utf8'))
+    if (text) sections.push(`[${label}]\n${text}`)
+  }
+  return sections.filter(Boolean).join('\n\n')
 }
 
 module.exports = { docxText, readZipEntry, xmlToText }
