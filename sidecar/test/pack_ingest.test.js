@@ -265,6 +265,27 @@ test('ingestPack rejects a checksum-mismatched file', async (t) => {
   assert.equal(calls.length, 0)
 })
 
+test('sha256OfFile hashes in chunks and never reads the whole file', () => {
+  const mod = loadPackIngest()
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-hash-'))
+  const p = path.join(dir, 'big.bin')
+  const fd = fs.openSync(p, 'w')
+  try {
+    for (let i = 0; i < 8; i++) fs.writeSync(fd, crypto.randomBytes(1 << 20))
+  } finally {
+    fs.closeSync(fd)
+  }
+  const expected = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')
+  const orig = fs.readFileSync
+  fs.readFileSync = () => { throw new Error('whole-file read') }
+  try {
+    assert.equal(mod.sha256OfFile(p), expected)
+  } finally {
+    fs.readFileSync = orig
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('ingestPack refuses a pack whose signature does not verify (bad-sig)', async (t) => {
   const { publicKey } = crypto.generateKeyPairSync('ed25519')
   const pem = publicKey.export({ type: 'spki', format: 'pem' })
