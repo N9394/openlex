@@ -39,6 +39,7 @@ const fake = http.createServer((req, res) => {
 })
 
 const PRE_READ_MARK = 'PRE-READ SECTIONS (verbatim — use these, do not re-fetch them):'
+const PRE_READ_RULE = 'ALREADY pre-read verbatim in PRE-READ SECTIONS above'
 const FM = 'Neither Party shall be liable for any failure or delay in performing its obligations under this Agreement if such failure or delay results from an event of Force Majeure.'
 const FM_PAD = ' The affected Party shall notify the other Party in writing within five (5) Business Days of the onset of the event.'
 const FM_SECTION = `Section 10. Force Majeure\n${FM}${FM_PAD}`
@@ -107,6 +108,7 @@ test('over the full-text limit, a rewrite ask carries the pre-read block into th
   assert.ok(doc.text.length > max, `doc ${doc.text.length} > limit ${max}`)
   const system = await planningPrompt('please rewrite the force majeure clause', doc)
   assert.ok(system.includes(PRE_READ_MARK), 'pre-read block present')
+  assert.ok(system.includes(PRE_READ_RULE), 'the use-the-pre-read rule is present')
   assert.ok(system.includes(FM), 'the target clause is verbatim in the planning prompt')
   assert.ok(!system.includes('FULL DOCUMENT TEXT'), 'a big document is not also fully injected')
 })
@@ -118,6 +120,7 @@ test('under the full-text limit, the same ask gets the full document and no pre-
   const system = await planningPrompt('please rewrite the force majeure clause', doc)
   assert.match(system, /FULL DOCUMENT TEXT/, 'small document injected in full')
   assert.ok(!system.includes(PRE_READ_MARK), 'pre-read is redundant and absent')
+  assert.ok(!system.includes(PRE_READ_RULE), 'the model is not told it has pre-read text it never received')
 })
 
 test('a non-edit ask never gets the pre-read block, even on a big document', async () => {
@@ -125,5 +128,6 @@ test('a non-edit ask never gets the pre-read block, even on a big document', asy
   const doc = buildDoc(docMod.Document, max + 4000)
   const system = await planningPrompt('summarise the force majeure clause', doc)
   assert.ok(!system.includes(PRE_READ_MARK), 'no pre-read for a non-edit ask')
+  assert.ok(!system.includes(PRE_READ_RULE), 'no pre-read rule for a non-edit ask')
   assert.ok(!system.includes('FULL DOCUMENT TEXT'), 'big document is not fully injected')
 })

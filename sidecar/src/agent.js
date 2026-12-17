@@ -488,6 +488,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
   const sysCtx = (phase, afterTool = null) => prompts.build({
     phase, message: userMessage, intents, afterTool,
     docFull: phase !== 'writing' && String(ctx.doc?.text || '').length <= fullTextMaxChars(),
+    preread: !!pre.block,
     all: profile.prompts === 'all',
     model: profile.instructions || '',
     profile: skillBlock.trim(),
