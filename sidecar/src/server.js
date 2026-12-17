@@ -1187,6 +1187,8 @@ async function handle(req, res) {
 
     // ── Redaction check (redaction_check.js): what is hidden before online AI ──
     if (p === '/api/redaction' || p.startsWith('/api/redaction/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (req.method === 'POST' && !pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const check = require('./redaction_check')
       const ner = require('./pii_ner')
       try {
