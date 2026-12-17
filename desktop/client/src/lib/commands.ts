@@ -152,6 +152,8 @@ export function didYouMean(word: string, names: string[]): string | null {
 export const PROVIDER_WORDS: Record<string, string> = { claude: 'anthropic', computer: 'local', 'this-computer': 'local', gpt: 'openai', firm: 'custom' }
 
 /** Folder name the engine uses for a matter's files (workspace.matterFolder). */
+/** Legacy display copy; the sidecar canonicalises matter-scoped saves to the id key
+ * (sidecar/src/matterpath.js), so this value must not decide a write target. */
 export const matterFolderName = (m: { number?: string; title: string } | null | undefined) =>
   String(m ? (m.number ? `${m.number} ${m.title}` : m.title) : 'default').replace(/[^\w\-.]/g, '_').slice(0, 80)
 

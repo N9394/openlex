@@ -167,7 +167,7 @@ test('saved items: per matter, every kind the old Vault refused, tags, search, e
   assert.strictEqual(saved.search('waiver')[0].id, n.id)
 
   const w = saved.exportItem(a.id, 'docx')
-  assert.ok(isDocx(w.data) && fs.existsSync(w.file) && /2026-88_Beta_acquisition[\\/]saved-Notice-periods\.docx$/.test(w.file), w.file)
+  assert.ok(isDocx(w.data) && fs.existsSync(w.file) && w.file.includes(path.join(require('../src/matterpath').folder(matterId), 'saved-Notice-periods.docx')), w.file)
   assert.ok(isPdf(saved.exportItem(a.id, 'pdf').data))
   assert.match(Buffer.from(saved.exportItem(a.id, 'md').data, 'base64').toString(), /^# Notice periods/)
   const csv = Buffer.from(saved.exportList({ matterId, format: 'csv' }).data, 'base64').toString()
@@ -352,7 +352,7 @@ test('draft: written from instructions, a document becomes a draft, fill-ins, re
   assert.strictEqual(qlist.folder, 'Quick drafts')
   // A matter draft names its matter folder.
   const mlist = (await draft.handle('GET', '/api/drafts', new URLSearchParams(`matterId=${matterId}`))).json.drafts.find((x) => x.id === d.id)
-  assert.strictEqual(mlist.folder, '2026-88_Beta_acquisition')
+  assert.strictEqual(mlist.folder, require('../src/matterpath').folder(matterId))
 })
 
 // ── the app's search ─────────────────────────────────────────────────────

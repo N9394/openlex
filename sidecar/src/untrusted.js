@@ -237,14 +237,14 @@ function inMatterArea(tool, args, matterId) {
   if (matterId) {
     try {
       const ws = require('./workspace')
-      matterRoot = ws.resolve(ws.matterFolder(require('./workflows').matterLabel(matterId)))
+      matterRoot = require('./matterpath').readFolders(matterId).map((f) => ws.resolve(f))
     } catch { matterRoot = null }
   }
   return targets.filter((t) => t !== undefined && t !== null && String(t).trim()).every((t) => {
     const loc = fo.tryLocate(String(t), { write: true })
     if (!loc) return false
     if (loc.area === 'folder') return true
-    return !!matterRoot && fo.within(loc.abs, matterRoot)
+    return Array.isArray(matterRoot) && matterRoot.some((root) => fo.within(loc.abs, root))
   })
 }
 

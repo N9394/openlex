@@ -403,7 +403,7 @@ test('export: PDF, CSV and Markdown in the matter folder (or "records" for all m
   const m = matters.create({ title: 'Export matter', number: '2026-17' })
   await request({ matterId: m.id, asked: 'Check the NDA', inside: () => async () => { policy.audit({ provider: 'anthropic', model: 'claude-sonnet-5-5', region: 'eu-central-1', matter: m.id, call: 'chat', decision: 'allowed', ok: true, redacted: 1 }) } })
   const md = record.exportRecord({ matterId: m.id, format: 'md' })
-  assert.ok(md.file.startsWith(path.join(DATA, 'ws', '2026-17_Export_matter')), md.file)
+  assert.ok(md.file.startsWith(path.join(DATA, 'ws', require('../src/matterpath').folder(m.id))), md.file)
   assert.match(path.basename(md.file), /^ai-record-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}\.md$/)
   const text = fs.readFileSync(md.file, 'utf8')
   assert.match(text, /^# AI record — Export matter/)

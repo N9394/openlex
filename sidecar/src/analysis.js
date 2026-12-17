@@ -594,7 +594,7 @@ async function analyseOne({ matterId, file, text, name, meta = null, focus = '',
 
   onProgress?.({ step: 'write', name })
   const ws = require('./workspace')
-  const folder = ws.matterFolder(wf.matterLabel(matterId))
+  const folder = require('./matterpath').folder(matterId)
   const base = `analysis-${safeBase(name)}`
   const out = {
     md: ws.writeFile(`${folder}/${base}.md`, toMarkdown(analysis)),
@@ -883,7 +883,7 @@ function exportAnalysis(id, format, opts = {}) {
   const a = get(id)
   const buf = fmt.make(a)
   const ws = require('./workspace')
-  const folder = ws.matterFolder(wf.matterLabel(a.matterId))
+  const folder = require('./matterpath').folder(a.matterId)
   const name = `analysis-${safeBase(a.document.name)}.${fmt.ext}`
   if (opts && opts.write === false) return { file: ws.resolve(`${folder}/${name}`), name, mime: fmt.mime, bytes: buf.length, data: buf.toString('base64'), written: false }
   const file = ws.writeFileBinary(`${folder}/${name}`, buf)
