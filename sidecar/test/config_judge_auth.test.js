@@ -59,14 +59,15 @@ test('config judge endpoint requires hub token or pane (no unauth read/mutate)',
     const auth = { Authorization: 'Bearer ' + token }
     const pane = { 'Sec-Fetch-Site': 'same-origin', Origin: 'http://127.0.0.1:' + eng.port, Host: '127.0.0.1:' + eng.port }
 
-    const unauth = [
-      ['GET', '/api/config/judge'],
-      ['POST', '/api/config/judge', { enabled: false }],
-    ]
-    for (const [method, url, body] of unauth) {
-      const r = await call(eng.port, method, url, body || null)
-      assert.equal(r.status, 401, `${method} ${url} should be 401 without auth`)
-      assert.equal(r.json?.error, 'hub token required')
+    // Reads stay open to local programs (the contract local_api_auth pins);
+    // writes need the token or a pane.
+    const read = await call(eng.port, 'GET', '/api/config/judge')
+    assert.equal(read.status, 200, 'GET is a pure read and stays open')
+    assert.equal(typeof read.json?.enabled, 'boolean')
+    for (const headers of [null, { Authorization: 'Bearer ' + '0'.repeat(64) }]) {
+      const refused = await call(eng.port, 'POST', '/api/config/judge', { enabled: false }, headers)
+      assert.equal(refused.status, 401, 'POST without the token is refused')
+      assert.equal(refused.json?.error, 'hub token required')
     }
 
     const got = await call(eng.port, 'GET', '/api/config/judge', null, auth)
