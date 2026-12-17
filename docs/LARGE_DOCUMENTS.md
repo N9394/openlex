@@ -69,7 +69,12 @@ Same probe on the byte-size axis (`--sizes-mb 5,10,25,50,100`), N = 3, median (m
 - **Word: 36.5 MB of peak RSS per MB of file**, no knee; at **25 MB it doubles the budget (OOM-risk finding)** and at **50 MB it cannot be read at all**: `RangeError [ERR_BUFFER_TOO_LARGE]` from the 256 MB per-part inflate cap in `docx_text.js`, although `limits.js` allows 100 MB. A 100 MB text-layer Word file is therefore out of reach until that cap or the limit changes.
 
 
-The gate replays the same probe and compares it with `scripts/doc-peak-rss.snapshot.json` (30% or +48 MB tolerance, hard 512 MB budget):
+The snapshot mixes both axes, so it is regenerated with two commands (the second merges into the file the first wrote; `--merge` keeps the other axis' points):
+
+    node scripts/doc-peak-rss.mjs --json scripts/doc-peak-rss.snapshot.json
+    node scripts/doc-peak-rss.mjs --sizes-mb 5,10,25,50,100 --json scripts/doc-peak-rss.snapshot.json --merge
+
+The gate replays the same probe and compares it with that file (30% or +48 MB tolerance, hard 512 MB budget):
 
     node scripts/doc-peak-rss.mjs --check scripts/doc-peak-rss.snapshot.json
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { median, stats, slope, knee, firstAbove } from './doc-peak-rss.mjs'
+import { median, stats, slope, knee, firstAbove, mergeSnapshots } from './doc-peak-rss.mjs'
 
 test('median and range', () => {
   assert.equal(median([3, 1, 2]), 2)
@@ -29,4 +29,12 @@ test('firstAbove reports the first size over budget', () => {
   const points = [{ pages: 10, rssMB: 80 }, { pages: 50, rssMB: 300 }, { pages: 200, rssMB: 700 }]
   assert.equal(firstAbove(points, 512), 200)
   assert.equal(firstAbove(points, 1000), null)
+})
+
+test('mergeSnapshots keeps both axes, lets a fresh point win, and drops a point that became readable', () => {
+  const old = { host: 'h', budgetMB: 512, points: { 'pdf:10': { rssMB: 1 }, 'pdf:5mb': { rssMB: 9 } }, unreadable: [{ key: 'docx:50mb', error: 'cap' }] }
+  const fresh = { host: 'h', budgetMB: 512, points: { 'pdf:10': { rssMB: 2 }, 'docx:50mb': { rssMB: 3 } }, unreadable: [{ key: 'docx:100mb', error: 'skipped' }] }
+  const m = mergeSnapshots(old, fresh)
+  assert.deepEqual(m.points, { 'pdf:10': { rssMB: 2 }, 'pdf:5mb': { rssMB: 9 }, 'docx:50mb': { rssMB: 3 } })
+  assert.deepEqual(m.unreadable, [{ key: 'docx:100mb', error: 'skipped' }])
 })

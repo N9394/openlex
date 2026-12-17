@@ -12,6 +12,7 @@
  *   node scripts/doc-peak-rss.mjs                      measure all page points
  *   node scripts/doc-peak-rss.mjs --sizes-mb 10,50,100 measure the byte-size axis
  *   node scripts/doc-peak-rss.mjs --runs 5 --json out.json
+ *   node scripts/doc-peak-rss.mjs --json out.json --merge     add this run's points to an existing snapshot
  *   node scripts/doc-peak-rss.mjs --check scripts/doc-peak-rss.snapshot.json
  *   node --test scripts/doc-peak-rss.test.mjs           unit tests of the summary math
  *
@@ -321,6 +322,15 @@ function snapshot(points, runs) {
   }
 }
 
+/** Merge a fresh snapshot into an older one: fresh points win, unreadable entries are unioned by key (a point that became readable is dropped from unreadable). */
+export function mergeSnapshots(oldSnap, freshSnap) {
+  const points = { ...(oldSnap.points || {}), ...(freshSnap.points || {}) }
+  const unreadable = new Map()
+  for (const u of [...(oldSnap.unreadable || []), ...(freshSnap.unreadable || [])]) unreadable.set(u.key, u)
+  for (const k of Object.keys(points)) unreadable.delete(k)
+  return { ...oldSnap, ...freshSnap, points, unreadable: [...unreadable.values()] }
+}
+
 function check(points, snap) {
   let bad = 0
   for (const p of points) {
@@ -349,7 +359,7 @@ function check(points, snap) {
 
 // ── CLI ────────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const o = { sizes: null, axis: 'pages', runs: 3, json: null, check: null, fixturesDir: null, probe: null, dataDir: null, timeoutS: 600, formats: FORMATS }
+  const o = { sizes: null, axis: 'pages', runs: 3, json: null, merge: false, check: null, fixturesDir: null, probe: null, dataDir: null, timeoutS: 600, formats: FORMATS }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const next = () => argv[++i]
@@ -357,6 +367,7 @@ function parseArgs(argv) {
     else if (a === '--sizes-mb') { o.axis = 'mb'; o.sizes = next().split(',').map(Number) }
     else if (a === '--runs') o.runs = Number(next())
     else if (a === '--json') o.json = next()
+    else if (a === '--merge') o.merge = true
     else if (a === '--check') o.check = next()
     else if (a === '--fixtures') o.fixturesDir = next()
     else if (a === '--timeout-s') o.timeoutS = Number(next())
@@ -388,8 +399,10 @@ async function main() {
   const summary = summarize(points)
   printTable(points, summary)
   if (o.json) {
-    fs.writeFileSync(o.json, JSON.stringify(snapshot(points, o.runs), null, 2) + '\n')
-    console.log(`\nsnapshot written to ${o.json}`)
+    const fresh = snapshot(points, o.runs)
+    const merged = o.merge && fs.existsSync(o.json) ? mergeSnapshots(JSON.parse(fs.readFileSync(o.json, 'utf8')), fresh) : fresh
+    fs.writeFileSync(o.json, JSON.stringify(merged, null, 2) + '\n')
+    console.log(`\nsnapshot ${o.merge ? 'merged into' : 'written to'} ${o.json}`)
   }
   if (o.check) {
     const snap = JSON.parse(fs.readFileSync(o.check, 'utf8'))
