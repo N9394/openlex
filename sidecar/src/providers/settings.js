@@ -15,14 +15,35 @@ const SETTINGS_PATH = path.join(DATA_DIR, 'providers.json')
 const DEFAULTS = { active: 'local', overrides: {} }
 
 function load() {
+  let raw
   try {
-    const saved = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'))
-    return {
-      active: PROVIDERS[saved.active] ? saved.active : DEFAULTS.active,
-      overrides: saved.overrides && typeof saved.overrides === 'object' ? saved.overrides : {},
-    }
-  } catch {
-    return { ...DEFAULTS, overrides: {} }
+    raw = fs.readFileSync(SETTINGS_PATH, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { active: DEFAULTS.active, overrides: {} }
+    throw err
+  }
+  let saved
+  try {
+    saved = JSON.parse(raw)
+  } catch (err) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${SETTINGS_PATH}.corrupt-${ts}`
+    try { fs.copyFileSync(SETTINGS_PATH, backup) } catch { /* best effort */ }
+    const e = new Error(`provider settings store is corrupt: ${path.basename(SETTINGS_PATH)} (${String(err && err.message || err).slice(0, 120)})`)
+    e.code = 'PROVIDER_SETTINGS_CORRUPT'
+    throw e
+  }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${SETTINGS_PATH}.corrupt-${ts}`
+    try { fs.copyFileSync(SETTINGS_PATH, backup) } catch { /* best effort */ }
+    const e = new Error(`provider settings store is corrupt: ${path.basename(SETTINGS_PATH)} (not an object)`)
+    e.code = 'PROVIDER_SETTINGS_CORRUPT'
+    throw e
+  }
+  return {
+    active: PROVIDERS[saved.active] ? saved.active : DEFAULTS.active,
+    overrides: saved.overrides && typeof saved.overrides === 'object' ? saved.overrides : {},
   }
 }
 
