@@ -71,7 +71,7 @@ async function runChild(parser, sub) {
     } else if (parser === 'pdf') {
       len = (await require(path.join(SRC, 'pdf_text')).pdfText(buf, { ocr: false })).length
     } else if (parser === 'xlsx') {
-      len = require(path.join(SRC, 'read')).xlsxText(buf).length
+      len = (await require(path.join(SRC, 'read')).xlsxText(buf)).length
     } else if (parser === 'eml') {
       const r = await require(path.join(SRC, 'read')).readDocument({ buffer: buf, name: 'fuzz.eml' }, { ocr: false })
       len = r.text.length

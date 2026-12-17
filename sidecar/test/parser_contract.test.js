@@ -84,21 +84,21 @@ test("docx lenient: flipped trailing byte returns control-identical text", () =>
   assert.equal(docxText(b), control);
 });
 
-test("xlsx control: generated workbook extracts cell text", () => {
-  const text = xlsxText(XLSX);
+test("xlsx control: generated workbook extracts cell text", async () => {
+  const text = await xlsxText(XLSX);
   assert.match(text, /a\.docx\t24 months/);
 });
 
-test("xlsx reject: truncation, prepend, and oversize trailing junk throw", () => {
-  assert.throws(
+test("xlsx reject: truncation, prepend, and oversize trailing junk throw", async () => {
+  await assert.rejects(
     () => xlsxText(XLSX.subarray(0, Math.floor(XLSX.length * 0.5))),
     /not a zip file/
   );
-  assert.throws(
+  await assert.rejects(
     () => xlsxText(Buffer.concat([Buffer.from("GARBAGE"), XLSX])),
     /corrupt zip directory/
   );
-  assert.throws(
+  await assert.rejects(
     () => xlsxText(Buffer.concat([XLSX, Buffer.alloc(1024 * 1024)])),
     /not a zip file/
   );

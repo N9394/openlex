@@ -20,6 +20,9 @@
 
 const fs = require('fs')
 const path = require('path')
+const zlib = require('zlib')
+const { Readable } = require('stream')
+const { StringDecoder } = require('string_decoder')
 const limits = require('./limits')
 
 const TEXT_EXT = new Set(['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.xml', '.log', '.text'])
@@ -121,17 +124,63 @@ function excelDate(serial) {
   return secs % 86400 === 0 ? iso.slice(0, 10) : `${iso.slice(0, 10)} ${iso.slice(11, 19)}`
 }
 
-function xlsxText(buf) {
-  const { readZipEntry } = require('./docx_text')
-  const xml = (name) => { const b = readZipEntry(buf, name); return b ? b.toString('utf8') : '' }
-  const styles = dateStyles(xml('xl/styles.xml'))
+// Excel's grid is 16,384 columns (XFD). A crafted cell ref must not allocate past it.
+const XLSX_MAX_COLS = 16384
+
+/** Inflate one zip entry in chunks, capped like readZipEntry (a bomb must not exhaust memory). */
+async function* inflateEntry(entry, cap) {
+  if (entry.method === 0) { yield entry.data; return }
+  if (entry.method !== 8) throw new Error(`unsupported zip compression ${entry.method}`)
+  const inflate = zlib.createInflateRaw()
+  Readable.from([entry.data]).pipe(inflate)
+  let total = 0
+  for await (const chunk of inflate) {
+    total += chunk.length
+    if (total > cap) { inflate.destroy(); throw new Error('the Excel sheet is larger than OpenLex reads') }
+    yield chunk
+  }
+}
+
+/** One <row> as a tab-separated line (null when every cell is empty). */
+function xlsxRow(row, shared, styles) {
+  const cells = []
+  for (const c of row.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []) {
+    const ref = (c.match(/\br="([A-Z]+)\d+"/) || [])[1]
+    const col = ref ? Math.min([...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1, XLSX_MAX_COLS - 1) : cells.length
+    const type = (c.match(/\bt="([^"]+)"/) || [])[1]
+    const style = +((c.match(/\bs="(\d+)"/) || [])[1] || 0)
+    const formula = (c.match(/<f\b[^>]*>([\s\S]*?)<\/f>/) || [])[1]
+    let v = (c.match(/<v>([\s\S]*?)<\/v>/) || [])[1]
+    if (type === 's') v = shared[+v] ?? ''
+    else if (type === 'inlineStr') v = (c.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('')
+    else if (type === 'b') v = v === '1' ? 'TRUE' : v === '0' ? 'FALSE' : v
+    else if (styles.has(style) && v !== undefined && Number.isFinite(Number(v))) v = excelDate(Number(v))
+    if (v === undefined && formula !== undefined) v = `[uncached formula: ${formula.trim() || 'no expression'}]`
+    v = decodeEntities(v ?? '')
+    while (cells.length < col) cells.push('')
+    cells[col] = String(v).replace(/[\t\n]+/g, ' ')
+  }
+  return cells.some((x) => x !== '') ? cells.join('\t') : null
+}
+
+async function xlsxText(buf) {
+  const { zipEntry, MAX_INFLATED } = require('./docx_text')
+  const text = async (name) => {
+    const e = zipEntry(buf, name)
+    if (!e) return ''
+    const dec = new StringDecoder('utf8')
+    let out = ''
+    for await (const chunk of inflateEntry(e, MAX_INFLATED)) out += dec.write(chunk)
+    return out + dec.end()
+  }
+  const styles = dateStyles(await text('xl/styles.xml'))
   const shared = []
-  for (const si of xml('xl/sharedStrings.xml').match(/<si>[\s\S]*?<\/si>/g) || []) {
+  for (const si of (await text('xl/sharedStrings.xml')).match(/<si>[\s\S]*?<\/si>/g) || []) {
     shared.push(decodeEntities((si.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('')))
   }
-  const wb = xml('xl/workbook.xml')
+  const wb = await text('xl/workbook.xml')
   if (!wb) throw new Error('not an Excel workbook (.xlsx)')
-  const rels = xml('xl/_rels/workbook.xml.rels')
+  const rels = await text('xl/_rels/workbook.xml.rels')
   const target = {}
   for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
     const id = (m[0].match(/Id="([^"]+)"/) || [])[1]
@@ -142,29 +191,33 @@ function xlsxText(buf) {
   for (const m of wb.matchAll(/<sheet\b[^>]*>/g)) {
     const name = decodeEntities((m[0].match(/name="([^"]*)"/) || [])[1] || 'Sheet')
     const rid = (m[0].match(/r:id="([^"]+)"/) || [])[1]
-    const sheet = xml(`xl/${target[rid] || ''}`)
-    if (!sheet) continue
+    const entry = zipEntry(buf, `xl/${target[rid] || ''}`)
+    if (!entry) continue
+    // Rows are parsed as they arrive: the sheet XML is never held whole.
     const rows = []
-    for (const row of sheet.match(/<row\b[\s\S]*?<\/row>/g) || []) {
-      const cells = []
-      for (const c of row.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []) {
-        const ref = (c.match(/\br="([A-Z]+)\d+"/) || [])[1]
-        const col = ref ? [...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : cells.length
-        const type = (c.match(/\bt="([^"]+)"/) || [])[1]
-        const style = +((c.match(/\bs="(\d+)"/) || [])[1] || 0)
-        const formula = (c.match(/<f\b[^>]*>([\s\S]*?)<\/f>/) || [])[1]
-        let v = (c.match(/<v>([\s\S]*?)<\/v>/) || [])[1]
-        if (type === 's') v = shared[+v] ?? ''
-        else if (type === 'inlineStr') v = (c.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('')
-        else if (type === 'b') v = v === '1' ? 'TRUE' : v === '0' ? 'FALSE' : v
-        else if (styles.has(style) && v !== undefined && Number.isFinite(Number(v))) v = excelDate(Number(v))
-        if (v === undefined && formula !== undefined) v = `[uncached formula: ${formula.trim() || 'no expression'}]`
-        v = decodeEntities(v ?? '')
-        while (cells.length < col) cells.push('')
-        cells[col] = String(v).replace(/[\t\n]+/g, ' ')
+    const dec = new StringDecoder('utf8')
+    let tail = ''
+    let chars = 0
+    const takeRows = () => {
+      let r
+      while ((r = tail.match(/<row\b[\s\S]*?<\/row>/))) {
+        const line = xlsxRow(r[0], shared, styles)
+        if (line) rows.push(line)
+        tail = tail.slice(r.index + r[0].length)
       }
-      if (cells.some((x) => x !== '')) rows.push(cells.join('\t'))
     }
+    for await (const chunk of inflateEntry(entry, MAX_INFLATED)) {
+      const s = dec.write(chunk)
+      chars += s.length
+      tail += s
+      takeRows()
+      if (tail.length > MAX_INFLATED) throw new Error('the Excel sheet is larger than OpenLex reads')
+    }
+    const last = dec.end()
+    chars += last.length
+    tail += last
+    takeRows()
+    if (!chars) continue
     out.push(`=== Sheet: ${name} ===\n${rows.join('\n')}`)
   }
   return out.join('\n\n')
@@ -302,7 +355,7 @@ async function readDocument(src = {}, opts = {}) {
   try {
     if (ext === '.docx') text = require('./docx_text').docxText(buf)
     else if (ext === '.pdf') text = await require('./pdf_text').pdfText(buf, { ocr: opts.ocr !== false })
-    else if (ext === '.xlsx') text = xlsxText(buf)
+    else if (ext === '.xlsx') text = await xlsxText(buf)
     else if (ext === '.eml') ({ text, attachments } = await emlText(buf, opts))
     else if (ext === '.html' || ext === '.htm') text = htmlText(buf.toString('utf8'))
     else if (ext === '.rtf') text = rtfText(buf.toString('latin1'))
