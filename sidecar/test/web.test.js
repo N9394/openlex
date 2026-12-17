@@ -78,38 +78,40 @@ test('browser reads a page and saves it with provenance', { skip: !NET }, async 
 })
 
 // --- R1-R3: safeFetch redirect/SSRF regression (offline, fail-closed) ---
+//
+// safeFetch pins each hop to a validated address and dials it through its
+// own transport, so stubbing global fetch/DNS no longer reaches it: a stubbed
+// DNS answer sent the pinned connect to 93.184.216.34 for real (135 s TCP
+// timeout in CI). The harness below uses public IP literals (no DNS at all),
+// real local HTTP servers for every hop, and the guard's documented
+// _setTransportForTest seam to route the dial to the local server.
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
 }
 function close(server) {
-  return new Promise((resolve) => server.close(() => resolve()))
+  return new Promise((resolve) => {
+    server.close(() => resolve())
+    server.closeAllConnections?.()
+  })
 }
 
-// Stub DNS so assertPublicUrl sees "public" resolution, but route actual fetch() to local servers.
-function stubDnsAndFetch(map) {
-  const dns = require('dns')
-  const originalLookup = dns.promises.lookup
-  const originalFetch = globalThis.fetch
-  dns.promises.lookup = async (host, opts) => {
-    if (host === 'public.test' || host === 'other.test') {
-      return opts && opts.all ? [{ address: '93.184.216.34', family: 4 }] : { address: '93.184.216.34', family: 4 }
-    }
-    return originalLookup.call(dns.promises, host, opts)
-  }
-  globalThis.fetch = async (input, init) => {
-    const u = new URL(String(input))
+const PUBLIC_A = '93.184.216.34' // example.com; never contacted, the transport routes to localhost
+const PUBLIC_B = '8.8.8.8' // ditto
+
+// routes: "<public host>:<public port>" -> local port. An unknown route
+// throws, so a test can never fall through to the real network.
+function routeTo(routes) {
+  guard._setTransportForTest(async (u, init) => {
     const key = `${u.hostname}:${u.port}`
-    if (map[key]) {
-      const target = `http://127.0.0.1:${map[key]}${u.pathname}${u.search}`
-      return originalFetch(target, init)
-    }
-    return originalFetch(input, init)
-  }
-  return () => { dns.promises.lookup = originalLookup; globalThis.fetch = originalFetch }
+    const local = routes[key]
+    if (!local) throw new Error(`offline harness: no local route for ${key}`)
+    // The real pinned transport never follows redirects; keep that shape.
+    return fetch(`http://127.0.0.1:${local}${u.pathname}${u.search}`, { ...init, redirect: 'manual' })
+  })
 }
 
-test('R1: safeFetch blocks redirect to loopback/private target (fail-closed)', async () => {
+test('R1: safeFetch blocks redirect to loopback/private target (fail-closed)', { timeout: 10000 }, async () => {
   const http = require('http')
   let hitsB = 0
   const serverB = http.createServer((req, res) => { hitsB++; res.writeHead(200); res.end('SECRET') })
@@ -119,81 +121,73 @@ test('R1: safeFetch blocks redirect to loopback/private target (fail-closed)', a
     res.end()
   })
   const portA = await listen(serverA)
-  const restore = stubDnsAndFetch({ [`public.test:${portA}`]: portA })
+  routeTo({ [`${PUBLIC_A}:${portA}`]: portA })
   try {
     await assert.rejects(
-      () => guard.safeFetch(`http://public.test:${portA}/start`, {}, { check: true, maxRedirects: 3 }),
-      (err) => /refusing private network address|refusing local address|refusing/i.test(err.message)
+      () => guard.safeFetch(`http://${PUBLIC_A}:${portA}/start`, {}, { check: true, maxRedirects: 3 }),
+      /refusing private network address for 127\.0\.0\.1/
     )
     assert.strictEqual(hitsB, 0, 'private redirect target must not be contacted')
   } finally {
-    restore()
+    guard._setTransportForTest(null)
     await close(serverA)
     await close(serverB)
   }
 })
 
-test('R2: safeFetch blocks redirect to IPv6-mapped/metadata private targets (fail-closed)', async () => {
+test('R2: safeFetch blocks redirect to IPv6-mapped/metadata private targets (fail-closed)', { timeout: 10000 }, async () => {
   const http = require('http')
   const targets = [
-    'http://[::ffff:127.0.0.1]/leak',
-    'http://169.254.169.254/latest/meta-data/',
-    'http://10.0.0.1/internal',
+    ['http://[::ffff:127.0.0.1]/leak', /refusing private network address for ::ffff:7f00:1/], // URL parser canonicalises the literal
+    ['http://169.254.169.254/latest/meta-data/', /refusing private network address for 169\.254\.169\.254/],
+    ['http://10.0.0.1/internal', /refusing private network address for 10\.0\.0\.1/],
   ]
-  for (const target of targets) {
-    let hitsB = 0
-    const serverB = http.createServer((req, res) => { hitsB++; res.writeHead(200); res.end('SECRET') })
-    const portB = await listen(serverB)
-    // For targets that are IP literals, serverB is not the target; we still assert no hit to B
-    // and that the redirect is rejected. Use the literal target as Location.
-    const serverA = http.createServer((req, res) => {
-      res.writeHead(302, { location: target })
-      res.end()
-    })
-    const portA = await listen(serverA)
-    const restore = stubDnsAndFetch({ [`public.test:${portA}`]: portA })
-    try {
+  let current = targets[0][0]
+  const serverA = http.createServer((req, res) => { res.writeHead(302, { location: current }); res.end() })
+  const portA = await listen(serverA)
+  routeTo({ [`${PUBLIC_A}:${portA}`]: portA })
+  try {
+    for (const [target, expected] of targets) {
+      current = target
       await assert.rejects(
-        () => guard.safeFetch(`http://public.test:${portA}/start`, {}, { check: true, maxRedirects: 3 }),
-        (err) => /refusing private network address|refusing local address|refusing/i.test(err.message),
+        () => guard.safeFetch(`http://${PUBLIC_A}:${portA}/start`, {}, { check: true, maxRedirects: 3 }),
+        expected,
         `expected redirect to ${target} to be blocked`
       )
-      assert.strictEqual(hitsB, 0, `private redirect target must not be contacted for ${target}`)
-    } finally {
-      restore()
-      await close(serverA)
-      await close(serverB)
     }
+  } finally {
+    guard._setTransportForTest(null)
+    await close(serverA)
   }
 })
 
-test('R3: safeFetch strips sensitive headers on cross-origin redirect', async () => {
+test('R3: safeFetch strips sensitive headers on cross-origin redirect', { timeout: 10000 }, async () => {
   const http = require('http')
   const seen = { a: null, b: null }
   const serverB = http.createServer((req, res) => {
-    seen.b = { authorization: req.headers['authorization'], cookie: req.headers['cookie'], 'x-api-key': req.headers['x-api-key'] }
+    seen.b = { authorization: req.headers.authorization, cookie: req.headers.cookie, 'x-api-key': req.headers['x-api-key'] }
     res.writeHead(200, { 'content-type': 'text/plain' })
     res.end('ok')
   })
   const portB = await listen(serverB)
   const serverA = http.createServer((req, res) => {
-    seen.a = { authorization: req.headers['authorization'], cookie: req.headers['cookie'], 'x-api-key': req.headers['x-api-key'] }
-    res.writeHead(302, { location: `http://other.test:${portB}/next` })
+    seen.a = { authorization: req.headers.authorization, cookie: req.headers.cookie, 'x-api-key': req.headers['x-api-key'] }
+    res.writeHead(302, { location: `http://${PUBLIC_B}:${portB}/next` })
     res.end()
   })
   const portA = await listen(serverA)
-  const restore = stubDnsAndFetch({ [`public.test:${portA}`]: portA, [`other.test:${portB}`]: portB })
+  routeTo({ [`${PUBLIC_A}:${portA}`]: portA, [`${PUBLIC_B}:${portB}`]: portB })
   try {
-    const res = await guard.safeFetch(`http://public.test:${portA}/start`, {
+    const res = await guard.safeFetch(`http://${PUBLIC_A}:${portA}/start`, {
       headers: { Authorization: 'Bearer secret', Cookie: 'session=abc', 'X-Api-Key': 'key123', Accept: 'text/plain' }
     }, { check: true, maxRedirects: 3 })
     assert.strictEqual(res.status, 200)
-    // cross-origin hop must not receive sensitive headers
+    assert.strictEqual(seen.a.authorization, 'Bearer secret', 'first hop must receive the caller headers')
     assert.strictEqual(seen.b.authorization, undefined, 'Authorization must be stripped on cross-origin redirect')
     assert.strictEqual(seen.b.cookie, undefined, 'Cookie must be stripped on cross-origin redirect')
     assert.strictEqual(seen.b['x-api-key'], undefined, 'X-Api-Key must be stripped on cross-origin redirect')
   } finally {
-    restore()
+    guard._setTransportForTest(null)
     await close(serverA)
     await close(serverB)
   }
