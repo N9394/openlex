@@ -8,10 +8,10 @@
  * question. Here each instruction is a BLOCK with a trigger, and a call
  * gets only the blocks its turn needs:
  *
- *   order   stable first (core, model notes, profile/skill, tool index),
- *           then the document and memory, then turn-specific blocks last,
- *           next to the question. Stable prefixes are what hosted
- *           providers cache.
+ *   order   stable first (core, model notes, profile/skill), then the
+ *           document and memory, then the tool index, then turn-specific
+ *           blocks last, next to the question. Stable prefixes are what
+ *           hosted providers cache.
  *   when    phase    planning | analyzing | writing
  *           intent   rewrite | ranking | suggest | firm | research | files
  *                    (from the lawyer's message, deterministic patterns)
@@ -100,11 +100,17 @@ function stageTools({ intents = new Set(), unlocked = new Set(), allowed = null,
   // Working in a folder: reading its files is always at hand.
   if (require('./folder').current()) for (const n of TOOL_GROUPS.folder) want.add(n)
   for (const i of intents) for (const n of TOOL_GROUPS[i] || []) want.add(n)
-  for (const n of unlocked) want.add(n)
   // A skill or profile that names tools wants them at hand.
   if (allowed) for (const n of allowed) want.add(n)
   const offered = every.filter((n) => want.has(n) && ok(n))
-  const deferred = every.filter((n) => !want.has(n) && ok(n))
+  // Tools the model unlocked with get_tool_schemas are appended, never
+  // inserted: the tool index sits before the document, so a changed line
+  // would invalidate the cached prefix for the rest of the run.
+  const have = new Set(offered)
+  for (const n of unlocked) {
+    if (!have.has(n) && every.includes(n) && ok(n)) { offered.push(n); have.add(n) }
+  }
+  const deferred = every.filter((n) => !want.has(n) && !unlocked.has(n) && ok(n))
   return { offered, deferred }
 }
 
@@ -198,8 +204,11 @@ function build(t) {
     stableText,
     t.model ? `MODEL NOTES\n${t.model}` : '',
     t.profile || '',
-    t.toolIndex || '',
     t.context || '',
+    // The tool index goes after the document: it changes when the model
+    // unlocks a tool (get_tool_schemas), and everything before CACHE_MARK
+    // (providers/common.js) is the prefix a hosted provider caches.
+    t.toolIndex || '',
     folderNote(),
     turnRules.length ? `FOR THIS STEP\n${turnRules.map((b) => b.text).join('\n')}` : '',
     turnText.map((b) => b.text).join('\n\n'),
