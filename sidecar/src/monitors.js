@@ -29,6 +29,7 @@ const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
 const policy = require('./policy')
+const { readJsonStore } = require('./store_read')
 
 const STORE = path.join(DATA_DIR, 'monitors.json')
 const ALERTS = path.join(DATA_DIR, 'monitor-alerts.jsonl')
@@ -39,7 +40,11 @@ const UA = 'OpenLex monitor (+https://openlex.dev)'
 
 // ── storage ──────────────────────────────────────────────────────────────
 function load() {
-  try { return JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch { return { monitors: [] } }
+  const d = readJsonStore(STORE, {
+    label: 'monitors store',
+    validate: (v) => v && typeof v === 'object' && !Array.isArray(v) && Array.isArray(v.monitors),
+  })
+  return d || { monitors: [] }
 }
 function store(db) {
   fs.mkdirSync(path.dirname(STORE), { recursive: true })

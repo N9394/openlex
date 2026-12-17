@@ -31,6 +31,7 @@ const fs = require('fs')
 const path = require('path')
 const { AsyncLocalStorage } = require('async_hooks')
 const { DATA_DIR } = require('./config')
+const { readJsonStore } = require('./store_read')
 
 const POLICY_PATH = path.join(DATA_DIR, 'policy.json')
 const AUDIT_PATH = path.join(DATA_DIR, 'audit', 'llm-calls.jsonl')
@@ -57,18 +58,18 @@ function cleanRule(rule) {
 }
 
 function load() {
-  try {
-    const saved = JSON.parse(fs.readFileSync(POLICY_PATH, 'utf8'))
-    const matters = {}
-    for (const [id, rule] of Object.entries(saved.matters || {})) {
-      try { matters[id] = cleanRule(rule) } catch { /* drop invalid rule */ }
-    }
-    let def
-    try { def = cleanRule(saved.default) } catch { def = DEFAULT_POLICY.default }
-    return { default: def, matters }
-  } catch {
-    return { default: { ...DEFAULT_POLICY.default }, matters: {} }
+  const saved = readJsonStore(POLICY_PATH, {
+    label: 'policy store',
+    validate: (v) => v && typeof v === 'object' && !Array.isArray(v) && (Object.prototype.hasOwnProperty.call(v, 'default') || Object.prototype.hasOwnProperty.call(v, 'matters')),
+  })
+  if (!saved) return { default: { ...DEFAULT_POLICY.default }, matters: {} }
+  const matters = {}
+  for (const [id, rule] of Object.entries(saved.matters || {})) {
+    try { matters[id] = cleanRule(rule) } catch { /* drop invalid rule */ }
   }
+  let def
+  try { def = cleanRule(saved.default) } catch { def = { ...DEFAULT_POLICY.default } }
+  return { default: def, matters }
 }
 
 function save(policy) {

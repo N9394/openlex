@@ -21,18 +21,19 @@ const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
 const policy = require('./policy')
+const { readJsonStore } = require('./store_read')
 
 const MATTERS_PATH = path.join(DATA_DIR, 'matters.json')
 const STATUSES = ['open', 'on-hold', 'closed']
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
 function read() {
-  try {
-    const d = JSON.parse(fs.readFileSync(MATTERS_PATH, 'utf8'))
-    return { matters: Array.isArray(d.matters) ? d.matters : [], active: d.active && typeof d.active === 'object' ? d.active : {} }
-  } catch {
-    return { matters: [], active: {} }
-  }
+  const d = readJsonStore(MATTERS_PATH, {
+    label: 'matters store',
+    validate: (v) => v && typeof v === 'object' && !Array.isArray(v) && Array.isArray(v.matters),
+  })
+  if (!d) return { matters: [], active: {} }
+  return { matters: d.matters, active: d.active && typeof d.active === 'object' && !Array.isArray(d.active) ? d.active : {} }
 }
 
 function write(d) {
@@ -71,9 +72,9 @@ function create({ title, client, number, privileged } = {}) {
     createdAt: now,
     updatedAt: now,
   }
+  if (m.privileged) policy.setRule(m.id, { mode: 'local-only' })
   d.matters.push(m)
   write(d)
-  if (m.privileged) policy.setRule(m.id, { mode: 'local-only' })
   return withPolicy(m)
 }
 
