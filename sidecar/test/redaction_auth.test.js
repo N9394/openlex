@@ -83,6 +83,15 @@ test('POST /api/redaction/* requires hub token or same-origin pane', async () =>
     const model = await call(eng.port, 'POST', '/api/redaction/model', { action: 'status' }, auth)
     assert.notEqual(model.status, 401, 'authed model status should pass auth gate')
     assert.ok(model.status === 200 || model.status === 409, `expected handler response, got ${model.status}`)
+
+    // Read policy: GET /api/redaction stays open (status/settings view) even though
+    // mutating POST actions are gated.
+    const read = await call(eng.port, 'GET', '/api/redaction')
+    assert.equal(read.status, 200, 'GET /api/redaction should remain open (read-only)')
+    assert.ok(read.json && typeof read.json === 'object')
+    for (const k of ['settings', 'needed', 'model', 'detection', 'patterns']) {
+      assert.ok(k in read.json, `GET /api/redaction missing key ${k}`)
+    }
   } finally {
     eng.child.kill('SIGKILL')
     fs.rmSync(dataDir, { recursive: true, force: true })
