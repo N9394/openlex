@@ -58,7 +58,17 @@ rm -rf "$STAGE/sidecar/node_modules/.bin"
 rm -rf "$STAGE/sidecar/node_modules/pdfjs-dist/build" \
        "$STAGE/sidecar/node_modules/pdfjs-dist/web" \
        "$STAGE/sidecar/node_modules/pdfjs-dist/types" \
-       "$STAGE/sidecar/node_modules/pdfjs-dist/image_decoders"
+       "$STAGE/sidecar/node_modules/pdfjs-dist/image_decoders" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/legacy/web" \
+       "$STAGE/sidecar/node_modules/pdfjs-dist/legacy/image_decoders"
+# Ship runnable code only (installer content audit, 2026-12-17): source maps
+# are read only by a debugger with source maps enabled (we never pass
+# --enable-source-maps), TypeScript declarations are for editors (the product
+# is plain JS), and the npm lockfiles are install metadata, not runtime.
+find "$STAGE" -name '*.map' -delete
+find "$STAGE" -name '*.d.ts' -delete
+find "$STAGE" -name '*.d.mts' -delete
+rm -f "$STAGE/sidecar/package-lock.json" "$STAGE/sidecar/node_modules/.package-lock.json"
 if find "$STAGE" -type l | grep -q .; then
   echo "symlink found — the tarball would not unpack on Windows" >&2
   find "$STAGE" -type l >&2
