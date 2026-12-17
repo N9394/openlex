@@ -27,23 +27,44 @@ const ANSWER_LANGS = ['auto', 'de', 'en']
 const UI_LANGS = ['en', 'de']
 
 function load() {
+  let raw
   try {
-    const saved = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'))
-    return {
-      depth: DEPTH_PRESETS[saved.depth] ? saved.depth : DEFAULTS.depth,
-      applyMode: saved.applyMode === 'permanent' ? 'permanent' : 'tracked',
-      autopilot: !!saved.autopilot,
-      workspace: typeof saved.workspace === 'string' ? saved.workspace : undefined,
-      calendar: saved.calendar && typeof saved.calendar === 'object' ? saved.calendar : DEFAULTS.calendar,
-      // Memory for the local AI (local_memory.js): GB, or null = automatic.
-      localMemoryGB: Number(saved.localMemoryGB) > 0 ? Number(saved.localMemoryGB) : null,
-      // The one file size limit (limits.js), in MB; null = 100 MB.
-      maxFileMB: Number(saved.maxFileMB) > 0 ? Number(saved.maxFileMB) : null,
-      answerLang: ANSWER_LANGS.includes(saved.answerLang) ? saved.answerLang : 'auto',
-      uiLang: UI_LANGS.includes(saved.uiLang) ? saved.uiLang : null,
-    }
-  } catch {
-    return { ...DEFAULTS }
+    raw = fs.readFileSync(CONFIG_PATH, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { ...DEFAULTS }
+    throw err
+  }
+  let saved
+  try {
+    saved = JSON.parse(raw)
+  } catch (err) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${CONFIG_PATH}.corrupt-${ts}`
+    try { fs.copyFileSync(CONFIG_PATH, backup) } catch { /* best effort */ }
+    const e = new Error(`agent config store is corrupt: ${path.basename(CONFIG_PATH)} (${String(err && err.message || err).slice(0, 120)})`)
+    e.code = 'AGENT_CONFIG_CORRUPT'
+    throw e
+  }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${CONFIG_PATH}.corrupt-${ts}`
+    try { fs.copyFileSync(CONFIG_PATH, backup) } catch { /* best effort */ }
+    const e = new Error(`agent config store is corrupt: ${path.basename(CONFIG_PATH)} (not an object)`)
+    e.code = 'AGENT_CONFIG_CORRUPT'
+    throw e
+  }
+  return {
+    depth: DEPTH_PRESETS[saved.depth] ? saved.depth : DEFAULTS.depth,
+    applyMode: saved.applyMode === 'permanent' ? 'permanent' : 'tracked',
+    autopilot: !!saved.autopilot,
+    workspace: typeof saved.workspace === 'string' ? saved.workspace : undefined,
+    calendar: saved.calendar && typeof saved.calendar === 'object' ? saved.calendar : DEFAULTS.calendar,
+    // Memory for the local AI (local_memory.js): GB, or null = automatic.
+    localMemoryGB: Number(saved.localMemoryGB) > 0 ? Number(saved.localMemoryGB) : null,
+    // The one file size limit (limits.js), in MB; null = 100 MB.
+    maxFileMB: Number(saved.maxFileMB) > 0 ? Number(saved.maxFileMB) : null,
+    answerLang: ANSWER_LANGS.includes(saved.answerLang) ? saved.answerLang : 'auto',
+    uiLang: UI_LANGS.includes(saved.uiLang) ? saved.uiLang : null,
   }
 }
 
