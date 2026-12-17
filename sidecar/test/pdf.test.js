@@ -50,3 +50,14 @@ test('OCR homoglyphs: Cyrillic look-alikes in Latin words are mapped back', () =
   assert.strictEqual(latinize('Сlause 7'), 'Clause 7')
   assert.strictEqual(latinize('Москва'), 'Москва', 'real words in another script are left alone')
 })
+
+test('the xref table points at every object header', () => {
+  const pdf = renderPdf([{ title: 'Xref', rows: Array.from({ length: 40 }, (_, i) => [`§ ${i + 1}`, 'The supplier shall deliver.']) }]).toString('latin1')
+  const start = Number((pdf.match(/startxref\n(\d+)/) || [])[1])
+  assert.ok(start > 0, 'startxref present')
+  const xref = pdf.slice(start)
+  const count = Number((xref.match(/^xref\n0 (\d+)/m) || [])[1])
+  const entries = [...xref.matchAll(/^(\d{10}) 00000 n /gm)].map((m) => Number(m[1]))
+  assert.strictEqual(entries.length, count - 1, 'one free entry plus one per object')
+  entries.forEach((off, i) => assert.match(pdf.slice(off, off + 24), new RegExp(`^${i + 1} 0 obj\n`), `object ${i + 1}`))
+})

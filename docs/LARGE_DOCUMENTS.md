@@ -53,7 +53,28 @@ Measured 2026-12-17 with `scripts/doc-peak-rss.mjs` (Node 22, one child process 
 
 There is no knee in this range: growth is roughly linear at **0.06 MB/page for PDF** and **0.03 MB/page for Word** on top of the runtime baseline (PDF text extraction starts around 105 MB, Word around 55 MB). No point comes near the 512 MB budget, so there is no OOM-risk finding at 500 pages; the first size above the budget is none.
 
-The gate replays the same probe and compares it with `scripts/doc-peak-rss.snapshot.json` (30% or +48 MB tolerance, hard 512 MB budget):
+### By file size (the 100 MB limit)
+
+Same probe on the byte-size axis (`--sizes-mb 5,10,25,50,100`), N = 3, median (min–max). The files are just under the 100 MB per-file limit; a Word file compresses ~5:1, so its inflated XML is ~5× the file size.
+
+| file | PDF peak RSS | PDF wall | Word peak RSS | Word wall |
+|---|---|---|---|---|
+| 5 MB | 180.9 MB (180.7–181.6) | 3,091 ms | 273.3 MB (272.9–277.2) | 1,044 ms |
+| 10 MB | 244.2 MB (243.5–246.4) | 6,077 ms | 456.4 MB (453.0–457.2) | 1,909 ms |
+| 25 MB | 325.3 MB (324.5–329.3) | 9,283 ms | **1,004.2 MB (1,003.6–1,004.4)** | 4,793 ms |
+| 50 MB | 374.4 MB (373.7–390.2) | 11,086 ms | **ERROR: inflate cap** | – |
+| 100 MB | 497.5 MB (492.4–502.4) | 12,969 ms | skipped (50 MB already failed) | – |
+
+- **PDF: 3.0 MB of peak RSS per MB of file**, no knee; at the 100 MB limit it peaks at 497.5 MB, 97% of the 512 MB budget (little headroom on a small laptop).
+- **Word: 36.5 MB of peak RSS per MB of file**, no knee; at **25 MB it doubles the budget (OOM-risk finding)** and at **50 MB it cannot be read at all**: `RangeError [ERR_BUFFER_TOO_LARGE]` from the 256 MB per-part inflate cap in `docx_text.js`, although `limits.js` allows 100 MB. A 100 MB text-layer Word file is therefore out of reach until that cap or the limit changes.
+
+
+The snapshot mixes both axes, so it is regenerated with two commands (the second merges into the file the first wrote; `--merge` keeps the other axis' points):
+
+    node scripts/doc-peak-rss.mjs --json scripts/doc-peak-rss.snapshot.json
+    node scripts/doc-peak-rss.mjs --sizes-mb 5,10,25,50,100 --json scripts/doc-peak-rss.snapshot.json --merge
+
+The gate replays the same probe and compares it with that file (30% or +48 MB tolerance, hard 512 MB budget):
 
     node scripts/doc-peak-rss.mjs --check scripts/doc-peak-rss.snapshot.json
 
