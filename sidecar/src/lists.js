@@ -21,6 +21,7 @@ const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
+const { withLock } = require('./store_lock')
 
 const LIST_DIR = path.join(DATA_DIR, 'lists')
 const STATUSES = ['open', 'done', 'blocked', 'n/a']
@@ -30,12 +31,26 @@ const file = (id) => path.join(LIST_DIR, `${String(id).replace(/[^\w-]/g, '')}.j
 const newId = () => crypto.randomBytes(5).toString('hex')
 const whoami = () => { try { return os.userInfo().username } catch { return 'user' } }
 
-function save(list) {
+function saveRaw(list) {
   fs.mkdirSync(LIST_DIR, { recursive: true, mode: 0o700 })
   list.updatedAt = new Date().toISOString()
-  fs.writeFileSync(file(list.id) + '.tmp', JSON.stringify(list, null, 1), { mode: 0o600 })
-  fs.renameSync(file(list.id) + '.tmp', file(list.id))
+  const tmp = `${file(list.id)}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 1), { mode: 0o600 })
+  fs.renameSync(tmp, file(list.id))
   return list
+}
+
+/**
+ * Read-modify-write of one list under its cross-process lock. fn gets the
+ * parsed list and returns the result; a throw writes nothing.
+ */
+function mutate(id, fn) {
+  return withLock(file(id), () => {
+    const list = get(id)
+    const out = fn(list)
+    saveRaw(list)
+    return out
+  })
 }
 function get(id) {
   try { return JSON.parse(fs.readFileSync(file(id), 'utf8')) } catch { throw new Error(`no list "${id}"`) }
@@ -83,51 +98,54 @@ function create({ matterId = null, title, items = [], by } = {}) {
   const list = { id: newId(), matterId: matterId || null, title: String(title || 'Checklist').slice(0, 120), items: [], audit: [], createdAt: new Date().toISOString() }
   log(list, { action: 'create', title: list.title }, by)
   for (const it of items.slice(0, MAX_ITEMS)) { const item = { id: newId(), ...cleanItem(it) }; list.items.push(item); log(list, { action: 'add', item: item.id, text: item.text }, by) }
-  return save(list)
+  return withLock(file(list.id), () => saveRaw(list))
 }
 
 function addItem(id, input, by) {
-  const list = get(id)
-  if (list.items.length >= MAX_ITEMS) throw new Error(`a list holds at most ${MAX_ITEMS} items`)
-  const item = { id: newId(), ...cleanItem(input) }
-  list.items.push(item)
-  log(list, { action: 'add', item: item.id, text: item.text }, by)
-  save(list)
-  return item
+  return mutate(id, (list) => {
+    if (list.items.length >= MAX_ITEMS) throw new Error(`a list holds at most ${MAX_ITEMS} items`)
+    const item = { id: newId(), ...cleanItem(input) }
+    list.items.push(item)
+    log(list, { action: 'add', item: item.id, text: item.text }, by)
+    return item
+  })
 }
 
 /** Change an item; every changed field is audited as from → to. */
 function updateItem(id, itemId, patch = {}, by) {
-  const list = get(id)
-  const item = list.items.find((i) => i.id === itemId)
-  if (!item) throw new Error(`no item "${itemId}"`)
-  const next = cleanItem(patch, item)
-  for (const k of ['text', 'owner', 'due', 'status', 'note']) {
-    if ((item[k] ?? null) !== (next[k] ?? null)) log(list, { action: 'change', item: itemId, field: k, from: item[k] ?? null, to: next[k] ?? null }, by)
-  }
-  Object.assign(item, next)
-  save(list)
-  return item
+  return mutate(id, (list) => {
+    const item = list.items.find((i) => i.id === itemId)
+    if (!item) throw new Error(`no item "${itemId}"`)
+    const next = cleanItem(patch, item)
+    for (const k of ['text', 'owner', 'due', 'status', 'note']) {
+      if ((item[k] ?? null) !== (next[k] ?? null)) log(list, { action: 'change', item: itemId, field: k, from: item[k] ?? null, to: next[k] ?? null }, by)
+    }
+    Object.assign(item, next)
+    return item
+  })
 }
 
 function removeItem(id, itemId, by) {
-  const list = get(id)
-  const item = list.items.find((i) => i.id === itemId)
-  if (!item) throw new Error(`no item "${itemId}"`)
-  list.items = list.items.filter((i) => i.id !== itemId)
-  log(list, { action: 'remove', item: itemId, text: item.text }, by)
-  save(list)
+  mutate(id, (list) => {
+    const item = list.items.find((i) => i.id === itemId)
+    if (!item) throw new Error(`no item "${itemId}"`)
+    list.items = list.items.filter((i) => i.id !== itemId)
+    log(list, { action: 'remove', item: itemId, text: item.text }, by)
+  })
 }
 
 function rename(id, title, by) {
-  const list = get(id)
-  log(list, { action: 'rename', from: list.title, to: String(title).slice(0, 120) }, by)
-  list.title = String(title).slice(0, 120)
-  return save(list)
+  return mutate(id, (list) => {
+    log(list, { action: 'rename', from: list.title, to: String(title).slice(0, 120) }, by)
+    list.title = String(title).slice(0, 120)
+    return list
+  })
 }
 
 function remove(id) {
-  try { fs.unlinkSync(file(id)) } catch { throw new Error(`no list "${id}"`) }
+  withLock(file(id), () => {
+    try { fs.unlinkSync(file(id)) } catch { throw new Error(`no list "${id}"`) }
+  })
 }
 
 // ── seeding from workflows ───────────────────────────────────────────────
@@ -137,28 +155,28 @@ function remove(id) {
  *   findings (review)     → high-risk findings (or all with all=true) become action items
  */
 function seed(id, { events = [], findings = [], all = false } = {}, by) {
-  const list = get(id)
-  const known = new Set(list.items.map((i) => `${i.source?.document}|${i.source?.quote}`))
-  let added = 0
-  for (const e of events) {
-    const due = String(e.display || e.date || '').slice(0, 10)
-    if (due.length !== 10 || due < today()) continue
-    const src = { document: e.document, quote: e.quote }
-    if (known.has(`${src.document}|${src.quote}`)) continue
-    const item = { id: newId(), ...cleanItem({ text: e.event, due, source: src }) }
-    list.items.push(item); known.add(`${src.document}|${src.quote}`); added++
-    log(list, { action: 'add', item: item.id, text: item.text, from: 'chronology' }, by)
-  }
-  for (const f of findings) {
-    if (!all && f.risk !== 'high') continue
-    const src = { document: f.document, quote: f.quote, location: f.location || '' }
-    if (known.has(`${src.document}|${src.quote}`)) continue
-    const item = { id: newId(), ...cleanItem({ text: `${f.document}: ${f.answer}`, note: f.question || '', source: src }) }
-    list.items.push(item); known.add(`${src.document}|${src.quote}`); added++
-    log(list, { action: 'add', item: item.id, text: item.text, from: 'review' }, by)
-  }
-  save(list)
-  return { added, list }
+  return mutate(id, (list) => {
+    const known = new Set(list.items.map((i) => `${i.source?.document}|${i.source?.quote}`))
+    let added = 0
+    for (const e of events) {
+      const due = String(e.display || e.date || '').slice(0, 10)
+      if (due.length !== 10 || due < today()) continue
+      const src = { document: e.document, quote: e.quote }
+      if (known.has(`${src.document}|${src.quote}`)) continue
+      const item = { id: newId(), ...cleanItem({ text: e.event, due, source: src }) }
+      list.items.push(item); known.add(`${src.document}|${src.quote}`); added++
+      log(list, { action: 'add', item: item.id, text: item.text, from: 'chronology' }, by)
+    }
+    for (const f of findings) {
+      if (!all && f.risk !== 'high') continue
+      const src = { document: f.document, quote: f.quote, location: f.location || '' }
+      if (known.has(`${src.document}|${src.quote}`)) continue
+      const item = { id: newId(), ...cleanItem({ text: `${f.document}: ${f.answer}`, note: f.question || '', source: src }) }
+      list.items.push(item); known.add(`${src.document}|${src.quote}`); added++
+      log(list, { action: 'add', item: item.id, text: item.text, from: 'review' }, by)
+    }
+    return { added, list }
+  })
 }
 
 /** RFC 4180 CSV (quoted fields, "" escapes, newlines inside quotes) → rows. */

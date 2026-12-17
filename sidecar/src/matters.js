@@ -13,7 +13,7 @@
  * - A Word document is bound to at most one matter (docId → matter).
  * - Privileged matters get a local-only data policy on creation; the policy
  *   itself lives in policy.js so one place decides where data may go.
- * - Writes are atomic (temp file + rename) because two processes share it.
+ * - Writes are atomic (temp file + rename) and serialized by store_lock because two processes share it.
  */
 
 const fs = require('fs')
@@ -21,6 +21,7 @@ const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
 const policy = require('./policy')
+const { withLock } = require('./store_lock')
 
 const MATTERS_PATH = path.join(DATA_DIR, 'matters.json')
 const STATUSES = ['open', 'on-hold', 'closed']
@@ -35,11 +36,25 @@ function read() {
   }
 }
 
-function write(d) {
+function writeRaw(d) {
   fs.mkdirSync(path.dirname(MATTERS_PATH), { recursive: true })
   const tmp = `${MATTERS_PATH}.${process.pid}.${Date.now()}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(d, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, MATTERS_PATH)
+}
+
+/**
+ * Read-modify-write of matters.json under its cross-process lock (two
+ * processes share the file). fn gets the parsed store and returns the result;
+ * a throw writes nothing.
+ */
+function mutate(fn) {
+  return withLock(MATTERS_PATH, () => {
+    const d = read()
+    const out = fn(d)
+    writeRaw(d)
+    return out
+  })
 }
 
 function withPolicy(m) {
@@ -76,57 +91,57 @@ function isPrivileged(id) {
 function create({ title, client, number, privileged } = {}) {
   title = str(title, 200)
   if (!title) throw new Error('matter title is required')
-  const d = read()
-  const now = new Date().toISOString()
-  const m = {
-    id: `m_${crypto.randomBytes(6).toString('hex')}`,
-    title,
-    client: str(client, 200),
-    number: str(number, 80),
-    privileged: !!privileged,
-    status: 'open',
-    docs: [],
-    createdAt: now,
-    updatedAt: now,
-  }
-  // The local-only rule lands before the matter itself: if setting it
-  // fails, nothing is persisted — never a privileged matter rule-less.
-  if (m.privileged) policy.setRule(m.id, { mode: 'local-only' })
-  d.matters.push(m)
-  write(d)
-  return withPolicy(m)
+  return mutate((d) => {
+    const now = new Date().toISOString()
+    const m = {
+      id: `m_${crypto.randomBytes(6).toString('hex')}`,
+      title,
+      client: str(client, 200),
+      number: str(number, 80),
+      privileged: !!privileged,
+      status: 'open',
+      docs: [],
+      createdAt: now,
+      updatedAt: now,
+    }
+    // The local-only rule lands before the matter itself: if setting it
+    // fails, nothing is persisted — never a privileged matter rule-less.
+    if (m.privileged) policy.setRule(m.id, { mode: 'local-only' })
+    d.matters.push(m)
+    return withPolicy(m)
+  })
 }
 
 function update(id, patch = {}) {
-  const d = read()
-  const m = d.matters.find((x) => x.id === id)
-  if (!m) throw new Error(`unknown matter: ${id}`)
-  if (patch.title !== undefined) { const t = str(patch.title, 200); if (!t) throw new Error('matter title is required'); m.title = t }
-  if (patch.client !== undefined) m.client = str(patch.client, 200)
-  if (patch.number !== undefined) m.number = str(patch.number, 80)
-  // Default agent profile for this matter (agents.js); null clears it.
-  if (patch.agent !== undefined) { if (patch.agent) require('./agents').get(patch.agent); m.agent = patch.agent ? String(patch.agent) : null }
-  if (patch.redactTerms !== undefined) {
-    // Names of parties/people to pseudonymise before cloud calls.
-    m.redactTerms = (Array.isArray(patch.redactTerms) ? patch.redactTerms : String(patch.redactTerms).split(/[\n,;]/))
-      .map((t) => str(t, 200)).filter((t) => t.length >= 2).slice(0, 1000)
-  }
-  if (patch.redactKeep !== undefined) {
-    // What a redaction check said need not be hidden (the lawyer unticked it).
-    m.redactKeep = (Array.isArray(patch.redactKeep) ? patch.redactKeep : String(patch.redactKeep).split(/[\n;]/))
-      .map((t) => str(t, 200)).filter((t) => t.length >= 2).slice(0, 500)
-  }
-  if (patch.status !== undefined) {
-    if (!STATUSES.includes(patch.status)) throw new Error(`status must be one of: ${STATUSES.join(', ')}`)
-    m.status = patch.status
-  }
-  if (patch.privileged !== undefined) {
-    m.privileged = !!patch.privileged
-    if (m.privileged) policy.setRule(m.id, { mode: 'local-only' })
-  }
-  m.updatedAt = new Date().toISOString()
-  write(d)
-  return withPolicy(m)
+  return mutate((d) => {
+    const m = d.matters.find((x) => x.id === id)
+    if (!m) throw new Error(`unknown matter: ${id}`)
+    if (patch.title !== undefined) { const t = str(patch.title, 200); if (!t) throw new Error('matter title is required'); m.title = t }
+    if (patch.client !== undefined) m.client = str(patch.client, 200)
+    if (patch.number !== undefined) m.number = str(patch.number, 80)
+    // Default agent profile for this matter (agents.js); null clears it.
+    if (patch.agent !== undefined) { if (patch.agent) require('./agents').get(patch.agent); m.agent = patch.agent ? String(patch.agent) : null }
+    if (patch.redactTerms !== undefined) {
+      // Names of parties/people to pseudonymise before cloud calls.
+      m.redactTerms = (Array.isArray(patch.redactTerms) ? patch.redactTerms : String(patch.redactTerms).split(/[\n,;]/))
+        .map((t) => str(t, 200)).filter((t) => t.length >= 2).slice(0, 1000)
+    }
+    if (patch.redactKeep !== undefined) {
+      // What a redaction check said need not be hidden (the lawyer unticked it).
+      m.redactKeep = (Array.isArray(patch.redactKeep) ? patch.redactKeep : String(patch.redactKeep).split(/[\n;]/))
+        .map((t) => str(t, 200)).filter((t) => t.length >= 2).slice(0, 500)
+    }
+    if (patch.status !== undefined) {
+      if (!STATUSES.includes(patch.status)) throw new Error(`status must be one of: ${STATUSES.join(', ')}`)
+      m.status = patch.status
+    }
+    if (patch.privileged !== undefined) {
+      m.privileged = !!patch.privileged
+      if (m.privileged) policy.setRule(m.id, { mode: 'local-only' })
+    }
+    m.updatedAt = new Date().toISOString()
+    return withPolicy(m)
+  })
 }
 
 /**
@@ -135,48 +150,48 @@ function update(id, patch = {}) {
  * time. Only on this computer, in matters.json.
  */
 function learnRedaction(id, { hide = [], keep = [] } = {}) {
-  const d = read()
-  const m = d.matters.find((x) => x.id === id)
-  if (!m) throw new Error(`unknown matter: ${id}`)
-  const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase()
-  const terms = Array.isArray(m.redactTerms) ? [...m.redactTerms] : []
-  const kinds = m.redactKinds && typeof m.redactKinds === 'object' ? { ...m.redactKinds } : {}
-  const have = new Set(terms.map(norm))
-  for (const h of hide) {
-    const t = str(h?.text, 200)
-    if (t.length < 2) continue
-    if (!have.has(norm(t))) { terms.push(t); have.add(norm(t)) }
-    if (h.kind && h.kind !== 'PARTY') kinds[norm(t)] = String(h.kind)
-  }
-  const keepList = [...new Set([...(Array.isArray(m.redactKeep) ? m.redactKeep : []), ...keep.map((t) => str(t, 200)).filter((t) => t.length >= 2)])]
-    .filter((t) => !have.has(norm(t)))
-  // Hidden again after being kept: the newer decision wins.
-  m.redactTerms = terms.slice(-1000)
-  m.redactKinds = kinds
-  m.redactKeep = keepList.slice(-500)
-  m.updatedAt = new Date().toISOString()
-  write(d)
-  return withPolicy(m)
+  return mutate((d) => {
+    const m = d.matters.find((x) => x.id === id)
+    if (!m) throw new Error(`unknown matter: ${id}`)
+    const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase()
+    const terms = Array.isArray(m.redactTerms) ? [...m.redactTerms] : []
+    const kinds = m.redactKinds && typeof m.redactKinds === 'object' ? { ...m.redactKinds } : {}
+    const have = new Set(terms.map(norm))
+    for (const h of hide) {
+      const t = str(h?.text, 200)
+      if (t.length < 2) continue
+      if (!have.has(norm(t))) { terms.push(t); have.add(norm(t)) }
+      if (h.kind && h.kind !== 'PARTY') kinds[norm(t)] = String(h.kind)
+    }
+    const keepList = [...new Set([...(Array.isArray(m.redactKeep) ? m.redactKeep : []), ...keep.map((t) => str(t, 200)).filter((t) => t.length >= 2)])]
+      .filter((t) => !have.has(norm(t)))
+    // Hidden again after being kept: the newer decision wins.
+    m.redactTerms = terms.slice(-1000)
+    m.redactKinds = kinds
+    m.redactKeep = keepList.slice(-500)
+    m.updatedAt = new Date().toISOString()
+    return withPolicy(m)
+  })
 }
 
 /** Bind a Word document to a matter (moves it if it was bound elsewhere). */
 function bindDoc(id, docId, title) {
   docId = str(docId, 200)
   if (!docId) throw new Error('docId is required')
-  const d = read()
-  const target = d.matters.find((x) => x.id === id)
-  if (!target) throw new Error(`unknown matter: ${id}`)
-  for (const m of d.matters) m.docs = (m.docs || []).filter((x) => x.docId !== docId)
-  target.docs.push({ docId, title: str(title, 200), boundAt: new Date().toISOString() })
-  target.updatedAt = new Date().toISOString()
-  write(d)
-  return withPolicy(target)
+  return mutate((d) => {
+    const target = d.matters.find((x) => x.id === id)
+    if (!target) throw new Error(`unknown matter: ${id}`)
+    for (const m of d.matters) m.docs = (m.docs || []).filter((x) => x.docId !== docId)
+    target.docs.push({ docId, title: str(title, 200), boundAt: new Date().toISOString() })
+    target.updatedAt = new Date().toISOString()
+    return withPolicy(target)
+  })
 }
 
 function unbindDoc(docId) {
-  const d = read()
-  for (const m of d.matters) m.docs = (m.docs || []).filter((x) => x.docId !== docId)
-  write(d)
+  mutate((d) => {
+    for (const m of d.matters) m.docs = (m.docs || []).filter((x) => x.docId !== docId)
+  })
 }
 
 function forDoc(docId) {
@@ -188,11 +203,11 @@ function forDoc(docId) {
 /** Active matter per client ('app' | 'word') — the App's LLM proxy uses it. */
 function setActive(client, id) {
   if (!['app', 'word'].includes(client)) throw new Error(`unknown client: ${client}`)
-  const d = read()
-  if (id && !d.matters.some((x) => x.id === id)) throw new Error(`unknown matter: ${id}`)
-  if (id) d.active[client] = id
-  else delete d.active[client]
-  write(d)
+  mutate((d) => {
+    if (id && !d.matters.some((x) => x.id === id)) throw new Error(`unknown matter: ${id}`)
+    if (id) d.active[client] = id
+    else delete d.active[client]
+  })
 }
 
 function active(client) {
