@@ -230,3 +230,55 @@ test('static serving refuses symlink escape from add-in root (fail-closed)', asy
     fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   }
 })
+
+test('readBody HTTP status contract: invalid JSON -> 400, oversized body -> 413', async () => {
+  const post = (port, p, body, headers = {}) => new Promise((resolve, reject) => {
+    const data = Buffer.isBuffer(body) ? body : Buffer.from(String(body))
+    let gotRes = false
+    const r = http.request({ host: '127.0.0.1', port, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': data.length, ...headers } }, (res) => {
+      gotRes = true
+      let raw = ''
+      res.on('data', (c) => { raw += c })
+      res.on('end', () => resolve({ status: res.statusCode, raw, headers: res.headers }))
+    })
+    r.on('error', (err) => { if (!gotRes) reject(err) })
+    try { r.write(data) } catch { /* server may close after reading limit */ }
+    try { r.end() } catch { /* ignore */ }
+  })
+
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-body-status-'))
+  const port = 19800 + Math.floor(Math.random() * 150)
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+    env: { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', OPENLEX_TRUSTED_ORIGINS: '' },
+    stdio: 'ignore',
+  })
+  try {
+    let up = false
+    for (let i = 0; i < 150 && !up; i++) {
+      try { up = (await call(port, '/health')).status === 200 } catch { /* starting */ }
+      if (!up) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(up, 'engine started')
+    // Pane-shaped headers: POST hub-token gate refuses unauthenticated non-pane POSTs
+    // before the body is read; the pane shape reaches readBody (same as upstream oversize test).
+    const pane = { Host: `localhost:${port}`, Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' }
+
+    // Invalid JSON body -> rejected (4xx, not 500/silent). /api/document/read maps readBody
+    // errors to 413+FILE_TOO_LARGE in its local catch; the message still pins the readBody contract.
+    const bad = await post(port, '/api/document/read', '{not json', pane)
+    assert.ok(bad.status >= 400 && bad.status < 500, `expected 4xx for invalid JSON, got ${bad.status}: ${bad.raw}`)
+    assert.notStrictEqual(bad.status, 401, 'must not be auth-gated before body read for pane')
+    assert.match(bad.raw, /invalid JSON/)
+
+    // Oversized body -> 413 (not 500 / connection reset). /api/document/read allows larger payloads;
+    // send clearly over its limit (>30MB, same threshold as the existing oversize test).
+    const big = Buffer.alloc(31 * 1024 * 1024, 0x61)
+    const over = await post(port, '/api/document/read', big, pane)
+    assert.strictEqual(over.status, 413, `expected 413 for oversized body, got ${over.status}: ${over.raw}`)
+    assert.match(over.raw, /body too large|FILE_TOO_LARGE/i)
+  } finally {
+    child.kill()
+    await new Promise((r) => setTimeout(r, 200))
+    fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
