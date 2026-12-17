@@ -168,9 +168,9 @@ test('reads (GET) stay open to local programs', async () => {
 })
 
 // GET read-back helper for the settings oracles below (unauthenticated by
-// design; named getJson so this file section stands alone at EOF).
-async function getJson(p) {
-  const res = await fetch(`${base}${p}`)
+// default; pass headers for endpoints that now require auth).
+async function getJson(p, headers = {}) {
+  const res = await fetch(`${base}${p}`, { headers })
   return { status: res.status, json: await res.json().catch(() => null) }
 }
 
@@ -198,14 +198,14 @@ test('changing the decide config needs the token', async () => {
   const seeded = await post('/api/decide/config', { url: 'http://127.0.0.1:8009', model: 'kev-4b' }, auth)
   assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
   assert.deepStrictEqual(seeded.json.config, { url: 'http://127.0.0.1:8009', model: 'kev-4b' })
-  const before = await getJson('/api/decide/config')
+  const before = await getJson('/api/decide/config', auth)
   assert.strictEqual(before.status, 200, JSON.stringify(before.json))
   assert.deepStrictEqual(before.json.config, seeded.json.config)
   for (const headers of [{}, wrong]) {
     const refused = await post('/api/decide/config', { url: 'https://api.typesafe.example', model: 'jev-latest' }, headers)
     assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
   }
-  const after = await getJson('/api/decide/config')
+  const after = await getJson('/api/decide/config', auth)
   assert.strictEqual(after.status, 200)
   assert.deepStrictEqual(after.json.config, before.json.config, 'decide config unchanged after refused attempts')
 })
@@ -220,7 +220,7 @@ test('gowa remove/install need the token (unload is the valid control)', async (
   const unloaded = await post('/api/decide/gowa', { action: 'unload' }, auth)
   assert.strictEqual(unloaded.status, 200, JSON.stringify(unloaded.json))
   const shape = (m) => ({ status: m.status, installed: m.installed, downloading: m.downloading, loaded: m.loaded })
-  const before = await getJson('/api/decide/gowa')
+  const before = await getJson('/api/decide/gowa', auth)
   assert.strictEqual(before.status, 200, JSON.stringify(before.json))
   assert.deepStrictEqual(shape(before.json.model), shape(unloaded.json.model))
   for (const headers of [{}, wrong]) {
@@ -229,7 +229,7 @@ test('gowa remove/install need the token (unload is the valid control)', async (
     const installed = await post('/api/decide/gowa', { action: 'install' }, headers)
     assert.strictEqual(installed.status, 401, JSON.stringify(installed.json))
   }
-  const after = await getJson('/api/decide/gowa')
+  const after = await getJson('/api/decide/gowa', auth)
   assert.strictEqual(after.status, 200)
   assert.deepStrictEqual(shape(after.json.model), shape(before.json.model), 'gowa status unchanged after refused attempts')
 })

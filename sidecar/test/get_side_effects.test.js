@@ -180,11 +180,10 @@ test('pane recall?summary=1 still summarises, no token needed', async () => {
   assert.strictEqual(modelCalls, before + 1)
 })
 
-test('unauthenticated decide/config answers from env/cache only — no keychain spawn', async () => {
+test('unauthenticated decide/config is blocked (401) — no keychain spawn', async () => {
   const before = LINUX ? spawns() : 0
   const r = await call('GET', '/api/decide/config')
-  assert.strictEqual(r.status, 200, JSON.stringify(r.json))
-  assert.strictEqual(r.json.hasKey, false, 'no env key and an empty cache reads as no key')
+  assert.strictEqual(r.status, 401, JSON.stringify(r.json))
   if (LINUX) assert.strictEqual(spawns(), before, 'unauthenticated GET must not spawn the keychain helper')
 })
 
@@ -196,7 +195,7 @@ test('hub-token decide/config may consult the keychain', async () => {
   if (LINUX) assert.strictEqual(spawns(), before + 1, 'the authorised read spawns the helper once (failing shim = no key)')
 })
 
-test('once read, unauthenticated decide/config uses the cache without spawning', { skip: !LINUX && 'spawn counting needs the PATH-resolved Linux helper' }, async () => {
+test('once read, unauthenticated decide/config stays blocked (401) without spawning', { skip: !LINUX && 'spawn counting needs the PATH-resolved Linux helper' }, async () => {
   fs.writeFileSync(SPAWN_MODE, 'key')
   const before = spawns()
   const ok = await call('GET', '/api/decide/config', { headers: authed() })
@@ -204,6 +203,6 @@ test('once read, unauthenticated decide/config uses the cache without spawning',
   assert.strictEqual(spawns(), before + 1)
   const cached = spawns()
   const r = await call('GET', '/api/decide/config')
-  assert.strictEqual(r.json.hasKey, true, 'cache presence answers unauthenticated reads')
-  assert.strictEqual(spawns(), cached, 'cache hit spawns nothing')
+  assert.strictEqual(r.status, 401, JSON.stringify(r.json))
+  assert.strictEqual(spawns(), cached, 'blocked unauthenticated GET spawns nothing')
 })
