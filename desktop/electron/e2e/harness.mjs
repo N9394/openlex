@@ -19,6 +19,7 @@ import { test as base, expect, _electron as electron } from '@playwright/test'
 import { startStack, ENGINE_PORT, WEB_PORT } from '../../client/e2e/stack.mjs'
 import { stage } from './stage.mjs'
 import { checkSseIntegrity, describeSseFailure } from './sse-integrity.mjs'
+import { procReport, formatProcReport } from './proc-state.mjs'
 
 export { expect }
 
@@ -173,8 +174,11 @@ export const test = base.extend({
       page.on('pageerror', (e) => console.log(`[renderer:error] ${e.message}`))
     }
     // A trace is kept on failure when the runner supports it; a hanging
-    // tracing.start (seen on CI) must not hold the journey.
-    const load = await stage('page load', page.waitForLoadState('domcontentloaded', { timeout: 60_000 }).then(() => page.url()), 60_000)
+    // tracing.start (seen on CI) must not hold the journey. The timeout is
+    // fixed at 60 s; E2E_PAGE_LOAD_TIMEOUT_MS only exists to exercise the
+    // failure probes locally.
+    const loadTimeout = Number(process.env.E2E_PAGE_LOAD_TIMEOUT_MS || 60_000)
+    const load = await stage('page load', page.waitForLoadState('domcontentloaded', { timeout: loadTimeout }).then(() => page.url()), loadTimeout)
     console.log(`[harness] after page load - ${hits()}`)
     // The main-process lifecycle ring survives the stdout-pipe race: a line
     // emitted before the pipe attached is otherwise lost, and on a hung load
@@ -186,6 +190,21 @@ export const test = base.extend({
     ])
     console.log(`[harness] main-process lifecycle (${ring ? ring.split('\n').length : 0} lines):\n${ring}`)
     if (load !== 'ok') {
+      // Proc-state at the timeout: busy JS, a blocked main thread and a
+      // missing renderer need different fixes. getAppMetrics gives pid/cpu;
+      // /proc gives state/wchan/stack; the tree below main finds the zygote.
+      const metrics = await Promise.race([
+        app.evaluate(({ app }) => app.getAppMetrics().map((m) => ({ pid: m.pid, type: m.type, cpu: m.cpu?.percentCPUUsage ?? null })))
+          .catch((e) => ({ error: String(e.message || e).split('\n')[0] })),
+        new Promise((resolve) => { const t = setTimeout(() => resolve({ error: 'timeout' }), 10_000); t.unref?.() }),
+      ])
+      if (Array.isArray(metrics)) {
+        const report = procReport({ metrics, mainPid: app.process().pid })
+        fs.writeFileSync(testInfo.outputPath('proc-state.json'), JSON.stringify(report, null, 2))
+        for (const line of formatProcReport(report)) console.log(line)
+      } else {
+        console.log(`[harness-proc] metrics unreadable: ${metrics.error}`)
+      }
       // Capture the state while the window is still open: on timeout the
       // teardown screenshot below fails with "target closed".
       await page.screenshot({ path: testInfo.outputPath('load-failure.png') })
