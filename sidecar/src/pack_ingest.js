@@ -336,20 +336,40 @@ function readSparseVectors(buf, count) {
 // Pure-JS read via hyparquet (no Python, no native deps). Supports the ZSTD
 // compression that build_pack.py uses for chunks.parquet.
 
+/**
+ * hyparquet's AsyncBuffer over a file on disk: slice() reads only the bytes
+ * asked for, so a multi-GB parquet never sits in memory whole.
+ */
+function fileAsyncBuffer(p) {
+  const { size } = fs.statSync(p)
+  return {
+    byteLength: size,
+    slice: async (start, end) => {
+      const from = Math.max(0, Number(start) || 0)
+      const to = Math.min(size, end == null ? size : Number(end))
+      if (to <= from) return new ArrayBuffer(0)
+      const buf = Buffer.allocUnsafe(to - from)
+      let got = 0
+      const fd = fs.openSync(p, 'r')
+      try {
+        while (got < buf.length) {
+          const n = fs.readSync(fd, buf, got, buf.length - got, from + got)
+          if (!n) break
+          got += n
+        }
+      } finally { fs.closeSync(fd) }
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + got)
+    },
+  }
+}
+
 async function readParquetRows(parquetPath) {
   // hyparquet ships ESM; load via dynamic import so this CommonJS module
   // can stay CommonJS (rest of supervisor + main expects require()).
   const { parquetReadObjects } = await import('hyparquet')
   const { compressors } = await import('hyparquet-compressors')
-  const buf = fs.readFileSync(parquetPath)
   // hyparquet expects an AsyncBuffer-shaped object: { byteLength, slice(start, end) }
-  const file = {
-    byteLength: buf.byteLength,
-    slice: async (start, end) => buf.subarray(start, end ?? buf.byteLength).buffer.slice(
-      buf.subarray(start, end ?? buf.byteLength).byteOffset,
-      buf.subarray(start, end ?? buf.byteLength).byteOffset + buf.subarray(start, end ?? buf.byteLength).byteLength
-    ),
-  }
+  const file = fileAsyncBuffer(parquetPath)
   const rows = await parquetReadObjects({ file, compressors })
   // hyparquet returns int64 columns as BigInt. JSON.stringify cannot serialize
   // BigInt, so an int64 chunk_id would crash the first Qdrant upsert — after
@@ -585,6 +605,7 @@ module.exports = {
   resolvePackSigningPublicKey,
   loadPinnedPublicKey,
   PINNED_PACK_SIGNING_PUBLIC_KEY_PEM,
+  fileAsyncBuffer,
 }
 
 // NOTE: This file is shared with the Electron App (desktop/electron/sidecars/
