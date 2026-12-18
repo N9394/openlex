@@ -647,14 +647,23 @@ function settings() {
     const s = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'))
     const n = parseInt(s.keepMonths, 10)
     return { keepMonths: n > 0 ? n : null }
-  } catch { return { keepMonths: null } }
+  } catch (err) {
+    // A missing file is the default; a damaged one is reported so the next
+    // save cannot silently replace it with the default (providers.json pattern).
+    if (err.code === 'ENOENT') return { keepMonths: null }
+    return { keepMonths: null, unreadable: err }
+  }
 }
 
 function setSettings({ keepMonths } = {}) {
+  const cur = settings()
+  if (cur.unreadable) throw new Error(`record.json cannot be read; fix it first (${cur.unreadable.message})`)
   const n = keepMonths === null || keepMonths === undefined || keepMonths === '' || keepMonths === 'all' ? null : parseInt(keepMonths, 10)
   if (n !== null && !(n >= 1 && n <= 600)) throw new Error('keep the record for 1 to 600 months, or "all" (the default)')
   fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true })
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify({ keepMonths: n }, null, 2))
+  const tmp = `${SETTINGS_PATH}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify({ keepMonths: n }, null, 2), { mode: 0o600 })
+  fs.renameSync(tmp, SETTINGS_PATH)
   return { keepMonths: n, applied: applyRetention() }
 }
 

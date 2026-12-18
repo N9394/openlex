@@ -38,12 +38,18 @@ const SEEN_MAX = 2000
 const UA = 'OpenLex monitor (+https://openlex.dev)'
 
 // ── storage ──────────────────────────────────────────────────────────────
+/** A missing file is the first run; a damaged one keeps the empty fallback for readers but carries `unreadable`, and store() refuses it (the providers.json pattern). */
 function load() {
-  try { return JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch { return { monitors: [] } }
+  try { return JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch (err) {
+    if (err.code === 'ENOENT') return { monitors: [] }
+    return { monitors: [], unreadable: err }
+  }
 }
 function store(db) {
+  if (db.unreadable) throw new Error(`monitors.json cannot be read; fix it first (${db.unreadable.message})`)
+  const { unreadable, ...body } = db
   fs.mkdirSync(path.dirname(STORE), { recursive: true })
-  fs.writeFileSync(STORE + '.tmp', JSON.stringify(db, null, 1))
+  fs.writeFileSync(STORE + '.tmp', JSON.stringify(body, null, 1))
   fs.renameSync(STORE + '.tmp', STORE)
 }
 const publicView = ({ seen, pageHash, pageText, ...m }) => ({ ...m, seenCount: (seen || []).length })
