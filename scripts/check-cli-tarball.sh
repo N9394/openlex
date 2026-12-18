@@ -82,4 +82,8 @@ done
 out=$(LEXVAULT_DATA_DIR="$TMP/data" HOME="$TMP/home" "$ROOT/openlex" help 2>&1) || { echo "$out" >&2; fail "./openlex help exited non-zero"; }
 echo "$out" | grep -qi 'openlex' || { echo "$out" >&2; fail "./openlex help printed no usage"; }
 echo "ok   ./openlex help runs"
+doc=$(LEXVAULT_DATA_DIR="$TMP/data" HOME="$TMP/home" "$ROOT/openlex" doctor --json 2>&1) || { echo "$doc" >&2; fail "./openlex doctor --json exited non-zero"; }
+echo "$doc" | grep -q '"supportCode"' || { echo "$doc" >&2; fail "./openlex doctor --json did not produce a report"; }
+echo "$doc" | grep -q '"topFailures"' || { echo "$doc" >&2; fail "./openlex doctor --json missing topFailures"; }
+echo "ok   ./openlex doctor --json runs"
 echo "PASS $TARBALL"

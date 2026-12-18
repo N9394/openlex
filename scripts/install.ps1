@@ -43,16 +43,20 @@
 # This file is plain ASCII on purpose: Windows PowerShell 5.1 reads a
 # downloaded script without a charset as Latin-1.
 
-param([switch]$App, [switch]$All)
+param([switch]$App, [switch]$All, [switch]$Silent, [switch]$NoPath, [string]$Proxy = '', [string]$FromDir = '', [string]$Version = '', [string]$Dir = '', [string]$BinDir = '')
 
 & {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'   # the progress bar makes downloads in 5.1 very slow
 
   $Repo = 'N9394/openlex'
-  $Version = "$env:OPENLEX_VERSION".Trim() -replace '^v', ''
-  $Prefix = if ($env:OPENLEX_HOME) { $env:OPENLEX_HOME } else { Join-Path $HOME '.openlex' }
-  $BinDir = if ($env:OPENLEX_BIN_DIR) { $env:OPENLEX_BIN_DIR } else { Join-Path $Prefix 'bin' }
+  $Version = if ($Version) { $Version.Trim() -replace '^v', '' } else { "$env:OPENLEX_VERSION".Trim() -replace '^v', '' }
+  $Prefix = if ($Dir) { $Dir } elseif ($env:OPENLEX_DIR) { $env:OPENLEX_DIR } elseif ($env:OPENLEX_HOME) { $env:OPENLEX_HOME } else { Join-Path $HOME '.openlex' }
+  $BinDir = if ($BinDir) { $BinDir } elseif ($env:OPENLEX_BIN_DIR) { $env:OPENLEX_BIN_DIR } else { Join-Path $Prefix 'bin' }
+  if (-not $Proxy) { $Proxy = "$env:OPENLEX_PROXY".Trim() }
+  if (-not $FromDir) { $FromDir = "$env:OPENLEX_FROM".Trim() }
+  if (-not $Silent -and $Yes -contains "$env:OPENLEX_SILENT".Trim().ToLowerInvariant()) { $Silent = $true }
+  if (-not $NoPath -and $Yes -contains "$env:OPENLEX_NO_MODIFY_PATH".Trim().ToLowerInvariant()) { $NoPath = $true }
   $OnWindows = ($PSVersionTable.PSEdition -ne 'Core') -or $IsWindows
   $Yes = @('1', 'true', 'yes')
   $WantCli = $true
@@ -63,6 +67,7 @@ param([switch]$App, [switch]$All)
   $AllowUnverified = $Yes -contains "$env:OPENLEX_ALLOW_UNVERIFIED".Trim().ToLowerInvariant()
 
   function Say([string]$Text, [string]$Color) {
+    if ($Silent) { return }
     if ($Color) { Write-Host $Text -ForegroundColor $Color } else { Write-Host $Text }
   }
   function Fail([string]$Text) { throw "openlex install: $Text" }
@@ -103,16 +108,34 @@ param([switch]$App, [switch]$All)
   # from before signed builds (0.2.2 and earlier).
   function Get-Verified([string]$File, [string]$NotFound) {
     $Path = Join-Path $Tmp $File
-    try { Invoke-WebRequest -UseBasicParsing -Uri "$Base/$File" -OutFile $Path } catch {
-      if ($NotFound) { Fail $NotFound } else { Fail "download failed: $Base/$File" }
+    $iwr = @{ UseBasicParsing = $true }
+    if ($Proxy) { $iwr.Proxy = $Proxy }
+    if ($FromDir) {
+      $src = Join-Path $FromDir $File
+      if (-not (Test-Path -LiteralPath $src)) { if ($NotFound) { Fail $NotFound } else { Fail "file not found in -FromDir: $src" } }
+      Copy-Item -LiteralPath $src -Destination $Path -Force
+    } else {
+      try { Invoke-WebRequest @iwr -Uri "$Base/$File" -OutFile $Path } catch {
+        if ($NotFound) { Fail $NotFound } else { Fail "download failed: $Base/$File" }
+      }
     }
     $Expected = ''
     try {
-      Invoke-WebRequest -UseBasicParsing -Uri "$Base/$File.sha256" -OutFile "$Path.sha256"
+      if ($FromDir -and (Test-Path -LiteralPath (Join-Path $FromDir "$File.sha256"))) {
+        Copy-Item -LiteralPath (Join-Path $FromDir "$File.sha256") -Destination "$Path.sha256" -Force
+      } else {
+        Invoke-WebRequest @iwr -Uri "$Base/$File.sha256" -OutFile "$Path.sha256"
+      }
       $Expected = ((Get-Content -LiteralPath "$Path.sha256" -Raw).Trim() -split '\s+')[0]
     } catch {
       $Sums = Join-Path $Tmp 'SHA256SUMS'
-      try { Invoke-WebRequest -UseBasicParsing -Uri "$Base/SHA256SUMS" -OutFile $Sums } catch { Fail "checksum download failed for $File" }
+      try {
+        if ($FromDir -and (Test-Path -LiteralPath (Join-Path $FromDir 'SHA256SUMS'))) {
+          Copy-Item -LiteralPath (Join-Path $FromDir 'SHA256SUMS') -Destination $Sums -Force
+        } else {
+          Invoke-WebRequest @iwr -Uri "$Base/SHA256SUMS" -OutFile $Sums
+        }
+      } catch { Fail "checksum not found for $File (fail-closed) - not installing" }
       foreach ($Line in (Get-Content -LiteralPath $Sums)) {
         $Parts = $Line.Trim() -split '\s+'
         if ($Parts.Count -ge 2 -and ($Parts[1] -replace '^\*', '') -eq $File) { $Expected = $Parts[0]; break }
@@ -218,12 +241,14 @@ param([switch]$App, [switch]$All)
         $UserPath = [string]$Key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         $Entries = @($UserPath -split ';' | Where-Object { $_ -ne '' })
         $Present = $Entries | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -eq $Full }
-        if (-not $Present) {
+        if (-not $Present -and -not $NoPath) {
           $Key.SetValue('Path', (($Entries + $Full) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
           # Tell Explorer (and terminals opened from now on) that the environment changed.
           [Environment]::SetEnvironmentVariable('OPENLEX_INSTALL_REFRESH', '1', 'User')
           [Environment]::SetEnvironmentVariable('OPENLEX_INSTALL_REFRESH', $null, 'User')
           Say "Added $Full to your user PATH."
+        } elseif (-not $Present -and $NoPath) {
+          Say "Skipping PATH change (-NoPath). Add $Full to PATH manually if needed." 'DarkGray'
         }
       } finally { $Key.Close() }
       if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -eq $Full })) { $env:Path = "$Full;$env:Path" }
