@@ -41,6 +41,47 @@ const DIR = path.join(DATA_DIR, 'batches')
 const ID_RE = /^batch_[a-f0-9]{12}$/
 const CONFIRM_TOKENS = 200000 // a cloud run above this asks first
 
+/** A short internal error-code token, or '' when the value is not one (turndump safeErrCode bounds). */
+function errToken(value) {
+  const t = String(value ?? '').trim()
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(t) ? t : ''
+}
+
+/**
+ * The persisted error label (item135): provider bodies and absolute paths
+ * ride in err.message, and file/job notes are saved in the batch file and
+ * served by get(), so they carry a label only — an HTTP status (from
+ * .status/.statusCode or an `HTTP n:` message prefix, the shape httpError
+ * builds) as `HTTP n`, a short code token (`ECONNREFUSED`,
+ * `POLICY_BLOCKED`) through, anything else `Error`. Never throws.
+ */
+function errLabel(value) {
+  if (!value) return ''
+  try {
+    if (typeof value === 'object') {
+      for (const cand of [value.status, value.statusCode]) {
+        const st = Number(cand)
+        if (cand != null && cand !== '' && Number.isFinite(st) && st >= 100 && st <= 599) return `HTTP ${Math.trunc(st)}`
+      }
+      if (typeof value.code === 'number' && Number.isFinite(value.code) && value.code >= 100 && value.code <= 599) return `HTTP ${Math.trunc(value.code)}`
+      const code = errToken(value.code) || errToken(value.name)
+      if (code && code !== 'Error') return code
+      return errLabel(value.message) || 'Error'
+    }
+    const text = String(value).trim()
+    if (!text) return 'Error'
+    const re = /\bHTTP[ _-]?(\d{3}):/gi
+    let m
+    while ((m = re.exec(text.slice(0, 200)))) {
+      const n = Number(m[1])
+      if (n >= 100 && n <= 599) return `HTTP ${n}`
+    }
+    return errToken(text) || 'Error'
+  } catch {
+    return 'Error'
+  }
+}
+
 // USD per million tokens [input, output] — documented list prices; an estimate only.
 const PRICES = [
   [/claude-opus-5-5/i, 4, 20], [/claude-opus-(5|4)/i, 5, 25], [/claude-sonnet-5/i, 2, 10], [/claude-sonnet-4/i, 3, 15], [/claude-haiku-4/i, 1, 5],
@@ -111,7 +152,7 @@ async function quickSize(file) {
         return { file, name: path.basename(file), bytes: st.size, chars: pages * 2500, pages, tokens: Math.ceil(pages * 2500 / 3.8), scanned: true }
       } catch { /* fall through */ }
     }
-    return { file, name: path.basename(file), bytes: st.size, unreadable: true, note: err.message }
+    return { file, name: path.basename(file), bytes: st.size, unreadable: true, note: errLabel(err) }
   }
 }
 
@@ -266,7 +307,7 @@ function run(id) {
             } catch (err) {
               const fresh = load(id)
               fresh.state = ac.signal.aborted ? 'stopped' : 'failed'
-              fresh.note = String(err.message).split('\n')[0].slice(0, 300)
+              fresh.note = errLabel(err)
               save(fresh)
             }
             break
@@ -293,9 +334,9 @@ function run(id) {
           const fresh = load(id)
           const f = fresh.files.find((x) => x.file === next.file)
           if (ac.signal.aborted) f.status = 'waiting'
-          else Object.assign(f, { status: 'failed', note: String(err.message).split('\n')[0].slice(0, 300) })
+          else Object.assign(f, { status: 'failed', note: errLabel(err) })
           // The data policy forbids the service: stop the whole run (every file would fail the same way).
-          if (err.code === 'POLICY_BLOCKED' || err.code === 'CHECK_NEEDED' || /data policy/i.test(err.message)) { fresh.state = 'stopped'; fresh.note = String(err.message).slice(0, 300); save(fresh); break }
+          if (err.code === 'POLICY_BLOCKED' || err.code === 'CHECK_NEEDED' || /data policy/i.test(err.message)) { fresh.state = 'stopped'; fresh.note = errLabel(err); save(fresh); break }
           save(fresh)
         }
       }

@@ -104,6 +104,47 @@ function runtime() {
 }
 
 // ── status ────────────────────────────────────────────────────────────────
+/** A short internal error-code token, or '' when the value is not one (turndump safeErrCode bounds). */
+function errToken(value) {
+  const t = String(value ?? '').trim()
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(t) ? t : ''
+}
+
+/**
+ * The persisted error label (item135): provider bodies and absolute paths
+ * ride in err.message, and lastRun.error / status().error are served by
+ * the settings surface, so they carry a label only — an HTTP status (from
+ * .status/.statusCode or an `HTTP n:` message prefix, the shape httpError
+ * builds) as `HTTP n`, a short code token (`ONNX_UNAVAILABLE`) through,
+ * anything else `Error`. Never throws. Thrown errors are unchanged.
+ */
+function errLabel(value) {
+  if (!value) return ''
+  try {
+    if (typeof value === 'object') {
+      for (const cand of [value.status, value.statusCode]) {
+        const st = Number(cand)
+        if (cand != null && cand !== '' && Number.isFinite(st) && st >= 100 && st <= 599) return `HTTP ${Math.trunc(st)}`
+      }
+      if (typeof value.code === 'number' && Number.isFinite(value.code) && value.code >= 100 && value.code <= 599) return `HTTP ${Math.trunc(value.code)}`
+      const code = errToken(value.code) || errToken(value.name)
+      if (code && code !== 'Error') return code
+      return errLabel(value.message) || 'Error'
+    }
+    const text = String(value).trim()
+    if (!text) return 'Error'
+    const re = /\bHTTP[ _-]?(\d{3}):/gi
+    let m
+    while ((m = re.exec(text.slice(0, 200)))) {
+      const n = Number(m[1])
+      if (n >= 100 && n <= 599) return `HTTP ${n}`
+    }
+    return errToken(text) || 'Error'
+  } catch {
+    return 'Error'
+  }
+}
+
 let test = null // _setTestBackend
 let loaded = null // { session, ort, encode, cfg }
 let loading = null
@@ -150,7 +191,7 @@ function status() {
   const isIn = installed()
   const bytes = m.files.reduce((n, f) => n + f.bytes, 0)
   let cfg = null
-  if (isIn) { try { cfg = test ? test.config : readConfig() } catch (err) { lastError = err.message } }
+  if (isIn) { try { cfg = test ? test.config : readConfig() } catch (err) { lastError = errLabel(err) } }
   const state = job ? 'downloading' : isIn ? 'installed' : m.files.length ? 'available' : 'not-yet-available'
   return {
     id: m.id, name: m.name, label: m.label, version: cfg?.version || m.version, base: m.base, license: m.license, source: m.source,
@@ -205,7 +246,7 @@ async function install({ onProgress } = {}) {
     }
     readConfig() // a release with a broken head config is not "installed"
   })()
-  try { await job.promise } catch (err) { lastError = err.message; throw err } finally { job = null }
+  try { await job.promise } catch (err) { lastError = errLabel(err); throw err } finally { job = null }
   return status()
 }
 
@@ -290,7 +331,7 @@ async function systemOne(opts = {}) {
     lastRun = { ok: true, at: new Date().toISOString(), ms: Date.now() - t0 }
     return r
   } catch (err) {
-    lastRun = { ok: false, at: new Date().toISOString(), error: String(err.message || err).slice(0, 200) }
+    lastRun = { ok: false, at: new Date().toISOString(), error: errLabel(err) }
     throw err
   }
 }

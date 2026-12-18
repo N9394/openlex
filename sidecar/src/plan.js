@@ -36,6 +36,47 @@ const PLAN_DIR = path.join(DATA_DIR, 'plans')
 const KINDS = ['review', 'chronology', 'grid', 'translate', 'compare', 'research', 'skill', 'checkpoint']
 const MAX_STEPS = 12
 
+/** A short internal error-code token, or '' when the value is not one (turndump safeErrCode bounds). */
+function errToken(value) {
+  const t = String(value ?? '').trim()
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(t) ? t : ''
+}
+
+/**
+ * The persisted error label (item135): provider bodies and absolute paths
+ * ride in err.message, and a step's error is saved in the plan file,
+ * written into the report and emitted on onProgress, so it carries a
+ * label only — an HTTP status (from .status/.statusCode or an `HTTP n:`
+ * message prefix, the shape httpError builds) as `HTTP n`, a short code
+ * token (`ECONNREFUSED`) through, anything else `Error`. Never throws.
+ */
+function errLabel(value) {
+  if (!value) return ''
+  try {
+    if (typeof value === 'object') {
+      for (const cand of [value.status, value.statusCode]) {
+        const st = Number(cand)
+        if (cand != null && cand !== '' && Number.isFinite(st) && st >= 100 && st <= 599) return `HTTP ${Math.trunc(st)}`
+      }
+      if (typeof value.code === 'number' && Number.isFinite(value.code) && value.code >= 100 && value.code <= 599) return `HTTP ${Math.trunc(value.code)}`
+      const code = errToken(value.code) || errToken(value.name)
+      if (code && code !== 'Error') return code
+      return errLabel(value.message) || 'Error'
+    }
+    const text = String(value).trim()
+    if (!text) return 'Error'
+    const re = /\bHTTP[ _-]?(\d{3}):/gi
+    let m
+    while ((m = re.exec(text.slice(0, 200)))) {
+      const n = Number(m[1])
+      if (n >= 100 && n <= 599) return `HTTP ${n}`
+    }
+    return errToken(text) || 'Error'
+  } catch {
+    return 'Error'
+  }
+}
+
 // ── storage ──────────────────────────────────────────────────────────────
 const file = (id) => path.join(PLAN_DIR, `${String(id).replace(/[^\w-]/g, '')}.json`)
 function save(plan) {
@@ -253,7 +294,7 @@ async function run(id, { signal, onProgress } = {}) {
       save(plan)
       running.set(s.id, runStep(plan, s, { signal, onProgress }).then(
         (r) => { Object.assign(s, { status: 'done', result: r, finishedAt: new Date().toISOString() }); onProgress?.({ step: s.id, status: 'done', summary: r.summary, files: r.files }) },
-        (err) => { Object.assign(s, { status: 'failed', error: String(err.message || err).slice(0, 300), finishedAt: new Date().toISOString() }); onProgress?.({ step: s.id, status: 'failed', error: s.error }) },
+        (err) => { Object.assign(s, { status: 'failed', error: errLabel(err), finishedAt: new Date().toISOString() }); onProgress?.({ step: s.id, status: 'failed', error: s.error }) },
       ).finally(() => { running.delete(s.id); save(plan) }))
     }
     if (!running.size) {

@@ -37,6 +37,47 @@ const TYPES = ['text', 'yesno', 'choice', 'date', 'number']
 const REFERENCE_CHARS = 4000
 const MAX_COLUMNS = 40
 
+/** A short internal error-code token, or '' when the value is not one (turndump safeErrCode bounds). */
+function errToken(value) {
+  const t = String(value ?? '').trim()
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(t) ? t : ''
+}
+
+/**
+ * The persisted error label (item135): provider bodies and absolute paths
+ * ride in err.message, and a cell's error is saved in the grid file and
+ * served by get()/exports, so it carries a label only — an HTTP status
+ * (from .status/.statusCode or an `HTTP n:` message prefix, the shape
+ * httpError builds) as `HTTP n`, a short code token (`ECONNREFUSED`)
+ * through, anything else `Error`. Never throws.
+ */
+function errLabel(value) {
+  if (!value) return ''
+  try {
+    if (typeof value === 'object') {
+      for (const cand of [value.status, value.statusCode]) {
+        const st = Number(cand)
+        if (cand != null && cand !== '' && Number.isFinite(st) && st >= 100 && st <= 599) return `HTTP ${Math.trunc(st)}`
+      }
+      if (typeof value.code === 'number' && Number.isFinite(value.code) && value.code >= 100 && value.code <= 599) return `HTTP ${Math.trunc(value.code)}`
+      const code = errToken(value.code) || errToken(value.name)
+      if (code && code !== 'Error') return code
+      return errLabel(value.message) || 'Error'
+    }
+    const text = String(value).trim()
+    if (!text) return 'Error'
+    const re = /\bHTTP[ _-]?(\d{3}):/gi
+    let m
+    while ((m = re.exec(text.slice(0, 200)))) {
+      const n = Number(m[1])
+      if (n >= 100 && n <= 599) return `HTTP ${n}`
+    }
+    return errToken(text) || 'Error'
+  } catch {
+    return 'Error'
+  }
+}
+
 // ── storage ──────────────────────────────────────────────────────────────
 const file = (id) => path.join(GRID_DIR, `${String(id).replace(/[^\w-]/g, '')}.json`)
 
@@ -279,7 +320,7 @@ async function run(id, { documents, columns, force = false, onProgress, signal }
     const name = nameOf(grid, doc)
     let text
     try { text = String(await wf.readDoc(doc)) } catch (err) {
-      stats.errors.push(`${name}: ${err.message}`)
+      stats.errors.push(`${name}: ${errLabel(err)}`)
       return
     }
     const ps = wf.parts(text)
@@ -299,7 +340,7 @@ async function run(id, { documents, columns, force = false, onProgress, signal }
           try {
             items = await wf.askJson(await cellPrompt(open, name, part, pi, ps.length, upstream, refCache, retry), 400 + 250 * open.length)
           } catch (err) {
-            for (const c of open) if (!found.has(c.id)) found.set(c.id, { value: '', quote: '', location: '', status: 'error', error: String(err.message).slice(0, 200) })
+            for (const c of open) if (!found.has(c.id)) found.set(c.id, { value: '', quote: '', location: '', status: 'error', error: errLabel(err) })
             continue
           }
           for (const it of Array.isArray(items) ? items : []) {

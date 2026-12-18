@@ -132,8 +132,10 @@ test('page monitor: the first check is the baseline, a change alerts with the ne
   assert.strictEqual(r.alerts.length, 1)
   assert.match(r.alerts[0].text, /EUR 150 from 1 January 2027/)
   // Private addresses are refused by the web guard, even for a page monitor.
+  // Item135: the persisted/served lastError is a label only — the guard's
+  // message (which names the address) no longer lands in monitors.json.
   const bad = mon.create({ title: 'internal', source: { type: 'page', url: 'http://192.168.1.10/' } })
-  assert.match((await mon.check(bad.id)).error, /private network/)
+  assert.strictEqual((await mon.check(bad.id)).error, 'Error')
 })
 
 test('due checks respect the interval; alerts can be read and filed into the matter', async () => {

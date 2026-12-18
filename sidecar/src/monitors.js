@@ -37,6 +37,47 @@ const MIN_HOURS = 1
 const SEEN_MAX = 2000
 const UA = 'OpenLex monitor (+https://openlex.dev)'
 
+/** A short internal error-code token, or '' when the value is not one (turndump safeErrCode bounds). */
+function errToken(value) {
+  const t = String(value ?? '').trim()
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(t) ? t : ''
+}
+
+/**
+ * The persisted error label (item135): provider bodies and absolute paths
+ * ride in err.message, and lastError is stored in monitors.json and served
+ * by list(), so it carries a label only — an HTTP status (from
+ * .status/.statusCode or an `HTTP n:` message prefix, the shape httpError
+ * builds) as `HTTP n`, a short code token (`ECONNREFUSED`) through,
+ * anything else `Error`. Never throws.
+ */
+function errLabel(value) {
+  if (!value) return ''
+  try {
+    if (typeof value === 'object') {
+      for (const cand of [value.status, value.statusCode]) {
+        const st = Number(cand)
+        if (cand != null && cand !== '' && Number.isFinite(st) && st >= 100 && st <= 599) return `HTTP ${Math.trunc(st)}`
+      }
+      if (typeof value.code === 'number' && Number.isFinite(value.code) && value.code >= 100 && value.code <= 599) return `HTTP ${Math.trunc(value.code)}`
+      const code = errToken(value.code) || errToken(value.name)
+      if (code && code !== 'Error') return code
+      return errLabel(value.message) || 'Error'
+    }
+    const text = String(value).trim()
+    if (!text) return 'Error'
+    const re = /\bHTTP[ _-]?(\d{3}):/gi
+    let m
+    while ((m = re.exec(text.slice(0, 200)))) {
+      const n = Number(m[1])
+      if (n >= 100 && n <= 599) return `HTTP ${n}`
+    }
+    return errToken(text) || 'Error'
+  } catch {
+    return 'Error'
+  }
+}
+
 // ── storage ──────────────────────────────────────────────────────────────
 function load() {
   try { return JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch { return { monitors: [] } }
@@ -255,7 +296,7 @@ async function check(id) {
       if (alerts.length) { try { require('./hub').publish('monitor-alert', { monitorId: m.id, count: alerts.length, title: m.title }, 'engine') } catch { /* hub optional */ } }
       return { alerts, checked: items.length }
     } catch (err) {
-      m.lastError = String(err.message || err).slice(0, 300)
+      m.lastError = errLabel(err)
       store(db)
       return { alerts: [], checked: 0, error: m.lastError }
     }
