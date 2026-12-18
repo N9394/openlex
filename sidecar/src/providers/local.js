@@ -15,6 +15,15 @@ const activeCtx = () => effectiveAgent().CTX_BUDGET_TOKENS
 
 const url = new URL(LLM_BASE)
 
+function httpError(prefix, res, bodyText) {
+  const err = new Error(`${prefix} (HTTP ${res.statusCode})`)
+  err.status = res.statusCode
+  err.statusCode = res.statusCode
+  // Body intentionally not attached raw (may contain upstream content/canary).
+  err.body = ''
+  return err
+}
+
 function request(method, pathname, body, timeoutMs = 120000, opts = {}) {
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null
@@ -38,7 +47,7 @@ function request(method, pathname, body, timeoutMs = 120000, opts = {}) {
           if (res.statusCode >= 200 && res.statusCode < 300) {
             try { resolve(JSON.parse(text)) } catch { resolve({ content: text }) }
           } else {
-            reject(new Error(`llama.cpp ${pathname} → HTTP ${res.statusCode}: ${text.slice(0, 200)}`))
+            reject(httpError('llama.cpp request failed', res, text))
           }
         })
       }
@@ -230,7 +239,7 @@ async function chatWithReasoning(messages, opts = {}) {
         const chunks = []
         res.on('data', (c) => chunks.push(c))
         res.on('end', () => {
-          reject(new Error(`HTTP ${res.statusCode} POST ${chatPath}: ${Buffer.concat(chunks).toString('utf8').slice(0, 200)}`))
+          reject(httpError('llama.cpp chat failed', res, Buffer.concat(chunks).toString('utf8')))
         })
         res.resume()
       }
@@ -319,7 +328,7 @@ async function* chatStream(messages, opts = {}) {
         const chunks = []
         res.on('data', (c) => chunks.push(c))
         res.on('end', () => {
-          reject(new Error(`HTTP ${res.statusCode} POST ${chatPath}: ${Buffer.concat(chunks).toString('utf8').slice(0, 200)}`))
+          reject(httpError('llama.cpp chat failed', res, Buffer.concat(chunks).toString('utf8')))
         })
         res.resume()
       }
