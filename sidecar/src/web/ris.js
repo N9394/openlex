@@ -91,6 +91,9 @@ class RisClosed extends Error {
 
 /** fetch() for RIS: inside the window, one at a time, two seconds apart. */
 async function risFetch(url, { accept = 'application/json' } = {}) {
+  const guard = require('./guard')
+  const blocked = guard.checkWeb('data.bka.gv.at', 'ris.fetch') || await guard.webHook('data.bka.gv.at', 'ris.fetch')
+  if (blocked) throw new Error(blocked)
   if (!liveAllowed()) throw new RisClosed(`${WINDOW_TEXT} (Vienna time; also on Austrian public holidays)`)
   return serial(async () => {
     const res = await fetch(url, { headers: { Accept: accept, 'User-Agent': UA }, signal: AbortSignal.timeout(30000) })
