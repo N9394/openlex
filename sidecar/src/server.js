@@ -617,6 +617,10 @@ async function handle(req, res) {
     }
     // The second pass on answers: on by default, the lawyer's switch, the firm's lock (judge.js).
     if (p === '/api/config/judge') {
+      // Writes need the hub token or a pane; reads stay open to local
+      // programs, like every other pure-read GET (server.js top gate).
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (req.method === 'POST' && !pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const judge = require('./judge')
       require('./workspace').setBase(require('./agent-config').load().workspace)
       if (req.method === 'GET') return sendJson(res, 200, judge.settings())
