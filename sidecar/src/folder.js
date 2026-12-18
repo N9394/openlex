@@ -47,7 +47,7 @@ const TEXT_EXT = new Set(['.txt', '.md', '.csv', '.tsv', '.json', '.xml', '.html
 const SKIP_DIRS = new Set(['node_modules', '__pycache__', '$RECYCLE.BIN', 'System Volume Information'])
 
 /** macOS and Windows compare file names without case. */
-const caseInsensitive = () => (process.env.OPENLEX_CASE_SENSITIVE === '1' ? false : process.platform === 'darwin' || process.platform === 'win32')
+const caseInsensitive = (platform = process.platform, env = process.env) => (env.OPENLEX_CASE_SENSITIVE === '1' ? false : platform === 'darwin' || platform === 'win32')
 const norm = (p) => (caseInsensitive() ? p.toLowerCase() : p)
 function within(p, root) {
   const a = norm(p)
@@ -91,13 +91,13 @@ function dataDir() { try { return require('./config').DATA_DIR } catch { return 
 function wsBase() { return require('./workspace').base() }
 
 /** Folders of the operating system: never a working folder, never touched below one. */
-function systemDirs() {
-  if (process.platform === 'win32') {
-    const sys = process.env.SystemRoot || 'C:\\Windows'
-    return [sys, process.env.ProgramFiles || 'C:\\Program Files', process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', process.env.ProgramData || 'C:\\ProgramData', path.join(home(), 'AppData')]
+function systemDirs(platform = process.platform, env = process.env, homeDir = home()) {
+  if (platform === 'win32') {
+    const sys = env.SystemRoot || 'C:\\Windows'
+    return [sys, env.ProgramFiles || 'C:\\Program Files', env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', env.ProgramData || 'C:\\ProgramData', path.join(homeDir, 'AppData')]
   }
   const common = ['/bin', '/sbin', '/usr', '/etc', '/dev', '/opt', '/boot', '/proc', '/sys', '/lib', '/lib64', '/root', '/snap']
-  if (process.platform === 'darwin') return [...common, '/System', '/Library', '/private', '/var', '/cores', '/Applications', path.join(home(), 'Library')]
+  if (platform === 'darwin') return [...common, '/System', '/Library', '/private', '/var', '/cores', '/Applications', path.join(homeDir, 'Library')]
   return [...common, '/var', '/run', '/srv']
 }
 
@@ -339,5 +339,5 @@ function rename(from, to) {
 
 module.exports = {
   check, run, current, locate, tryLocate, read, list, search, documents, write, remove, rename, tilde, within, expandHome, realOf,
-  FolderError, LIST_MAX, VISIT_MAX, DOC_EXT,
+  FolderError, LIST_MAX, VISIT_MAX, DOC_EXT, systemDirs, caseInsensitive,
 }

@@ -71,10 +71,15 @@ function licenseBase() {
   return `${u.protocol}//${u.host}`
 }
 
-function platformKey() {
-  if (process.platform === 'win32') return 'win'
-  if (process.platform === 'darwin') return 'mac'
+function platformKey(platform = process.platform) {
+  if (platform === 'win32') return 'win'
+  if (platform === 'darwin') return 'mac'
   return 'linux' // unsupported for the plugin — manifest lookup will 400
+}
+
+/** The tar to extract a zip with: the system bsdtar on Windows, /usr/bin/tar elsewhere. */
+function tarPath(platform = process.platform, env = process.env) {
+  return platform === 'win32' ? path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar'
 }
 
 function compareVersion(a, b) {
@@ -249,7 +254,7 @@ function requireNoLinkTarEntries(verboseListing) {
 async function extractZip(zipPath, destDir) {
   // Windows: the system's bsdtar by full path. A GNU tar from Git for Windows
   // earlier on PATH cannot read zip files and takes "C:" for a remote host.
-  const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar'
+  const tar = tarPath()
   fs.mkdirSync(destDir, { recursive: true })
   // Fail-closed: list first and refuse any entry that escapes destDir (zip-slip).
   let listing = ''
@@ -513,4 +518,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries }
+module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries, platformKey, tarPath }
