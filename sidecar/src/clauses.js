@@ -54,7 +54,31 @@ let cache = null
 
 function load() {
   if (cache) return cache
-  try { cache = JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch { cache = { files: {} } }
+  let raw
+  try {
+    raw = fs.readFileSync(STORE, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') { cache = { files: {} }; return cache }
+    throw err
+  }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (err) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${STORE}.corrupt-${ts}`
+    try { fs.copyFileSync(STORE, backup) } catch { /* best effort */ }
+    const e = new Error(`clauses store is corrupt: ${path.basename(STORE)} (${String(err && err.message || err).slice(0, 120)})`)
+    e.code = 'CLAUSES_CORRUPT'
+    throw e
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${STORE}.corrupt-${ts}`
+    try { fs.copyFileSync(STORE, backup) } catch { /* best effort */ }
+    const e = new Error(`clauses store is corrupt: ${path.basename(STORE)} (not an object)`)
+    e.code = 'CLAUSES_CORRUPT'
+    throw e
+  }
+  cache = parsed
   if (!cache.files) cache.files = {}
   return cache
 }
