@@ -41,6 +41,7 @@ const ANALYSIS_JSON = {
 export const fakeAnswer = (prompt) => {
   if (/Reply with JSON only, one object/.test(prompt)) return JSON.stringify(ANALYSIS_JSON)
   if (/Reply with JSON only: \[/.test(prompt)) return '[]'
+  if (process.env.E2E_VERBOSE) console.error('[fake] unmatched prompt:', prompt.slice(-500).replace(/\n/g, ' | '))
   return '**Short answer:** the fixture has a two-year term, governed by Austrian law.'
 }
 
@@ -110,8 +111,15 @@ export const test = base.extend({
       page.on('console', (m) => console.log(`[renderer:${m.type()}] ${m.text()}`))
       page.on('pageerror', (e) => console.log(`[renderer:error] ${e.message}`))
     }
-    await app.context().tracing.start({ screenshots: true, snapshots: true })
-    console.log('[harness] tracing started')
+    // Bounded: a stage that hangs on a runner must be named, not swallow the
+    // whole 120 s test timeout.
+    const bounded = async (name, p, ms = 30000) => {
+      const r = await Promise.race([p, new Promise((resolve) => setTimeout(() => resolve(`hung > ${ms} ms`), ms).unref())])
+      console.log(`[harness] ${name}: ${r === 'hung' || String(r).startsWith('hung') ? r : 'ok'}`)
+      return r
+    }
+    await bounded('page load', page.waitForLoadState('domcontentloaded').catch((e) => e.message), 60000)
+    await bounded('tracing.start', app.context().tracing.start({ screenshots: true, snapshots: true }).then(() => 'ok'))
 
     await use({ app, page })
 
