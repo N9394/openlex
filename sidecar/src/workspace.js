@@ -55,11 +55,25 @@ function realPathOf(p) {
 
 const inside = (p, root) => p === root || p.startsWith(root + path.sep)
 
+function denyPath(reason) {
+  const e = new Error(reason)
+  e.code = 'PATH_DENIED'
+  return e
+}
+
+function assertSafePathInput(parts) {
+  for (const x of parts) {
+    const s = String(x ?? '')
+    if (s.includes('\0')) throw denyPath('path contains a null byte — denied')
+  }
+}
+
 /** Resolve a workspace-relative or absolute path, enforcing containment (lexically and after resolving symlinks). */
 function resolve(...parts) {
+  assertSafePathInput(parts)
   const p = path.resolve(baseDir, ...parts.map((x) => String(x || '')))
   if (!inside(p, baseDir) || !inside(realPathOf(p), realBase())) {
-    throw new Error('path outside the OpenLex workspace — denied')
+    throw denyPath('path outside the OpenLex workspace — denied')
   }
   return p
 }
