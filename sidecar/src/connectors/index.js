@@ -56,6 +56,17 @@
  */
 
 const policy = require('../policy')
+
+/** Label-only audit error: validated HTTP status / short-token code / token name, never err.message — adapter detail text stays out of the audit log (item129; bounds mirror turndump.js safeErrCode). */
+const errLabel = (err) => {
+  try {
+    if (err && Number.isFinite(err.status) && err.status >= 100 && err.status <= 599) return `HTTP ${Math.trunc(err.status)}`
+    for (const v of [err && err.code, err && err.name]) {
+      if (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(v.trim())) return v.trim()
+    }
+  } catch { /* odd throws fall through to the constant */ }
+  return 'Error'
+}
 const { SourceError } = require('./http')
 const localdata = require('./localdata')
 
@@ -280,7 +291,7 @@ async function run(c, fn) {
     policy.audit({ provider: `source:${c.id}`, model: 'connector', matter, call: 'law_source', decision: 'allowed', ok: true, ms: Date.now() - t0, results: Array.isArray(r) ? r.length : 1 })
     return r
   } catch (err) {
-    policy.audit({ provider: `source:${c.id}`, model: 'connector', matter, call: 'law_source', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
+    policy.audit({ provider: `source:${c.id}`, model: 'connector', matter, call: 'law_source', decision: 'allowed', ok: false, ms: Date.now() - t0, error: errLabel(err) })
     throw err
   }
 }

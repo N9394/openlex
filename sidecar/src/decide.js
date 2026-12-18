@@ -31,6 +31,17 @@ const path = require('path')
 const net = require('net')
 const { DATA_DIR } = require('./config')
 const policy = require('./policy')
+
+/** Label-only audit error: validated HTTP status / short-token code / token name, never err.message — the audit log is metadata only (item129; bounds mirror turndump.js safeErrCode). */
+const errLabel = (err) => {
+  try {
+    if (err && Number.isFinite(err.status) && err.status >= 100 && err.status <= 599) return `HTTP ${Math.trunc(err.status)}`
+    for (const v of [err && err.code, err && err.name]) {
+      if (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(v.trim())) return v.trim()
+    }
+  } catch { /* odd throws fall through to the constant */ }
+  return 'Error'
+}
 const secrets = require('./secrets')
 
 const CONFIG_PATH = path.join(DATA_DIR, 'decide.json')
@@ -178,14 +189,14 @@ async function systemOne({ state, questions, signal, task = null, use = null } =
       signal: ac.signal,
     })
     const text = await r.text()
-    if (!r.ok) throw new Error(`decision model HTTP ${r.status}: ${text.slice(0, 200)}`)
+    if (!r.ok) { const e = new Error(`decision model HTTP ${r.status}: ${text.slice(0, 200)}`); e.status = r.status; throw e }
     const json = JSON.parse(text)
     if (!json.answers || typeof json.answers !== 'object') throw new Error('decision model returned no answers')
     policy.audit({ provider: 'decide', model: cfg.model, host: p.host, ...(p.region ? { region: p.region } : {}), matter, call: 'systemone', decision: 'allowed', ok: true, ms: Date.now() - t0, inChars: body.length, questions: Object.keys(qs).length })
     return { answers: json.answers, model: json.model || cfg.model, ...(json.latency_ms !== undefined ? { latency_ms: json.latency_ms } : {}) }
   } catch (err) {
     const msg = err.name === 'AbortError' ? 'decision model timed out or was cancelled' : err.message
-    policy.audit({ provider: 'decide', model: cfg.model, host: p.host, matter, call: 'systemone', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(msg).slice(0, 200) })
+    policy.audit({ provider: 'decide', model: cfg.model, host: p.host, matter, call: 'systemone', decision: 'allowed', ok: false, ms: Date.now() - t0, error: errLabel(err) })
     throw new Error(msg)
   } finally {
     clearTimeout(timer)
@@ -205,7 +216,7 @@ async function gowaCall({ state, qs, signal, task, matter }) {
     policy.audit({ provider: 'decide', model: r.model, host: 'this computer', local: true, matter, call: 'systemone', decision: 'allowed', ok: true, ms: Date.now() - t0, questions: Object.keys(qs).length, ...(task ? { task } : {}) })
     return r
   } catch (err) {
-    policy.audit({ provider: 'decide', model: 'gowa-small', host: 'this computer', local: true, matter, call: 'systemone', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
+    policy.audit({ provider: 'decide', model: 'gowa-small', host: 'this computer', local: true, matter, call: 'systemone', decision: 'allowed', ok: false, ms: Date.now() - t0, error: errLabel(err) })
     throw err
   }
 }

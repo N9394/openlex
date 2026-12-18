@@ -23,6 +23,17 @@ const { spawn } = require('child_process')
 const { DATA_DIR } = require('../config')
 const policy = require('../policy')
 
+/** Label-only error form for audit + returned tool output: validated HTTP status / short-token code / token name, never err.message — server error text must not reach the model or the audit record (item129; bounds mirror turndump.js safeErrCode). */
+const errLabel = (err) => {
+  try {
+    if (err && Number.isFinite(err.status) && err.status >= 100 && err.status <= 599) return `HTTP ${Math.trunc(err.status)}`
+    for (const v of [err && err.code, err && err.name]) {
+      if (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(v.trim())) return v.trim()
+    }
+  } catch { /* odd throws fall through to the constant */ }
+  return 'Error'
+}
+
 const CONFIG_PATH = path.join(DATA_DIR, 'mcp-servers.json')
 const PROTOCOL_VERSION = '2025-06-18'
 const CALL_TIMEOUT_MS = 60000
@@ -207,8 +218,8 @@ async function callTool(qualified, args) {
     const out = text.length > MAX_RESULT_CHARS ? text.slice(0, MAX_RESULT_CHARS) + '\n…[truncated]' : text
     return { output: r.isError ? `MCP TOOL ERROR: ${out}` : out }
   } catch (err) {
-    policy.audit({ provider: descriptor.id, model: t.name, matter, call: 'mcp', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
-    return { output: `MCP ERROR (${t.server}): ${err.message}` }
+    policy.audit({ provider: descriptor.id, model: t.name, matter, call: 'mcp', decision: 'allowed', ok: false, ms: Date.now() - t0, error: errLabel(err) })
+    return { output: `MCP ERROR (${t.server}): ${errLabel(err)}` }
   }
 }
 
