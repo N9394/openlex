@@ -22,6 +22,28 @@ for (const fmt of ['csv', 'xml', 'json', 'md', 'dat', 'ics']) {
   ok(!!out && out.ext === fmt, `${fmt} export produced (content ${typeof out.content})`)
 }
 
+// XML must carry docId and deadlines (additive; no silent data loss).
+{
+  const xml = exportFile(model, 'xml').content
+  ok(xml.includes('docId="'), 'xml contains docId attribute')
+  ok(xml.includes('<deadlines>') && xml.includes('</deadlines>'), 'xml contains deadlines block')
+  ok(xml.includes('<deadline>'), 'xml contains deadline entries')
+  ok(xml.includes('<duration>30 days</duration>'), 'xml contains duration deadline')
+  ok(xml.includes('<date>2026-09-15</date>'), 'xml contains date deadline')
+  ok(xml.includes('<section>'), 'xml deadline carries section')
+}
+
+// XML deadline field parity vs JSON model (every JSON deadline field present in XML).
+{
+  const json = JSON.parse(exportFile(model, 'json').content)
+  const xml = exportFile(model, 'xml').content
+  const deadlineFields = [...new Set(json.deadlines.flatMap((d) => Object.keys(d)))].sort()
+  ok(deadlineFields.length > 0, 'model has deadline fields to compare')
+  for (const f of deadlineFields) ok(xml.includes(`<${f}>`) && xml.includes(`</${f}>`), `xml deadline parity: field ${f}`)
+  // docId parity (JSON top-level field present as XML attribute)
+  ok(xml.includes(`docId="${json.docId}"`), 'xml docId attribute matches JSON docId')
+}
+
 // PDF: buffer + magic + trailer + non-trivial size
 const pdf = exportFile(model, 'pdf')
 ok(Buffer.isBuffer(pdf && pdf.content), 'pdf content is a Buffer')

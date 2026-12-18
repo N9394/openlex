@@ -92,7 +92,9 @@ function toXML(model) {
     `  <document><section>${escXml(c.section)}</section><heading>${escXml(c.heading)}</heading><chars>${c.chars}</chars></document>`).join('\n')
   const ob = model.obligations.map((o) =>
     `  <obligation><section>${o.section}</section><party>${escXml(o.subject)}</party><type>${escXml(o.type)}</type><clause>${escXml(o.clause)}</clause></obligation>`).join('\n')
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<lexvault_export matter="${escXml(model.matter)}" generated="${escXml(model.generatedAt)}">\n<inventory>\n${rows}\n</inventory>\n<obligations>\n${ob}\n</obligations>\n</lexvault_export>\n`
+  const dl = (model.deadlines || []).map((d) =>
+    `  <deadline><section>${escXml(d.section)}</section><date>${escXml(d.date || '')}</date><duration>${escXml(d.duration || '')}</duration><text>${escXml(d.text)}</text></deadline>`).join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<lexvault_export matter="${escXml(model.matter)}" docId="${escXml(model.docId)}" generated="${escXml(model.generatedAt)}">\n<inventory>\n${rows}\n</inventory>\n<obligations>\n${ob}\n</obligations>\n<deadlines>\n${dl}\n</deadlines>\n</lexvault_export>\n`
 }
 
 function toDAT(model) {
