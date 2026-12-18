@@ -43,6 +43,11 @@
  *   openlex plan "goal" --matter ID | plan list | plan show ID | plan run ID (approves) | plan decide ID STEP continue|stop [--note text]
  *   openlex serve                      run the engine in the foreground
  *
+ * Flags the CLI parses itself, in any order: --json (raw events/results) ·
+ * --allow TOOL[,PATTERN…] · --yes · --save [NAME] · --force · --clear · --local ·
+ * --no-rate · --no-browser · --off · --privileged · --redact · --remove · --summary ·
+ * --left · --verify · --law · --history · --ascii · --folder DIR | --no-folder · --lang de|en
+ *
  * Finds the engine via ~/.lexvault/run/sidecar.json (url + its localhost
  * certificate); --json prints raw events/results for scripting.
  *
@@ -938,4 +943,4 @@ if (require.main === module) {
   main().catch((err) => { console.error(`openlex: ${/^usage:/.test(err.message) ? err.message : friendly(err)}`); process.exitCode = 1 })
 }
 
-module.exports = { startTui, tuiMissingMessage, cliModule }
+module.exports = { startTui, tuiMissingMessage, cliModule, parseArgs, USAGE }

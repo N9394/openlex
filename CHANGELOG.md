@@ -13,6 +13,7 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 
 
 ### Changed
+- **`openlex --help` now lists the flags the CLI parses itself.** `--json` (accepted by `ask` and `permissions`), `--allow`, `--yes`, `--save`, `--force`, `--clear`, `--local`, `--no-rate`, `--no-browser`, `--off`, `--privileged`, `--redact`, `--remove`, `--summary`, `--left`, `--verify`, `--law`, `--history`, `--ascii`, `--folder/--no-folder` and `--lang` were only on individual command lines (or nowhere), so they could not be found from the help. A test now fails when a parsed flag is missing from the help or a listed flag loses its parser arm. The README also documents `openlex gowa`, which the help already listed.
 - **The CLI tarball ships runnable code only.** Source maps, TypeScript declarations (`.d.ts` and `.d.mts`), the pdf.js viewer/image-decoder bundles (including the `legacy/` copies), npm lock metadata and the docs screenshots (34 PNGs, kept in the repo for the docs site) are no longer packaged; nothing reads them at runtime (we never pass `--enable-source-maps`, the engine imports only `pdfjs-dist/legacy/build/pdf.mjs`, and the product is plain JS). The text-extraction runtime and its `cmaps`/`standard_fonts` stay. Measured: 13.60 MB → 10.09 MB installer and 47.83 MB → 30.92 MB unpacked on current main; on the 0.3.4 tree 15.99 MB → 8.16 MB and 62.64 MB → 28.76 MB. The full sidecar suite passes.
 
 ### Fixed
