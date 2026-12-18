@@ -11,6 +11,7 @@
 const http = require('http')
 const { LLM_BASE, LLM_MODEL, AGENT } = require('../config')
 const { effectiveAgent } = require('../agent-config')
+const { errLabel } = require('./common')
 const activeCtx = () => effectiveAgent().CTX_BUDGET_TOKENS
 
 const url = new URL(LLM_BASE)
@@ -38,7 +39,9 @@ function request(method, pathname, body, timeoutMs = 120000, opts = {}) {
           if (res.statusCode >= 200 && res.statusCode < 300) {
             try { resolve(JSON.parse(text)) } catch { resolve({ content: text }) }
           } else {
-            reject(new Error(`llama.cpp ${pathname} → HTTP ${res.statusCode}: ${text.slice(0, 200)}`))
+            const e = new Error(`llama.cpp ${pathname} → HTTP ${res.statusCode}: ${text.slice(0, 200)}`)
+            e.status = res.statusCode
+            reject(e)
           }
         })
       }
@@ -140,7 +143,7 @@ async function withFallback(body, opts = {}) {
     // whatever detectSurface() now believes is correct. Never guess a
     // hardcoded path: /v1/chat/completions does not exist on b10333 and
     // 404s the whole analyze run.
-    console.warn(`[llm] primary ${primary} failed (${err.message}) — re-probing surface`)
+    console.warn(`[llm] primary ${primary} failed (${errLabel(err)}) — re-probing surface`)
     chatPath = null
     tagsPath = null
     await detectSurface()
@@ -230,7 +233,9 @@ async function chatWithReasoning(messages, opts = {}) {
         const chunks = []
         res.on('data', (c) => chunks.push(c))
         res.on('end', () => {
-          reject(new Error(`HTTP ${res.statusCode} POST ${chatPath}: ${Buffer.concat(chunks).toString('utf8').slice(0, 200)}`))
+          const e = new Error(`HTTP ${res.statusCode} POST ${chatPath}: ${Buffer.concat(chunks).toString('utf8').slice(0, 200)}`)
+          e.status = res.statusCode
+          reject(e)
         })
         res.resume()
       }
@@ -319,7 +324,9 @@ async function* chatStream(messages, opts = {}) {
         const chunks = []
         res.on('data', (c) => chunks.push(c))
         res.on('end', () => {
-          reject(new Error(`HTTP ${res.statusCode} POST ${chatPath}: ${Buffer.concat(chunks).toString('utf8').slice(0, 200)}`))
+          const e = new Error(`HTTP ${res.statusCode} POST ${chatPath}: ${Buffer.concat(chunks).toString('utf8').slice(0, 200)}`)
+          e.status = res.statusCode
+          reject(e)
         })
         res.resume()
       }

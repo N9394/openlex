@@ -75,7 +75,7 @@ const SEVERITIES = new Set(['high', 'medium', 'low'])
 // A long document read in full is the stable prefix a hosted provider can
 // cache (providers/common.js); everything that changes per turn (memory,
 // the conversation) comes after the mark.
-const { CACHE_MARK } = require('./providers/common')
+const { CACHE_MARK, errLabel } = require('./providers/common')
 const FULL_TEXT_MIN_CHARS = 12000
 function fullTextMaxChars() {
   const eff = effectiveAgent()
@@ -683,7 +683,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         } catch (err) {
           // A broken tool (no law packs, embeddings service down, network)
           // must not end the run: the model gets the error and carries on.
-          console.warn(`[agent] tool ${toolName} failed:`, err.message)
+          console.warn(`[agent] tool ${toolName} failed:`, errLabel(err))
           const why = /ECONNREFUSED|ENOTFOUND|fetch failed/.test(String(err.message)) ? 'the service it needs is not available on this machine' : String(err.message).slice(0, 200)
           r = { output: `ERROR: ${toolName} failed (${why}). Do not retry it; continue with the other tools or explain what could not be checked.` }
           emit('step', { text: `failed: ${toolName}`, kind: 'tool_failed', tool: toolName, detail: stepDetail, offline: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|timed? ?out/i.test(String(err.message)) })
@@ -791,7 +791,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         { role: 'tool', content: untrusted.forModel(toolName, output, call.args, { sourced }) },
       ], { maxTokens: AGENT.WRITE_MAX_TOKENS, phase: 'analyzing', thinking: true, emit, toolNames: toolNames() })
     } catch (hopErr) {
-      console.warn('[agent] hop LLM failed:', hopErr.message)
+      console.warn('[agent] hop LLM failed:', errLabel(hopErr))
       emit('step', { text: 'LLM temporarily unavailable — writing with what we have', kind: 'model_unavailable' })
       break
     }

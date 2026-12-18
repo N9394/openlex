@@ -19,7 +19,7 @@
 const { chat } = require('./llm')
 const { getChunk } = require('./search')
 const { estimateTokens } = require('./compress')
-const { CACHE_MARK } = require('./providers/common')
+const { CACHE_MARK, errLabel } = require('./providers/common')
 
 const JUDGE_PROMPT = `You are a legal proofreader for OpenLex — you DOUBLE-CHECK the drafting agent's work, you do not grade its proposals against the law. A drafting agent produced suggestions for a contract. Each suggestion carries its own "document_passage" — the FULL VERBATIM text of the clause it refers to — unless it has none, in which case it refers to the top-level "document_passage" sent once above the suggestions (the "anchor_text" is only a short fragment used to locate the clause in Word; never judge from the fragment alone).
 
@@ -124,7 +124,7 @@ async function judgeSuggestions(ctx, suggestions, finalText) {
     return suggestions.map((_, i) => verdicts[i] || { status: 'drop', note: 'judge returned no verdict' })
   } catch (err) {
     // Judge failure → keep suggestions but flag them (never silently drop).
-    console.warn('[judge] failed:', err.message)
+    console.warn('[judge] failed:', errLabel(err))
     return suggestions.map((_, i) => ({ status: 'verified', note: pointers[i].length ? `judge unavailable — unverified; possible mismatch: ${pointers[i].map((m) => m.message).join(' ')}` : 'judge unavailable — unverified' }))
   }
 }
@@ -224,7 +224,7 @@ async function checkAnswer({ question = '', answer = '', evidence = [] } = {}, {
     notes.push(...problems)
     return { ok: v.ok !== false && !notes.length, notes, mismatches }
   } catch (err) {
-    console.warn('[judge] answer check failed:', err.message)
+    console.warn('[judge] answer check failed:', errLabel(err))
     // No judge: the lawyer sees the rule checks' pointers, worded as such.
     for (const m of mismatches) notes.push(`Possible mismatch (automatic check, please verify): ${m.message}`)
     return { ok: !notes.length, notes, mismatches, unavailable: true }
