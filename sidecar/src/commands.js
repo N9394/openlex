@@ -77,8 +77,10 @@ function handle(method, p, params) {
   try {
     return { status: 200, json: { commands: list({ surface: get('surface'), lang: get('lang') }), surfaces: SURFACES } }
   } catch (err) {
-    return { status: 400, json: { error: err.message } }
+    return { status: 400, json: { error: safeErrMessage(err) } }
   }
 }
+
+const { safeErrMessage } = require('./providers/common')
 
 module.exports = { list, find, handle, SURFACES }
