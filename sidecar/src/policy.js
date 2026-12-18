@@ -226,4 +226,4 @@ function auditStrict(entry) {
   appendAudit(entry)
 }
 
-module.exports = { load, save, setRule, ruleFor, check, withMatter, withRequest, withRedaction, redactionContext, observeModels, reportModel, currentMatter, hasMatterContext, audit, auditStrict, POLICY_PATH, AUDIT_PATH, MODES }
+module.exports = { load, save, setRule, ruleFor, check, isPrivileged, withMatter, withRequest, withRedaction, redactionContext, observeModels, reportModel, currentMatter, hasMatterContext, audit, auditStrict, POLICY_PATH, AUDIT_PATH, MODES }

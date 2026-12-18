@@ -103,6 +103,26 @@ async function prepare(p, kind, estimateOpts = {}) {
     err.code = 'POLICY_BLOCKED'
     throw err
   }
+  // Call-site defence in depth (item 158/G1): a privileged or local-only
+  // matter never reaches a non-local provider from here, whatever the
+  // routing rules chose and whatever policy.check says — the invariant
+  // lives at the call site every matter-content cloud call through this
+  // facade passes through, so a future refactor of the policy layer
+  // cannot silently drop it. policy.isPrivileged fails closed on an
+  // unreadable matters store (routing.context does not).
+  if (!p.local) {
+    const privileged = policy.isPrivileged(matter)
+    const mode = policy.ruleFor(matter).mode
+    if (privileged || mode === 'local-only') {
+      const reason = privileged
+        ? 'this matter is privileged and stays on this computer (llm call-site check)'
+        : `data policy is local-only${matter ? ` for matter ${matter}` : ''} (llm call-site check)`
+      policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason })
+      const err = new Error(`Blocked by data policy: ${reason}. Change it in Settings → Data policy (or "openlex policy"), or switch to a local model.`)
+      err.code = 'POLICY_BLOCKED'
+      throw err
+    }
+  }
   const decision = policy.check(p, matter)
   if (!decision.allowed) {
     policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason: decision.reason })

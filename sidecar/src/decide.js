@@ -164,6 +164,15 @@ async function systemOne({ state, questions, signal, task = null, use = null } =
     err.code = 'POLICY_BLOCKED'
     throw err
   }
+  // Same redaction gate as llm.cloudCall (item 158/G3): a cloud decision
+  // endpoint must not receive state from a checked request that has no
+  // confirmed same-matter review. No context = automatic path, as in llm.
+  if (!p.local) {
+    try { require('./redaction_check').assertChecked(matter) } catch (err) {
+      policy.audit({ provider: 'decide', model: cfg.model, host: p.host, matter, call: 'systemone', decision: 'blocked', reason: 'redaction check not done' })
+      throw err
+    }
+  }
   const key = await secrets.getKey('decide')
   const body = JSON.stringify({ state, model: cfg.model, questions: qs })
   const t0 = Date.now()
@@ -193,7 +202,10 @@ async function systemOne({ state, questions, signal, task = null, use = null } =
 }
 
 function privileged(matterId) {
-  try { return !!(matterId && require('./matters').get(matterId)?.privileged) } catch { return false }
+  // policy.isPrivileged fails closed for a named matter when the matters
+  // store cannot be read (item 158); matters.get() swallowing the error
+  // would fail open here.
+  return policy.isPrivileged(matterId)
 }
 
 /** OpenLex's own model in this process: local by construction, audited like any call (metadata only). */
