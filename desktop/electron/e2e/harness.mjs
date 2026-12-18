@@ -63,10 +63,12 @@ const post = async (data, p, body) => {
 export const test = base.extend({
   // eslint-disable-next-line no-empty-pattern
   stack: async ({}, use) => {
+    console.log('[harness] starting the local stack')
     const stack = await startStack({ answer: fakeAnswer })
     // Offer the fake model as the local AI too, but leave OpenAI active: the
     // journey itself chooses the local one in /model.
     await post(stack.DATA, '/api/providers', { provider: 'local-server', overrides: { baseUrl: model, model: 'gpt-test' } })
+    console.log('[harness] stack ready')
     await use(stack)
     stack.stop()
   },
@@ -88,6 +90,7 @@ export const test = base.extend({
     else if (process.platform === 'darwin') env.HOME = userDataRoot
     else env.APPDATA = path.join(userDataRoot, 'AppData', 'Roaming')
 
+    console.log('[harness] launching Electron')
     const app = await electron.launch({
       args: ['.'],
       cwd: APP_ROOT,
@@ -95,7 +98,12 @@ export const test = base.extend({
       recordVideo: { dir: testInfo.outputPath('video') },
       tracesDir: testInfo.outputDir,
     })
+    console.log('[harness] Electron launched')
     const page = await app.firstWindow()
+    console.log('[harness] first window:', page.url())
+    if (process.env.CI || process.env.E2E_VERBOSE) {
+      app.process().stderr?.on('data', (d) => process.stderr.write(`[electron] ${d}`))
+    }
     if (process.env.E2E_VERBOSE) {
       app.process().stdout?.on('data', (d) => process.stdout.write(`[app] ${d}`))
       app.process().stderr?.on('data', (d) => process.stderr.write(`[app!] ${d}`))
@@ -103,6 +111,7 @@ export const test = base.extend({
       page.on('pageerror', (e) => console.log(`[renderer:error] ${e.message}`))
     }
     await app.context().tracing.start({ screenshots: true, snapshots: true })
+    console.log('[harness] tracing started')
 
     await use({ app, page })
 
