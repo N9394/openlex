@@ -85,8 +85,7 @@ function find({ q = '', matterId = null, lang = 'en', limit = 8 } = {}) {
   try {
     const wsMod = require('./workspace')
     for (const m of matters) {
-      const folder = wsMod.matterFolder(require('./workflows').matterLabel(m.id))
-      for (const f of wsMod.listFiles(folder)) {
+      for (const folder of require('./matterpath').readFolders(m.id)) for (const f of wsMod.listFiles(folder)) {
         const full = wsMod.resolve(f.path)
         if (seen.has(full) || !titleHit(ws, path.basename(f.path))) continue
         seen.add(full)

@@ -373,7 +373,7 @@ function exportGrid(id) {
   const ws = require('./workspace')
   const { xlsxBuffer } = require('./xlsx_write')
   const { table, sources } = rowsFor(grid)
-  const folder = ws.matterFolder(wf.matterLabel(grid.matterId))
+  const folder = require('./matterpath').folder(grid.matterId)
   const stamp = new Date().toISOString().slice(0, 10)
   const base = `${folder}/grid-${slug(grid.title) || grid.id}-${stamp}`
   const xlsx = ws.writeFileBinary(`${base}.xlsx`, xlsxBuffer([{ name: 'Grid', rows: table }, { name: 'Sources', rows: sources }]))

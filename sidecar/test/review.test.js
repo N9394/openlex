@@ -80,11 +80,11 @@ test('exportReview writes a Word file and a PDF into the matter folder', () => {
     { clause: 'clause 9 (Termination)', summary: 'Notice period is short.', severity: 'low', status: 'open' },
   ]
   const now = new Date('2026-10-29T10:00:00Z')
-  const docx = review.exportReview({ title: 'Review — Supply agreement', side: 'Supplier / seller', findings, format: 'docx', matterLabel: 'ACME 2026', now })
-  assert.ok(docx.endsWith(path.join('ACME_2026', 'review-review-supply-agreement-2026-10-29.docx')), docx)
+  const docx = review.exportReview({ title: 'Review — Supply agreement', side: 'Supplier / seller', findings, format: 'docx', matterId: 'm_acme2026', now })
+  assert.ok(docx.endsWith(path.join(require('../src/matterpath').folder('m_acme2026'), 'review-review-supply-agreement-2026-10-29.docx')), docx)
   const buf = fs.readFileSync(docx)
   assert.strictEqual(buf.slice(0, 2).toString(), 'PK', 'a zip (docx)')
-  const pdf = review.exportReview({ title: 'Supply agreement', findings, format: 'pdf', matterLabel: 'ACME 2026', now })
+  const pdf = review.exportReview({ title: 'Supply agreement', findings, format: 'pdf', matterId: 'm_acme2026', now })
   assert.strictEqual(fs.readFileSync(pdf).slice(0, 5).toString(), '%PDF-')
   // The blocks carry the summary and each finding with its basis.
   const blocks = review.docxBlocks({ title: 'T', side: '', findings: review.cleanFindings(findings), date: '2026-10-29' })

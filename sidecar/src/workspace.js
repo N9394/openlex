@@ -119,9 +119,13 @@ function restoreVersion(relPath, version) {
   return { restored: v.version, path: p }
 }
 
-/** Sanitize a matter name into a safe folder name. */
+/** Sanitize a matter name into a safe folder name: a strict child of the workspace, never .openlex. */
 function matterFolder(matter) {
   const safe = String(matter || 'default').replace(/[^\w\-.]/g, '_').slice(0, 80)
+  // '.' and '..' are not children; '.openlex' is the workspace's own history dir (MF4).
+  if (!safe || safe === '.' || safe === '..' || safe === '.openlex') {
+    return `matter_${safe.replace(/\./g, '_') || 'default'}`
+  }
   return safe
 }
 

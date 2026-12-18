@@ -203,7 +203,7 @@ async function runStep(plan, step, { signal, onProgress }) {
       const ws = require('./workspace')
       const lines = [`# ${step.title}`, '', question, '', r.text || '']
       for (const s of r.suggestions || []) lines.push('', `- **[${s.severity}] ${s.summary}**`, s.anchor ? `  > ${String(s.anchor).replace(/\n/g, ' ')}` : '', s.proposed_text ? `  → ${s.proposed_text}` : '')
-      const out = ws.writeFile(`${ws.matterFolder(wf.matterLabel(plan.matterId))}/plan-${plan.id}-${step.id}.md`, lines.join('\n'))
+      const out = ws.writeFile(`${require('./matterpath').folder(plan.matterId)}/plan-${plan.id}-${step.id}.md`, lines.join('\n'))
       return { summary: String(r.text || '').replace(/\s+/g, ' ').slice(0, 300) || `${(r.suggestions || []).length} suggestions`, files: [out] }
     }
     default:
@@ -314,7 +314,7 @@ function writeReport(plan) {
     md.push('')
   }
   if (plan.notes?.length) md.push('## Planner notes', '', ...plan.notes.map((n) => `- ${n}`))
-  return ws.writeFile(`${ws.matterFolder(wf.matterLabel(plan.matterId))}/plan-${plan.id}.md`, md.join('\n'))
+  return ws.writeFile(`${require('./matterpath').folder(plan.matterId)}/plan-${plan.id}.md`, md.join('\n'))
 }
 
 module.exports = { propose, update, approve, run, decide, get, list, cleanSteps, KINDS, PLAN_DIR }

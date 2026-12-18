@@ -473,7 +473,7 @@ test('add documents: a dragged-in (quoted) file is copied into the matter folder
   await press(r, `${q}${file}${q} `, 'enter')
   const f = await waitFor(r, 'copied into the matter folder')
   assert.match(f, /Lease 2024\.docx/)
-  const dest = path.join(DATA, 'workspace', 'Alpine_share_deal', 'documents')
+  const dest = path.join(DATA, 'workspace', require('../src/matterkey').matterKey('m_1'), 'documents')
   assert.strictEqual(fs.readFileSync(path.join(dest, 'Lease 2024.docx'), 'utf8'), 'lease')
   assert.deepStrictEqual(posted('/api/library/folders').at(-1).body, { path: dest, matterId: 'm_1' })
   fs.rmSync(src, { recursive: true, force: true })
@@ -1168,7 +1168,7 @@ test('files dropped into the question: chips, Backspace removes, sent with the q
   assert.deepStrictEqual(chat.files, ['SPA draft 3.txt'])
   assert.match(chat.docId, /^tui:m_1:.*SPA draft 3\.txt$/)
   assert.match(flat(f), /SPA draft 3\.txt — copied into the matter folder \(your original is unchanged\)/)
-  const dest = path.join(DATA, 'workspace', 'Alpine_share_deal', 'documents', 'SPA draft 3.txt')
+  const dest = path.join(DATA, 'workspace', require('../src/matterkey').matterKey('m_1'), 'documents', 'SPA draft 3.txt')
   assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'The seller warrants the shares are free of encumbrances.')
   state.finishChat([{ type: 'text', text: 'Yes: the warranty covers all shares.' }])
   // A path typed by hand and sent alone is attached too, not asked.

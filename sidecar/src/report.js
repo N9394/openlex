@@ -144,7 +144,7 @@ function save({ report, format, matterId = null, base, write = true }) {
   if (!fmt) throw new Error('format must be docx, pdf, csv, xlsx or md')
   const buf = render(report, String(format).toLowerCase())
   const ws = require('./workspace')
-  const folder = ws.matterFolder(require('./workflows').matterLabel(matterId))
+  const folder = require('./matterpath').folder(matterId)
   const name = `${safeBase(base)}.${fmt.ext}`
   if (write === false) return { file: ws.resolve(`${folder}/${name}`), name, mime: fmt.mime, bytes: buf.length, data: buf.toString('base64'), written: false }
   const file = ws.writeFileBinary(`${folder}/${name}`, buf)

@@ -297,7 +297,7 @@ function fileAlert(id) {
   if (!a) throw new Error(`no alert "${id}"`)
   const ws = require('./workspace')
   const wf = require('./workflows')
-  const base = `${ws.matterFolder(wf.matterLabel(a.matterId))}/monitor-${(a.date || a.at.slice(0, 10))}-${a.id}.md`
+  const base = `${require('./matterpath').folder(a.matterId)}/monitor-${(a.date || a.at.slice(0, 10))}-${a.id}.md`
   return ws.writeFile(base, [`# ${a.title}`, '', `Source: ${a.url || '—'}`, `Date: ${a.date || '—'} · found by monitor "${a.monitor}" on ${a.at}`, '', a.summary || '', a.text ? `\n> ${a.text}` : ''].join('\n'))
 }
 

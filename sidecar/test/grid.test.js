@@ -161,7 +161,7 @@ test('export: xlsx (grid + sources sheet) and csv in the matter folder', async (
   const g = grid.list(matterId)[0]
   const { files } = grid.exportGrid(g.id)
   const [xlsx, csv] = files
-  assert.match(xlsx, /2026-031 NDA sweep|2026-031_NDA_sweep/)
+  assert.ok(xlsx.includes(require('../src/matterpath').folder(matterId)), xlsx)
   const buf = fs.readFileSync(xlsx)
   assert.strictEqual(buf.readUInt32LE(0), 0x04034b50, 'zip container')
   const { execFileSync } = require('child_process')
