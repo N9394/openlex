@@ -108,8 +108,10 @@ export async function startStack(opts = {}) {
   // Empty after a failed window load means the renderer never asked at all
   // (dead/hung renderer), not that the server was unreachable.
   const webHits = []
+  const webFinished = []
   const web = http.createServer((req, res) => {
     webHits.push(`${req.method} ${req.url}`)
+    res.on('finish', () => webFinished.push(`${req.method} ${req.url}`))
     if (req.url.startsWith('/__engine/')) {
       const token = hubToken()
       const headers = { 'content-type': req.headers['content-type'] || 'application/json', 'x-openlex-client': 'app', ...(token ? { authorization: `Bearer ${token}` } : {}) }
@@ -151,7 +153,7 @@ export async function startStack(opts = {}) {
     await Promise.allSettled([closeSrv(model), closeSrv(web)])
     try { fs.rmSync(DATA, { recursive: true, force: true }) } catch { /* busy */ }
   }
-  return { DATA, ids, stop, seen, webHits }
+  return { DATA, ids, stop, seen, webHits, webFinished }
 }
 
 /** Stand-in for the Electron preload: the engine through the proxy, matters, a few no-ops. */

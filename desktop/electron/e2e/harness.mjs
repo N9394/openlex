@@ -94,7 +94,7 @@ export const test = base.extend({
     else env.APPDATA = path.join(userDataRoot, 'AppData', 'Roaming')
 
     console.log('[harness] launching Electron')
-    const hits = () => `web requests: ${stack.webHits.length}${stack.webHits.length ? ` (first: ${stack.webHits[0]})` : ''}`
+    const hits = () => `web requests: ${stack.webHits.length} finished: ${stack.webFinished.length}${stack.webHits.length ? ` (first: ${stack.webHits[0]})` : ''}`
     console.log(`[harness] before launch - ${hits()}`)
     // The window loads the static server: prove both ports answer before
     // Electron starts, so a runner where one is unreachable says so here
@@ -115,6 +115,11 @@ export const test = base.extend({
     console.log('[harness] Electron launched')
     const page = await app.firstWindow()
     console.log('[harness] first window:', page.url())
+    // Crash vs stall: 'crash' fires when the renderer dies; the exit line
+    // separates "renderer exited" from "renderer alive but not answering CDP".
+    let crashed = false
+    page.on('crash', () => { crashed = true; console.log('[harness] page crashed') })
+    app.process().on('exit', (code, signal) => console.log(`[harness] app process exit code=${code} signal=${signal}`))
     page.on('requestfailed', (r) => console.log(`[harness] request failed: ${r.url()} ${r.failure()?.errorText || ''}`))
     page.on('response', (r) => { if (r.status() >= 400) console.log(`[harness] response ${r.status()}: ${r.url()}`) })
     page.on('pageerror', (e) => console.log(`[harness] page error: ${e.message}`))
@@ -150,7 +155,7 @@ export const test = base.extend({
 
     await use({ app, page })
 
-    console.log(`[harness] at teardown - ${hits()}`)
+    console.log(`[harness] at teardown - ${hits()} crashed: ${crashed}`)
     const failed = testInfo.status !== testInfo.expectedStatus
     if (failed) {
       await page.screenshot({ path: testInfo.outputPath('failure.png') }).catch(() => {})
