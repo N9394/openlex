@@ -33,6 +33,7 @@
  */
 
 const fs = require('fs')
+const { safeErrMessage } = require('./providers/common')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -106,7 +107,7 @@ async function quickSize(file) {
         return { file, name: path.basename(file), bytes: st.size, chars: pages * 2500, pages, tokens: Math.ceil(pages * 2500 / 3.8), scanned: true }
       } catch { /* fall through */ }
     }
-    return { file, name: path.basename(file), bytes: st.size, unreadable: true, note: err.message }
+    return { file, name: path.basename(file), bytes: st.size, unreadable: true, note: safeErrMessage(err) }
   }
 }
 
@@ -261,7 +262,7 @@ function run(id) {
             } catch (err) {
               const fresh = load(id)
               fresh.state = ac.signal.aborted ? 'stopped' : 'failed'
-              fresh.note = String(err.message).split('\n')[0].slice(0, 300)
+              fresh.note = safeErrMessage(err)
               save(fresh)
             }
             break
@@ -288,14 +289,14 @@ function run(id) {
           const fresh = load(id)
           const f = fresh.files.find((x) => x.file === next.file)
           if (ac.signal.aborted) f.status = 'waiting'
-          else Object.assign(f, { status: 'failed', note: String(err.message).split('\n')[0].slice(0, 300) })
+          else Object.assign(f, { status: 'failed', note: safeErrMessage(err) })
           // The data policy forbids the service: stop the whole run (every file would fail the same way).
-          if (err.code === 'POLICY_BLOCKED' || err.code === 'CHECK_NEEDED' || /data policy/i.test(err.message)) { fresh.state = 'stopped'; fresh.note = String(err.message).slice(0, 300); save(fresh); break }
+          if (err.code === 'POLICY_BLOCKED' || err.code === 'CHECK_NEEDED' || /data policy/i.test(err.message)) { fresh.state = 'stopped'; fresh.note = safeErrMessage(err); save(fresh); break }
           save(fresh)
         }
       }
     } catch (err) {
-      console.warn('[batch]', id, err.message)
+      console.warn('[batch]', id, safeErrMessage(err))
     } finally {
       running.delete(id)
     }
@@ -356,9 +357,9 @@ async function handle(method, p, params, body = {}) {
     if (p === '/api/batch/resume') return { status: 200, json: { batch: resume(body.id) } }
     return null
   } catch (err) {
-    if (err.code === 'CONFIRM') return { status: 409, json: { error: err.message, confirm: true, estimate: err.estimate } }
-    if (err.code === 'CHECK_NEEDED') return { status: 409, json: { error: err.message, code: 'CHECK_NEEDED', redactionCheck: true } }
-    return { status: 400, json: { error: err.message } }
+    if (err.code === 'CONFIRM') return { status: 409, json: { error: safeErrMessage(err), confirm: true, estimate: err.estimate } }
+    if (err.code === 'CHECK_NEEDED') return { status: 409, json: { error: safeErrMessage(err), code: 'CHECK_NEEDED', redactionCheck: true } }
+    return { status: 400, json: { error: safeErrMessage(err) } }
   }
 }
 
