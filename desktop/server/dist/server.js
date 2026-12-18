@@ -58,7 +58,8 @@ else {
         skip: (req, res) => res.statusCode < 400
     }));
 }
-app.use('/uploads', express_1.default.static(path_1.default.join(__dirname, '../uploads')));
+const uploads_1 = __importDefault(require("./routes/uploads"));
+app.use('/uploads', uploads_1.default);
 app.get('/health', async (req, res) => {
     const [modelHealth, llmHealth] = await Promise.all([
         (0, modelWarmup_1.checkModelHealth)(),
