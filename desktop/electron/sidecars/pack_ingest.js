@@ -15,7 +15,21 @@ const path = require('path')
 const crypto = require('crypto')
 const { spawnSync } = require('child_process')
 
-const QDRANT_LOCAL_URL = process.env.LEXVAULT_LOCAL_QDRANT_URL || 'http://127.0.0.1:16333'
+const DEFAULT_QDRANT_LOCAL_URL = 'http://127.0.0.1:16333'
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+
+function resolveQdrantUrl(raw = process.env.LEXVAULT_LOCAL_QDRANT_URL) {
+  const val = String(raw || '').trim()
+  if (!val) return DEFAULT_QDRANT_LOCAL_URL
+  let u
+  try { u = new URL(val) } catch { return DEFAULT_QDRANT_LOCAL_URL }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return DEFAULT_QDRANT_LOCAL_URL
+  const host = /^0(\.0){3}$/.test(u.hostname) || !u.hostname ? '127.0.0.1' : u.hostname.toLowerCase()
+  if (!LOOPBACK_HOSTS.has(host)) return DEFAULT_QDRANT_LOCAL_URL
+  return `${u.protocol}//${host}:${u.port || (u.protocol === 'https:' ? '443' : '80')}`
+}
+
+const QDRANT_LOCAL_URL = resolveQdrantUrl()
 const COLLECTION = process.env.LEXVAULT_LOCAL_COLLECTION || 'legal_chunks_local'
 // Dev-only explicit opt-in. Never default/prod: unsigned ingest is allowed ONLY
 // when this is set, and env key overrides are also gated behind it.
@@ -191,7 +205,7 @@ async function qdrant(method, urlPath, body = null) {
   // upsert thread for tens of seconds per batch, which trips the idle
   // timeout and surfaces in the UI as "Error: fetch failed". A 15-min
   // hard ceiling + retry-with-backoff is way more than enough.
-  const init = { method, headers: { 'Content-Type': 'application/json' } }
+  const init = { method, headers: { 'Content-Type': 'application/json' }, redirect: 'error' }
   if (body !== null) init.body = JSON.stringify(body)
   // AbortController lets us extend the timeout beyond fetch's default.
   let lastErr = null
@@ -585,6 +599,9 @@ module.exports = {
   resolvePackSigningPublicKey,
   loadPinnedPublicKey,
   PINNED_PACK_SIGNING_PUBLIC_KEY_PEM,
+  resolveQdrantUrl,
+  DEFAULT_QDRANT_LOCAL_URL,
+  QDRANT_LOCAL_URL,
 }
 
 // NOTE: This file is shared with the Electron App (desktop/electron/sidecars/

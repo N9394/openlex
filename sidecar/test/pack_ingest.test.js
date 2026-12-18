@@ -23,7 +23,7 @@ const crypto = require('crypto')
 const PACK_INGEST_PATH = require.resolve('../src/pack_ingest')
 const PARQUET_FIXTURE = path.join(__dirname, 'fixtures', 'pack_ingest', 'chunks-string.parquet')
 const PARQUET_MANY_FIXTURE = path.join(__dirname, 'fixtures', 'pack_ingest', 'chunks-many.parquet')
-const QDRANT_URL = 'http://stub-qdrant:16399'
+const QDRANT_URL = 'http://127.0.0.1:16399'
 const COLLECTION = 'legal_chunks_local_test'
 
 let stagedDir = null
