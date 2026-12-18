@@ -7,6 +7,7 @@
  *
  *   openlex [--folder DIR]             the terminal app (full screen; also `openlex tui`), working in this folder (or DIR)
  *   openlex status
+ *   openlex doctor [--json]            environment checks when the engine does not start (node, memory, disk, data dir, config, port, qdrant, provider key, proxy/TLS)
  *   openlex providers                  model providers, which is active, which have a key
  *   openlex use PROVIDER[:MODEL] [--base-url URL] [--region R]   e.g. use anthropic, use local, use openrouter:qwen/qwen3.5-9b
  *   openlex key PROVIDER [--remove]    store an API key in the OS keychain (typed hidden, or piped in)
@@ -366,6 +367,14 @@ async function main() {
       console.log(`${t.engine.padEnd(8)} ${engine().url}  (${t.version} ${st.version || engine().version || '?'})`)
       const where = m.local !== false ? t.local : `${t.cloud}: ${m.provider}`
       console.log(`${t.model.padEnd(8)} ${m.name || m.provider || '?'} - ${where} - ${verdict.ready ? t.ready : `${t.notReady}: ${verdict.reason[lang]}`}`)
+      return
+    }
+    case 'doctor': {
+      const doctor = require('./doctor')
+      const report = await doctor.diagnose({ env: process.env, port: Number(process.env.LEXVAULT_SIDECAR_PORT || 18001) })
+      if (a.json) return console.log(JSON.stringify(report, null, 2))
+      console.log(doctor.render(report))
+      if (!report.ok) process.exitCode = 1
       return
     }
     case 'providers': {
