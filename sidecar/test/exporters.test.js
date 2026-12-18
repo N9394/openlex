@@ -22,6 +22,17 @@ for (const fmt of ['csv', 'xml', 'json', 'md', 'dat', 'ics']) {
   ok(!!out && out.ext === fmt, `${fmt} export produced (content ${typeof out.content})`)
 }
 
+// XML must carry docId and deadlines (additive; no silent data loss).
+{
+  const xml = exportFile(model, 'xml').content
+  ok(xml.includes('docId="'), 'xml contains docId attribute')
+  ok(xml.includes('<deadlines>') && xml.includes('</deadlines>'), 'xml contains deadlines block')
+  ok(xml.includes('<deadline>'), 'xml contains deadline entries')
+  ok(xml.includes('<duration>30 days</duration>'), 'xml contains duration deadline')
+  ok(xml.includes('<date>2026-09-15</date>'), 'xml contains date deadline')
+  ok(xml.includes('<section>'), 'xml deadline carries section')
+}
+
 // PDF: buffer + magic + trailer + non-trivial size
 const pdf = exportFile(model, 'pdf')
 ok(Buffer.isBuffer(pdf && pdf.content), 'pdf content is a Buffer')
