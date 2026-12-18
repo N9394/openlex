@@ -549,10 +549,14 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
   })
 
   const zdrCheck = () => run(t('modelPicker.testing', 'Checking…'), async () => {
-    const r = await call('GET', '/api/providers/retention?provider=bedrock')
+    // The GET is a read of the remembered state (#424); an explicit check must
+    // really ask AWS. The Bedrock connection test reads the retention setting
+    // (no text sent, no cost) and returns it as r.retention.
+    const r = await call('POST', '/api/providers/test', { provider: 'bedrock' })
     if (!r?.ok) return setMsg({ text: friendly(r?.error || 'the check did not work'), bad: true })
-    setRetention({ mode: r.mode, confirmed: !!r.confirmed, checkedAt: r.checkedAt })
-    if (r.confirmed) setManual(null)
+    if (r.retention) setRetention({ mode: r.retention.mode, confirmed: !!r.retention.confirmed, checkedAt: r.retention.checkedAt })
+    if (r.retention?.confirmed) setManual(null)
+    setMsg({ text: t('modelPicker.checkedNow', 'Checked just now: {{result}}', { result: r.retention?.confirmed ? t('modelPicker.zdrOn', 'Zero retention: on') : t('modelPicker.zdrUnconfirmed', 'Zero retention: not confirmed') }) })
     await onChanged()
   })
 
@@ -630,6 +634,9 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
           <p className={retention?.confirmed ? 'text-forest' : 'text-amber-400'}>
             {retention?.confirmed ? `✓ ${t('modelPicker.zdrOn', 'Zero retention: on')}` : `! ${t('modelPicker.zdrUnconfirmed', 'Zero retention: not confirmed')}`}
             {retention?.mode && !retention.confirmed ? ` (${retention.mode})` : ''}
+            {retention?.checkedAt
+              ? ` · ${t('modelPicker.zdrCheckedAt', 'checked {{when}}', { when: new Date(retention.checkedAt).toLocaleString(lang === 'de' ? 'de-DE' : 'en-GB') })}`
+              : ` · ${t('modelPicker.zdrNeverChecked', 'not checked yet')}`}
           </p>
           <div className="flex flex-wrap gap-2">
             {!retention?.confirmed && <button type="button" disabled={!!busy} className="btn-secondary !py-1 text-xs" onClick={zdr}>{t('modelPicker.zdrSet', 'Switch on zero retention')}</button>}

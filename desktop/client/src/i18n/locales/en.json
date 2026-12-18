@@ -986,6 +986,8 @@
     "keySaved": "Key saved",
     "zdrOn": "Zero retention: on",
     "zdrUnconfirmed": "Zero retention: not confirmed",
+    "zdrCheckedAt": "checked {{when}}",
+    "zdrNeverChecked": "not checked yet",
     "orUsNote": "Requests pass through the US: use only for anonymised or public-law work.",
     "setup": "Key and settings",
     "setupFor": "Key and settings for {{name}}",

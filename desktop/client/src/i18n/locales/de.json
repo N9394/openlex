@@ -986,6 +986,8 @@
     "keySaved": "Schlüssel gespeichert",
     "zdrOn": "Zero-Data-Retention: aktiv",
     "zdrUnconfirmed": "Zero-Data-Retention: nicht bestätigt",
+    "zdrCheckedAt": "geprüft {{when}}",
+    "zdrNeverChecked": "noch nicht geprüft",
     "orUsNote": "Anfragen laufen über die USA: nur für anonymisierte oder öffentlich-rechtliche Recherche verwenden.",
     "setup": "Schlüssel und Einstellungen",
     "setupFor": "Schlüssel und Einstellungen für {{name}}",
