@@ -23,7 +23,33 @@ const http = require('http')
 const { request, UA, SourceError } = require('./http')
 
 const TIMEOUT_MS = 25000
+const MAX_OAUTH_BYTES = 8 * 1024 * 1024
 const metaCache = new Map() // resource url → { meta, at }
+
+async function readBodyText(res, maxBytes = MAX_OAUTH_BYTES) {
+  const cl = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) {
+      try { await res.body?.cancel?.() } catch {}
+      throw new Error(`response too large (${n} bytes, max ${maxBytes})`)
+    }
+  }
+  if (res.body && typeof res.body[Symbol.asyncIterator] === 'function') {
+    const chunks = []
+    let total = 0
+    for await (const chunk of res.body) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      total += buf.length
+      if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+      chunks.push(buf)
+    }
+    return Buffer.concat(chunks, total).toString('utf8')
+  }
+  const text = typeof res.text === 'function' ? await res.text() : ''
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+  return text
+}
 
 const isLoopback = (h) => h === '127.0.0.1' || h === 'localhost' || h === '[::1]' || h === '::1'
 
@@ -38,8 +64,9 @@ function safeUrl(u, label) {
 async function getJsonOrNull(url, label) {
   try {
     const res = await request(url, { label, headers: { Accept: 'application/json' } })
-    return await res.json()
+    return JSON.parse(await readBodyText(res))
   } catch (err) {
+    if (/response too large/.test(err?.message || '')) throw err
     if (err.code === 'notfound' || err.code === 'bad' || err.code === 'key' || err instanceof SyntaxError) return null
     throw err
   }
@@ -58,7 +85,7 @@ async function post(url, body, { json = false, headers = {}, label = 'The source
   } catch (err) {
     throw new SourceError(`${label} could not be reached (no internet connection, or the service is down)`, 'offline', String(err?.cause?.code || err?.message || err))
   }
-  const text = await res.text()
+  const text = await readBodyText(res)
   let j = {}
   try { j = text ? JSON.parse(text) : {} } catch { j = {} }
   if (res.status >= 500) throw new SourceError(`${label} is not answering right now; try again later`, 'down', `HTTP ${res.status}`)
