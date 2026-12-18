@@ -6,8 +6,9 @@
  * Spec: projects/openlex/provider-error-redaction-spec-v1-2026-12-18.md (face57b45c32)
  * Task: ac732c2141d4 (OPENLEX-PROVIDER-ERROR-SANITIZE-V1)
  *
- * Contract (minimal): exact configured key, non-empty, len>=8 -> [REDACTED].
- * No blanket regex. No redaction in policy.audit sink itself. No new deps.
+ * Contract: exact configured key (len>=8) -> [REDACTED]; plus targeted
+ * credential-pattern scrubbing (Bearer/sk-* / secret-named JSON fields) so
+ * provider bodies are safe even when the key is not in scope. No new deps.
  *
  *   node --test sidecar/test/provider_error_redaction.test.js
  */
@@ -33,10 +34,11 @@ test('redactSecrets: exact key replaced, useful context preserved, no-op on empt
   // exact replacement covers the Bearer form too (same exact-key match)
   assert.ok(out.includes('Authorization: Bearer [REDACTED]'))
 
-  // no-op cases
-  assert.strictEqual(redactSecrets(msg, ['']), msg)
-  assert.strictEqual(redactSecrets(msg, ['short']), msg)
-  assert.strictEqual(redactSecrets(msg, [null, undefined, 123]), msg)
+  // no-op cases for secret-arg handling (empty/short/null do not trigger exact-match replacement)
+  const plain = 'upstream said body={"error":"bad key"}'
+  assert.strictEqual(redactSecrets(plain, ['']), plain)
+  assert.strictEqual(redactSecrets(plain, ['short']), plain)
+  assert.strictEqual(redactSecrets(plain, [null, undefined, 123]), plain)
   assert.strictEqual(redactSecrets('plain error', [SENTINEL]), 'plain error')
   assert.strictEqual(redactSecrets(null, [SENTINEL]), '')
   assert.strictEqual(redactSecrets(undefined, [SENTINEL]), '')
@@ -148,4 +150,35 @@ test('server.js retention catch: redacts sentinel in error path (source+function
   assert.ok(sanitized.includes('[REDACTED]'), 'retention-shaped error missing marker')
   assert.ok(sanitized.includes('AWS Bedrock data retention'), 'retention context preserved')
   assert.ok(sanitized.includes('HTTP 403'), 'status context preserved')
+})
+
+test('httpError redacts secrets from message and body (spec Option A)', async () => {
+  const { httpError } = require('../src/providers/common')
+  const secret = 'sk-test-SECRET123456'
+  const body = JSON.stringify({ error: { message: 'invalid key', key: secret, token: 'Bearer abc.def.ghi' } })
+  const res = new Response(body, { status: 401, headers: { 'Content-Type': 'application/json' } })
+
+  const err = await httpError(res, 'OpenAI')
+  assert.strictEqual(err.status, 401)
+  assert.ok(!String(err.message).includes(secret), 'message must not leak secret')
+  assert.ok(!String(err.body).includes(secret), 'body must not leak secret')
+  assert.ok(!String(err.message).includes('abc.def.ghi'), 'message must not leak bearer token')
+  assert.ok(!String(err.body).includes('abc.def.ghi'), 'body must not leak bearer token')
+  assert.ok(String(err.message).includes('OpenAI'), 'label preserved')
+  assert.ok(String(err.message).includes('401'), 'status preserved')
+  assert.ok(String(err.body).length <= 2000, 'body bounded')
+})
+
+test('httpError preserves temperature/reasoning keyword detectability (openai retry)', async () => {
+  const { httpError } = require('../src/providers/common')
+  const body = JSON.stringify({ error: { message: 'Unsupported parameter: temperature' } })
+  const res = new Response(body, { status: 400 })
+  const err = await httpError(res, 'OpenAI')
+  assert.match(String(err.body), /temperature/i)
+  assert.match(String(err.message), /temperature/i)
+
+  const body2 = JSON.stringify({ error: { message: 'unsupported reasoning_effort value' } })
+  const res2 = new Response(body2, { status: 400 })
+  const err2 = await httpError(res2, 'OpenAI')
+  assert.match(String(err2.body), /reasoning/i)
 })
