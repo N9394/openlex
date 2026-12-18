@@ -4,7 +4,8 @@
  * Pages are marked "[Page N]" so findings and citations can point to them.
  * Pages without a text layer (scans) are OCR'd on the machine (ocr.js) and
  * marked "[Page N · OCR]" — OCR text can contain recognition errors, and
- * quote verification then checks against that text.
+ * quote verification then checks against that text. A document over the
+ * page cap ends with "[Pages N-M not read]" and reports pagesRead/pagesTotal.
  */
 
 const fs = require('fs')
@@ -15,14 +16,23 @@ async function lib() {
   return pdfjs
 }
 
-async function pdfText(file, { maxPages = 2000, ocr = true } = {}) {
+async function pdfText(file, opts) {
+  return (await pdfRead(file, opts)).text
+}
+
+/**
+ * Read a PDF and report what was read: the text (with a marker when the page
+ * cap cut the document) and pagesRead/pagesTotal.
+ */
+async function pdfRead(file, { maxPages = 2000, ocr = true } = {}) {
   const raw = Buffer.isBuffer(file) ? file : fs.readFileSync(file)
   const data = new Uint8Array(raw) // a copy: pdf.js may detach its input
   const { getDocument } = await lib()
   const doc = await getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, verbosity: 0 }).promise
+  const total = doc.numPages
   const pages = []
   try {
-    for (let n = 1; n <= Math.min(doc.numPages, maxPages); n++) {
+    for (let n = 1; n <= Math.min(total, maxPages); n++) {
       const page = await doc.getPage(n)
       const content = await page.getTextContent()
       let line = ''
@@ -52,7 +62,10 @@ async function pdfText(file, { maxPages = 2000, ocr = true } = {}) {
   if (body.replace(/\[Page \d+( · OCR)?\]/g, '').trim().length < 20) {
     throw new Error(`no text layer (scanned PDF?)${ocrError ? ` — OCR failed: ${ocrError}` : ' — OCR found no text'}`)
   }
-  return body
+  // A cut document must say so: the analysis would otherwise answer from the
+  // first maxPages pages as if they were the whole file.
+  const text = pages.length < total ? `${body}\n\n[Pages ${pages.length + 1}-${total} not read]` : body
+  return { text, pagesRead: pages.length, pagesTotal: total }
 }
 
-module.exports = { pdfText }
+module.exports = { pdfText, pdfRead }
