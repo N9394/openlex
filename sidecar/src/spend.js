@@ -121,10 +121,26 @@ function tokens(usage) {
 }
 
 function load(m = month()) {
+  const f = fileFor(m)
+  let raw
   try {
-    const j = JSON.parse(fs.readFileSync(fileFor(m), 'utf8'))
-    return { month: m, byModel: j.byModel || {}, byMatter: j.byMatter || {} }
-  } catch { return { month: m, byModel: {}, byMatter: {} } }
+    raw = fs.readFileSync(f, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { month: m, byModel: {}, byMatter: {} }
+    throw err
+  }
+  let j
+  try {
+    j = JSON.parse(raw)
+  } catch (err) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${f}.corrupt-${ts}`
+    try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+    const e = new Error(`spend store is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+    e.code = 'SPEND_CORRUPT'
+    throw e
+  }
+  return { month: m, byModel: j.byModel || {}, byMatter: j.byMatter || {} }
 }
 
 function save(data) {
@@ -308,4 +324,4 @@ function setCap(cap) {
   return status()
 }
 
-module.exports = { record, check, reserve, estimate, status, setCap, priceFor, tokens, month, DIR }
+module.exports = { record, check, reserve, estimate, status, setCap, priceFor, tokens, month, DIR, load }
