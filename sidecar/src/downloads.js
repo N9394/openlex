@@ -123,15 +123,6 @@ async function fetchJson(urlStr, token) {
   })
 }
 
-function sha256OfFile(p) {
-  // Streaming — readFileSync throws on files > 2 GiB (Lotus GGUF is 2.7 GB).
-  const crypto = require('crypto')
-  const hash = crypto.createHash('sha256')
-  const data = fs.readFileSync(p) // small files only — see streamSha256 for big ones
-  hash.update(data)
-  return hash.digest('hex')
-}
-
 function streamSha256(p) {
   return new Promise((resolve, reject) => {
     const hash = require('crypto').createHash('sha256')
