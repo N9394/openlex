@@ -660,16 +660,18 @@ async function handle(req, res) {
         if (p === '/api/sources/law/get') return sendJson(res, 200, await policy.withMatter(matterId, () => law.get(body)))
         if (p === '/api/sources/enable') return sendJson(res, 200, law.setEnabled(body.name, body.on !== false))
         if (p === '/api/sources/test' && isLaw) return sendJson(res, 200, await policy.withMatter(matterId, () => law.test(body.name, body.query)))
-        if (p === '/api/sources/key' && isLaw) return sendJson(res, 200, await law.setKey(body.name, body.key))
-        if (p === '/api/sources/search') return sendJson(res, 200, await policy.withMatter(matterId, () => src.search(body)))
-        if (p === '/api/sources/test') return sendJson(res, 200, await policy.withMatter(matterId, () => src.test(body.name, body.query)))
-        if (p === '/api/sources/add') return sendJson(res, 200, { source: src.add(body.name, body.source) })
-        if (p === '/api/sources/remove') { src.remove(body.name); return sendJson(res, 200, { ok: true }) }
         if (p === '/api/sources/key') {
+          const pane = req.headers['sec-fetch-site'] === 'same-origin'
+          if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+          if (isLaw) return sendJson(res, 200, await law.setKey(body.name, body.key))
           if (body.key === null || body.key === '') await secrets.deleteKey(`source-${body.name}`)
           else await secrets.setKey(`source-${body.name}`, body.key)
           return sendJson(res, 200, { ok: true })
         }
+        if (p === '/api/sources/search') return sendJson(res, 200, await policy.withMatter(matterId, () => src.search(body)))
+        if (p === '/api/sources/test') return sendJson(res, 200, await policy.withMatter(matterId, () => src.test(body.name, body.query)))
+        if (p === '/api/sources/add') return sendJson(res, 200, { source: src.add(body.name, body.source) })
+        if (p === '/api/sources/remove') { src.remove(body.name); return sendJson(res, 200, { ok: true }) }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
         return sendJson(res, 400, { error: err.plain || err.message })
