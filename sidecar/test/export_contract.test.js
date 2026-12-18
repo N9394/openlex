@@ -48,6 +48,26 @@ const AN_ID = 'an_0123456789abcdef'
   fs.writeFileSync(path.join(dir, `${AN_ID}.json`), JSON.stringify(a))
 }
 
+// A stored analysis from before `location` existed on findings: every row
+// renders without it (an old record must not crash an export).
+const LEGACY_ID = 'an_fedcba9876543210'
+{
+  const dir = path.join(config.DATA_DIR, 'analyses')
+  fs.mkdirSync(dir, { recursive: true })
+  const a = {
+    id: LEGACY_ID, matterId, createdAt: '2026-12-14T00:00:00.000Z', overall: null, readability: {},
+    document: { name: 'legacy.docx', pages: 1, language: 'en' },
+    summary: { what: 'A legacy record.', parties: [], keyPoints: [] },
+    stats: { verified: 1, dropped: 0, lawSearches: 0, web: 0, high: 0, medium: 1, low: 0, errors: [], strategy: { mode: 'full', parts: 1 } },
+    risks: [{ level: 'medium', title: 'Legacy risk', why: 'Why', quote: 'risk quote', sources: [] }],
+    deadlines: [{ when: '2026-12-31', what: 'Legacy deadline', importance: 'medium', quote: 'deadline quote' }],
+    obligations: [{ party: 'Acme', duty: 'Legacy duty', quote: 'duty quote' }],
+    keyTerms: [{ term: 'Legacy term', value: '1 year', quote: 'term quote' }],
+    clauses: [], glossary: [],
+  }
+  fs.writeFileSync(path.join(dir, `${LEGACY_ID}.json`), JSON.stringify(a))
+}
+
 /** Every file under the workspace (relative), for before/after snapshots. */
 function workspaceFiles() {
   const out = []
@@ -81,6 +101,18 @@ test('write:false renders every kind and writes nothing (cancel leaves no file)'
   }
   for (const format of ['docx', 'pdf', 'csv']) noWrite(analysis.exportAnalysis(AN_ID, format, { write: false }), `analysis ${format}`)
   assert.deepStrictEqual(workspaceFiles(), before, 'the workspace must be unchanged by render-only exports')
+})
+
+test('a legacy stored analysis without location exports Word, PDF and Markdown', () => {
+  for (const format of ['docx', 'pdf', 'md']) {
+    const r = analysis.exportAnalysis(LEGACY_ID, format, { write: false })
+    assert.ok(r.bytes > 0, `${format}: rendered bytes present`)
+  }
+  const md = Buffer.from(analysis.exportAnalysis(LEGACY_ID, 'md', { write: false }).data, 'base64').toString('utf8')
+  for (const row of ['Legacy risk', 'Legacy deadline', 'Legacy duty', 'Legacy term']) {
+    assert.ok(md.includes(row), `md keeps the row text: ${row}`)
+  }
+  assert.ok(analysis.brief(analysis.get(LEGACY_ID)).includes('Legacy risk'), 'brief keeps the risk title')
 })
 
 test('write:false suggestions point at the matter folder, records at the records folder', () => {
