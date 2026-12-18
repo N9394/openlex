@@ -118,9 +118,11 @@ export const test = base.extend({
     // Chromium sandbox off; E2E_DISABLE_GPU=1 runs it with the GPU process
     // off. If the page commits/loads only in one arm, that arm names the
     // block (sandbox/renderer startup vs GPU), not the app bundle or network.
+    // E2E_LAUNCH_FLAGS carries extra fixed flags for a one-factor experiment.
     const armArgs = [
       ...(process.env.E2E_NO_SANDBOX ? ['--no-sandbox'] : []),
       ...(process.env.E2E_DISABLE_GPU ? ['--disable-gpu'] : []),
+      ...(process.env.E2E_LAUNCH_FLAGS ? process.env.E2E_LAUNCH_FLAGS.split(/\s+/).filter(Boolean) : []),
     ]
     console.log(`[harness] launch arm: ${armArgs.join(' ') || 'default'}`)
     const app = await electron.launch({
