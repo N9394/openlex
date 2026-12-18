@@ -39,11 +39,34 @@ function _configure({ embed, qdrant } = {}) {
 }
 
 // ── state ────────────────────────────────────────────────────────────────
+function isLibraryState(s) {
+  return !!s && typeof s === 'object' && !Array.isArray(s) && Array.isArray(s.folders) && (s.files === undefined || (s.files !== null && typeof s.files === 'object' && !Array.isArray(s.files)))
+}
+
+function backupCorruptLibrary(f, err) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = `${f}.corrupt-${ts}`
+  try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+  const e = new Error(`library store is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+  e.code = 'LIBRARY_CORRUPT'
+  return e
+}
+
 function readState() {
-  try {
-    const s = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'))
-    return { folders: Array.isArray(s.folders) ? s.folders : [], files: s.files && typeof s.files === 'object' ? s.files : {} }
-  } catch { return { folders: [], files: {} } }
+  let raw
+  try { raw = fs.readFileSync(STATE_PATH, 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') return { folders: [], files: {} }
+    throw err
+  }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (err) { throw backupCorruptLibrary(STATE_PATH, err) }
+  if (!isLibraryState(parsed)) {
+    const e = new Error(`library store is corrupt: ${path.basename(STATE_PATH)} (not a library state)`)
+    e.code = 'LIBRARY_CORRUPT'
+    try { fs.copyFileSync(STATE_PATH, `${STATE_PATH}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+    throw e
+  }
+  return { folders: parsed.folders, files: parsed.files || {} }
 }
 
 function writeState(s) {
