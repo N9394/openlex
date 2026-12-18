@@ -93,7 +93,10 @@ export const test = base.extend({
 
     console.log('[harness] launching Electron')
     const app = await electron.launch({
-      args: ['.'],
+      // Direct connections only: a runner's system proxy would otherwise
+      // intercept the App's requests to its own 127.0.0.1 backend (the load
+      // never finished on macOS/Windows/Linux runners).
+      args: ['.', '--no-proxy-server'],
       cwd: APP_ROOT,
       env,
       recordVideo: { dir: testInfo.outputPath('video') },
@@ -118,17 +121,21 @@ export const test = base.extend({
       console.log(`[harness] ${name}: ${r === 'hung' || String(r).startsWith('hung') ? r : 'ok'}`)
       return r
     }
-    await bounded('page load', page.waitForLoadState('domcontentloaded').catch((e) => e.message), 60000)
-    await bounded('tracing.start', app.context().tracing.start({ screenshots: true, snapshots: true }).then(() => 'ok'))
+    // A trace is kept on failure when the runner supports it; a hanging
+    // tracing.start (seen on CI) must not hold the journey.
+    await bounded('page load', page.waitForLoadState('domcontentloaded').then(() => 'ok', (e) => e.message), 60000)
+    const trace = await bounded('tracing.start', app.context().tracing.start({ screenshots: true, snapshots: true }).then(() => 'ok'), 10000)
+    const tracing = trace === 'ok'
 
     await use({ app, page })
 
     const failed = testInfo.status !== testInfo.expectedStatus
     if (failed) {
       await page.screenshot({ path: testInfo.outputPath('failure.png') }).catch(() => {})
-      await app.context().tracing.stop({ path: testInfo.outputPath('trace.zip') }).catch(() => {})
-    } else {
-      await app.context().tracing.stop().catch(() => {})
+    }
+    if (tracing) {
+      if (failed) await app.context().tracing.stop({ path: testInfo.outputPath('trace.zip') }).catch(() => {})
+      else await app.context().tracing.stop().catch(() => {})
     }
     const video = page.video()
     await app.close()
