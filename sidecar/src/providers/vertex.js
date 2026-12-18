@@ -20,9 +20,33 @@ const anthropic = require('./anthropic')
 const openai = require('./openai')
 
 const SCOPE = 'https://www.googleapis.com/auth/cloud-platform'
+// The only host that may receive the signed assertion. `token_uri` is Google
+// metadata, not a user choice: the assertion is addressed to it (aud) and the
+// cloud-platform scope is Google's, so any other host could only collect a
+// signed identity proof, never mint a token. One documented entry; adding
+// another is a deliberate line here, not a config value.
+const TOKEN_URI = 'https://oauth2.googleapis.com/token'
+const TOKEN_HOSTS = new Set(['oauth2.googleapis.com'])
 const tokenCache = new Map() // client_email|'gcloud' → { token, exp }
 
 const b64url = (b) => Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
+
+/** The validated token endpoint: https, Google host, exact path, no userinfo/port/query. */
+function tokenUri(sa) {
+  const raw = String(sa?.token_uri || TOKEN_URI)
+  let u
+  try { u = new URL(raw) } catch { throw tokenUriError(raw) }
+  const ok = u.protocol === 'https:' && TOKEN_HOSTS.has(u.hostname) && u.pathname === '/token' &&
+    !u.username && !u.password && !u.port && !u.search && !u.hash
+  if (!ok) throw tokenUriError(u.hostname || raw)
+  return TOKEN_URI
+}
+
+function tokenUriError(host) {
+  const e = new Error(`Vertex AI: token_uri host "${host}" is not allowed; only ${TOKEN_URI} may receive the signed assertion`)
+  e.code = 'VERTEX_TOKEN_URI_NOT_ALLOWED'
+  return e
+}
 
 function parseServiceAccount(key) {
   if (!key) return null
@@ -33,10 +57,10 @@ function parseServiceAccount(key) {
 }
 
 /** Signed JWT assertion for the OAuth2 JWT-bearer grant. */
-function jwtAssertion(sa, now = Math.floor(Date.now() / 1000)) {
+function jwtAssertion(sa, now = Math.floor(Date.now() / 1000), uri = tokenUri(sa)) {
   const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))
   const claims = b64url(JSON.stringify({
-    iss: sa.client_email, scope: SCOPE, aud: sa.token_uri || 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
+    iss: sa.client_email, scope: SCOPE, aud: uri, iat: now, exp: now + 3600,
   }))
   const sig = crypto.createSign('RSA-SHA256').update(`${header}.${claims}`).sign(sa.private_key)
   return `${header}.${claims}.${b64url(sig)}`
@@ -49,10 +73,11 @@ async function accessToken(key, opts = {}) {
   if (hit && hit.exp - 60000 > Date.now()) return hit.token
   let token, ttl
   if (sa) {
-    const res = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+    const uri = tokenUri(sa)
+    const res = await fetch(uri, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwtAssertion(sa) }),
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwtAssertion(sa, undefined, uri) }),
       signal: AbortSignal.timeout(opts.timeoutMs || 30000),
     })
     const json = await res.json().catch(() => ({}))
@@ -107,4 +132,4 @@ async function test(p, key) {
   return { ok: true, sample: r.content.slice(0, 40) }
 }
 
-module.exports = { complete, stream, test, jwtAssertion, accessToken, target, _tokenCache: tokenCache }
+module.exports = { complete, stream, test, jwtAssertion, accessToken, target, tokenUri, TOKEN_URI, _tokenCache: tokenCache }
