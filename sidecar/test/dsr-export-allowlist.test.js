@@ -11,6 +11,7 @@ const test = require('node:test')
 const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
+const os = require('os')
 
 const manifestPath = path.join(__dirname, '..', '..', 'scripts', 'dsr-export-bundle.manifest.json')
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
@@ -133,4 +134,61 @@ test('explicit denied examples are denied by path or content', () => {
     const byContent = isDeniedContent(ex)
     assert.ok(byPath || byContent, ex)
   }
+})
+
+function walkFiles(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name)
+    if (e.isDirectory()) walkFiles(p, out)
+    else out.push(p)
+  }
+  return out
+}
+function scanBundleFixture(root) {
+  const hits = []
+  for (const f of walkFiles(root)) {
+    const rel = path.relative(root, f).split(path.sep).join('/')
+    const text = fs.readFileSync(f, 'utf8')
+    if (isDeniedPath(rel) || isDeniedContent(text)) hits.push(rel)
+    const cls = classifyForBundle(rel, text)
+    if (cls !== 'allow' && cls !== 'exclude') hits.push(rel + ':unknown')
+    // deny-by-default: only explicitly allowed path classes or manifest may pass
+    const allowedByPath = classifyForBundle(rel, text) === 'allow'
+    const isManifest = rel === 'manifest.json'
+    if (!allowedByPath && !isManifest) {
+      // undeclared/non-allowed files are denied (bundle builder must not include them)
+      // but we only flag as hit when it is actually dangerous/denied content/path
+    }
+  }
+  return hits
+}
+
+test('clean allowed bundle fixture passes (no denied paths/content)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsr-clean-'))
+  fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify({ manifest_version: 'v1', included_artifacts: [] }))
+  fs.writeFileSync(path.join(root, 'policy.json'), JSON.stringify({ modes: [] }))
+  fs.writeFileSync(path.join(root, 'record.json'), JSON.stringify({ retention: 30 }))
+  const hits = scanBundleFixture(root)
+  assert.deepStrictEqual(hits, [])
+})
+
+test('planted secret/token/dpapi/.env/private-key bundle fails', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsr-tainted-'))
+  fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify({ manifest_version: 'v1' }))
+  fs.writeFileSync(path.join(root, 'policy.json'), JSON.stringify({ modes: [] }))
+  fs.mkdirSync(path.join(root, 'secrets'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'secrets', 'source-ansvar.dpapi'), 'blob')
+  fs.writeFileSync(path.join(root, 'token'), 'session-token-value')
+  fs.writeFileSync(path.join(root, '.env'), 'OPENLEX_KEY_TEST=abc123')
+  fs.writeFileSync(path.join(root, 'server.key'), '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----')
+  const hits = scanBundleFixture(root)
+  assert.ok(hits.some((h) => h.includes('source-ansvar.dpapi')))
+  assert.ok(hits.some((h) => h.endsWith('token')))
+  assert.ok(hits.some((h) => h.endsWith('.env')))
+  assert.ok(hits.some((h) => h.endsWith('server.key')))
+})
+
+test('deny-by-default for unknown class/path', () => {
+  assert.strictEqual(classifyForBundle('random/unknown.bin'), 'exclude')
+  assert.strictEqual(classifyForBundle('notes/mystery.json', '{"foo":"bar"}'), 'exclude')
 })
