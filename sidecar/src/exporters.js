@@ -80,6 +80,7 @@ function buildModel(doc, matter) {
 
 function escXml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') }
 function csvEscape(s) { const t = String(s ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
+function icsEscape(s) { return String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n') }
 
 function toCSV(rows, cols) {
   const head = cols.join(',')
@@ -128,7 +129,7 @@ function toICS(model) {
       `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
       // All-day events: DTEND is exclusive (RFC 5545), so it is the next day.
       `DTSTART;VALUE=DATE:${safe}`, `DTEND;VALUE=DATE:${new Date(Date.parse(`${safe.slice(0, 4)}-${safe.slice(4, 6)}-${safe.slice(6, 8)}T00:00:00Z`) + 86400000).toISOString().slice(0, 10).replace(/-/g, '')}`,
-      `SUMMARY:${String(d.text || 'Deadline').replace(/[,;\\\n]/g, ' ').slice(0, 100)}`,
+      `SUMMARY:${icsEscape(String(d.text || 'Deadline').slice(0, 100))}`,
       'END:VEVENT')
   }
   L.push('END:VCALENDAR')
