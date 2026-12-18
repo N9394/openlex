@@ -140,3 +140,23 @@ test('invalid path returns INVALID RUN / exit 2', () => {
   const { exitCodeFor } = require('../../scripts/scan-artifact-secrets.js')
   assert.strictEqual(exitCodeFor(report.result), 2)
 })
+
+test('P06 false positive: ALL_CAPS placeholder name in Bearer is not flagged', () => {
+  const root = mk('ol-scan-p06-placeholder-')
+  // Exact false-positive shapes from clean-build evidence (v1-2026-12-18, 68327c3):
+  // docs/guides/cloud-key.md and sidecar/src/providers/bedrock_retention.js
+  write(root, 'docs/guides/cloud-key.md', 'curl -H "Authorization: Bearer ADMIN_BEDROCK_API_KEY" https://example.invalid\n')
+  write(root, 'sidecar/src/providers/bedrock_retention.js', "const cmd = `curl -H \"Authorization: Bearer ADMIN_BEDROCK_API_KEY\" -d '{}'`\n")
+  const report = scanArtifactDir(root)
+  assert.strictEqual(report.result, 'PASS', JSON.stringify(report.hits))
+  assert.deepStrictEqual(report.hits, [])
+})
+
+test('P06 real Bearer token is still detected (no regression)', () => {
+  const root = mk('ol-scan-p06-real-')
+  // Real-looking token (mixed case + digits) must still FAIL.
+  write(root, 'leak.txt', 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.REALPAYLOAD.SIGNATURE123\n')
+  const report = scanArtifactDir(root)
+  assert.strictEqual(report.result, 'FAIL', JSON.stringify(report.hits))
+  assert.ok(ids(report).includes('P06'))
+})

@@ -39,7 +39,11 @@ function redactContext(text, index, len) {
 function isPlaceholder(value) {
   if (value == null) return true
   const v = String(value).trim().replace(/^['"]|['"]$/g, '')
-  return PLACEHOLDER_RE.test(v) || v.length < 8
+  if (PLACEHOLDER_RE.test(v) || v.length < 8) return true
+  // ALL_CAPS_SNAKE_CASE placeholder names like ADMIN_BEDROCK_API_KEY / YOUR_API_TOKEN.
+  // Real bearer/API secrets are not pure uppercase-name tokens.
+  if (/^[A-Z][A-Z0-9_]{7,}$/.test(v) && /(?:^|_)(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|BEARER|APIKEY|PLACEHOLDER|EXAMPLE|DUMMY|FAKE|SAMPLE|REDACTED|CHANGEME|XXX)(_|$)/.test(v)) return true
+  return false
 }
 
 function isHighEntropy(value) {
