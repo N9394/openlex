@@ -1,37 +1,27 @@
 "use strict"
 /**
- * Hub auth residual: Sec-Fetch-Site same-origin GET bypass (documents residual, not desired policy).
+ * Hub GET auth: same-origin Sec-Fetch-Site bypass removed (owner decision 3A).
  *
- * Task: 82fc2d298003 (OPENLEX-HUB-SEC-FETCH-SITE-BYPASS-TEST-V1)
- * Evidence: projects/openlex/hub-auth-boundary-evidence-2026-12-18.md (d7402b39, medium residual)
- * Baseline audited: a978649 (origin/main at time of test authoring)
+ * Policy (desired): GET and POST /api/hub/* require a trusted pane Origin
+ * (isPaneRequest) OR a valid bearer hub token. The former GET-only bypass that
+ * accepted Sec-Fetch-Site: same-origin without Origin and without bearer is
+ * removed. A local non-pane process must not reach /api/hub/* by spoofing
+ * Sec-Fetch-Site alone.
  *
- * RESIDUAL (not desired policy): server.js grants hub "pane" access for a GET /api/hub/*
- * request when Sec-Fetch-Site is "same-origin" WITHOUT requiring an Origin header and WITHOUT
- * requiring the bearer hub token. request_guard.js does not block Sec-Fetch-Site: same-origin
- * (it only blocks cross-site/same-site). A local non-pane process can therefore spoof
- * `Sec-Fetch-Site: same-origin` + loopback Host and reach GET /api/hub/* routes (e.g. /api/hub/info,
- * /api/hub/events) without ~/.lexvault/run/hub.token. POST /api/hub/* routes are NOT bypassed by
- * this header alone because the GET-only guard requires method===GET; POSTs fall back to isPaneRequest
- * which requires a trusted Origin.
- *
- * This test pins the current behavior so a future policy change is deliberate and reviewed.
- * It does NOT assert the behavior is correct or desired.
- *
+ * Task: a11119b7b8e3 (OPENLEX-3A-HUB-GET-BEARER-V1)
  *   node --test sidecar/test/hub_sec_fetch_bypass_invariant.test.js
  */
 
 const test = require('node:test')
 const assert = require('assert')
 const fs = require('fs')
+const net = require('net')
+const os = require('os')
 const path = require('path')
+const { spawn } = require('child_process')
 
 const serverPath = path.join(__dirname, '..', 'src', 'server.js')
-const guardPath = path.join(__dirname, '..', 'src', 'request_guard.js')
-const hubPath = path.join(__dirname, '..', 'src', 'hub.js')
-const server = fs.readFileSync(serverPath, 'utf8')
-const guard = fs.readFileSync(guardPath, 'utf8')
-const hub = fs.readFileSync(hubPath, 'utf8')
+const serverSrc = fs.readFileSync(serverPath, 'utf8')
 
 function lineOf(src, needle) {
   const idx = src.indexOf(needle)
@@ -39,83 +29,137 @@ function lineOf(src, needle) {
   return src.slice(0, idx).split('\n').length
 }
 
-test('documents residual, not desired policy: hub GET pane bypass accepts spoofable Sec-Fetch-Site same-origin without bearer token (server.js)', () => {
-  // server.js hub gate (around line 463-466 on a978649): the pane decision for /api/hub/*
-  // treats GET + Sec-Fetch-Site: same-origin as pane, bypassing hub.tokenOk(req).
+test('source invariant: hub GET same-origin Sec-Fetch-Site bypass is removed (owner 3A)', () => {
   const gateNeedle = "if (p.startsWith('/api/hub/')) {"
-  const paneNeedle = "const pane = isPaneRequest(req) || (req.method === 'GET' && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin')"
+  const paneNeedle = 'const pane = isPaneRequest(req)'
   const tokenNeedle = "if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })"
 
-  const gateLine = lineOf(server, gateNeedle)
-  const paneLine = lineOf(server, paneNeedle)
-  const tokenLine = lineOf(server, tokenNeedle)
+  const gateLine = lineOf(serverSrc, gateNeedle)
+  const paneLine = lineOf(serverSrc, paneNeedle)
+  const tokenLine = lineOf(serverSrc, tokenNeedle)
 
-  // Pin the structural ordering: gate -> pane classification -> token enforcement.
   assert.ok(gateLine < paneLine && paneLine < tokenLine,
     `expected hub gate ordering gate<pane<token, got ${gateLine},${paneLine},${tokenLine}`)
-
-  // Residual: the GET same-origin branch does NOT require req.headers.origin and does NOT
-  // require hub.tokenOk. It is keyed only on method===GET and Sec-Fetch-Site header value.
-  const paneExpr = server.slice(server.indexOf(paneNeedle), server.indexOf(paneNeedle) + paneNeedle.length)
-  assert.match(paneExpr, /req\.method === 'GET'/, 'residual is scoped to GET only (POSTs not bypassed by this branch)')
-  assert.match(paneExpr, /sec-fetch-site/, 'residual keyed on Sec-Fetch-Site header')
-  assert.match(paneExpr, /same-origin/, 'residual keyed on same-origin value')
-  assert.doesNotMatch(paneExpr, /hub\.tokenOk/, 'residual branch must not require bearer token (that is the point)')
-  // The weak branch itself does not require Origin; isPaneRequest does, but the OR bypasses it.
-  const weakBranch = "req.method === 'GET' && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin'"
-  assert.ok(paneExpr.includes(weakBranch), 'weak GET same-origin branch present verbatim')
-  assert.doesNotMatch(weakBranch, /headers\.origin|originOk/, 'weak branch does not require Origin (documents residual, not desired policy)')
-
-  // Cite actual lines for the audit trail (main/a978649 baseline expected ~463-465).
-  assert.ok(gateLine >= 400 && gateLine <= 500, `hub gate line moved unexpectedly: ${gateLine} (update evidence if intentional)`)
   assert.strictEqual(paneLine, gateLine + 1, `pane line should follow gate: gate=${gateLine} pane=${paneLine}`)
   assert.strictEqual(tokenLine, gateLine + 2, `token line should follow pane: gate=${gateLine} token=${tokenLine}`)
+
+  // The removed bypass must not reappear.
+  assert.doesNotMatch(serverSrc, /req\.method\s*===\s*'GET'\s*&&\s*String\(req\.headers\['sec-fetch-site'\]/,
+    'GET-only Sec-Fetch-Site same-origin bypass must not exist')
+  // Pane classification for hub must be the strong isPaneRequest only.
+  const hubBlock = serverSrc.slice(serverSrc.indexOf(gateNeedle), serverSrc.indexOf(gateNeedle) + 400)
+  assert.match(hubBlock, /const pane = isPaneRequest\(req\)/, 'hub pane must be isPaneRequest(req) only')
+  assert.doesNotMatch(hubBlock, /sec-fetch-site/, 'hub gate must not special-case Sec-Fetch-Site')
 })
 
-test('documents residual, not desired policy: request_guard allows same-origin Sec-Fetch-Site through (enabling condition, request_guard.js)', () => {
-  // request_guard.js only blocks cross-site/same-site Sec-Fetch-Site (line ~72-75 on a978649).
-  // It does NOT block same-origin. That means a spoofed Sec-Fetch-Site: same-origin passes the
-  // gate as long as Host is loopback and no foreign Origin is present.
-  const crossSiteNeedle = "if ((site === 'cross-site' || site === 'same-site') && !paneFile && !(origin !== undefined && originOk(origin, port, trusted))) {"
-  const crossSiteLine = lineOf(guard, crossSiteNeedle)
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-hub-get-bearer-'))
+let child = null
+let base = ''
+let token = ''
 
-  // The check targets cross-site and same-site only — same-origin is absent (the enabling condition).
-  assert.match(crossSiteNeedle, /cross-site/, 'request_guard blocks cross-site')
-  assert.match(crossSiteNeedle, /same-site/, 'request_guard blocks same-site')
-  assert.doesNotMatch(crossSiteNeedle, /'same-origin'/, 'request_guard does NOT block same-origin (enabling condition for the hub residual)')
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer()
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) })
+    s.on('error', reject)
+  })
+}
 
-  // Contrast: a real pane same-origin request is also accepted by the positive path (hostOk/originOk).
-  const hostNeedle = "if (!hostOk(req, port)) return { ok: false, status: 421, error: 'wrong host' }"
-  const hostLine = lineOf(guard, hostNeedle)
-  assert.ok(hostLine < crossSiteLine, `host gate should precede fetch-metadata gate: host=${hostLine} cross=${crossSiteLine}`)
-
-  // Cite lines for audit trail (a978649 baseline expected ~67 host, ~72 cross-site).
-  assert.ok(crossSiteLine >= 60 && crossSiteLine <= 90, `request_guard cross-site line moved unexpectedly: ${crossSiteLine}`)
+test.before(async () => {
+  const port = await freePort()
+  base = `http://127.0.0.1:${port}`
+  const env = {
+    ...process.env,
+    LEXVAULT_DATA_DIR: DATA,
+    OPENLEX_DATA_DIR: DATA,
+    LEXVAULT_SIDECAR_PORT: String(port),
+    OPENLEX_MONITORS: '0',
+  }
+  delete env.LEXVAULT_SIDECAR_CERT
+  delete env.LEXVAULT_SIDECAR_KEY
+  child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], { env, stdio: 'ignore' })
+  const regPath = path.join(DATA, 'run', 'sidecar.json')
+  const tokenPath = path.join(DATA, 'run', 'hub.token')
+  const deadline = Date.now() + 30000
+  for (;;) {
+    let up = false
+    try { up = (await fetch(`${base}/health`)).ok && fs.existsSync(regPath) && fs.existsSync(tokenPath) } catch { /* not up yet */ }
+    if (up) break
+    if (Date.now() > deadline) throw new Error('engine did not come up')
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  token = fs.readFileSync(tokenPath, 'utf8').trim()
+  assert.match(token, /^[a-f0-9]{64}$/)
 })
 
-test('documents residual, not desired policy: isPaneRequest requires Origin so it is NOT the weak path (server.js)', () => {
-  // server.js isPaneRequest (around line 179-182 on a978649) requires Origin + originOk + same-origin/same-site.
-  // This is the STRONGER pane check. The residual exists because line 464 ORs it with a weaker GET-only
-  // Sec-Fetch-Site check that has no Origin requirement.
-  const fnNeedle = "const isPaneRequest = (req) => {"
-  const bodyNeedle = "return !!req.headers.origin && requestGuard.originOk(req.headers.origin, config.PORT, TRUSTED_ORIGINS) && (site === 'same-origin' || site === 'same-site')"
-  const fnLine = lineOf(server, fnNeedle)
-  const bodyLine = lineOf(server, bodyNeedle)
-  assert.strictEqual(bodyLine, fnLine + 2, `isPaneRequest body should be 2 lines after fn: fn=${fnLine} body=${bodyLine}`)
-  assert.match(bodyNeedle, /!!req\.headers\.origin/, 'strong pane check requires Origin')
-  assert.match(bodyNeedle, /originOk/, 'strong pane check requires trusted origin')
+test.after(() => {
+  if (child) child.kill('SIGTERM')
+  fs.rmSync(DATA, { recursive: true, force: true })
 })
 
-test('hub token compare is timing-safe (hub.js) — token boundary exists but is bypassed by the residual above', () => {
-  // The token mechanism itself is sound; the residual is that the hub route gate skips it for
-  // GET same-origin. Pin the token mechanism so the test names the full picture.
-  const tokNeedle = "function tokenOk(req) {"
-  const cmpNeedle = "crypto.timingSafeEqual(given, want)"
-  const tokLine = lineOf(hub, tokNeedle)
-  const cmpLine = lineOf(hub, cmpNeedle)
-  assert.ok(cmpLine > tokLine, `tokenOk compare should follow definition: def=${tokLine} cmp=${cmpLine}`)
-  assert.match(hub, /Bearer /, 'token expects Bearer scheme')
-  // Also pin the length guard that makes timingSafeEqual safe to call.
-  const lenGuard = "given.length === want.length && crypto.timingSafeEqual(given, want)"
-  assert.ok(hub.includes(lenGuard), 'tokenOk checks length before timingSafeEqual (hub.js:' + lineOf(hub, lenGuard) + ')')
+test('GET /api/hub/info without bearer is rejected even with spoofed Sec-Fetch-Site same-origin (owner 3A)', async () => {
+  const res = await fetch(`${base}/api/hub/info`, {
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+  })
+  assert.strictEqual(res.status, 401)
+  const body = await res.json()
+  assert.strictEqual(body.error, 'hub token required')
+})
+
+test('GET /api/hub/events without bearer is rejected even with spoofed Sec-Fetch-Site same-origin (owner 3A)', async () => {
+  const res = await fetch(`${base}/api/hub/events`, {
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+  })
+  assert.strictEqual(res.status, 401)
+})
+
+test('GET /api/hub/info with valid bearer is accepted', async () => {
+  const res = await fetch(`${base}/api/hub/info`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  assert.strictEqual(res.status, 200)
+  const body = await res.json()
+  assert.equal(typeof body.version, 'string')
+  assert.ok(body.peers && typeof body.peers === 'object')
+})
+
+test('GET /api/hub/info with trusted pane Origin + same-origin is accepted (no regression for real pane)', async () => {
+  const res = await fetch(`${base}/api/hub/info`, {
+    headers: {
+      Origin: base,
+      'Sec-Fetch-Site': 'same-origin',
+    },
+  })
+  assert.strictEqual(res.status, 200)
+  const body = await res.json()
+  assert.equal(typeof body.version, 'string')
+})
+
+test('POST /api/hub/ack without bearer and no pane Origin is rejected (no regression)', async () => {
+  const res = await fetch(`${base}/api/hub/ack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+    body: JSON.stringify({ id: 'x' }),
+  })
+  assert.strictEqual(res.status, 401)
+})
+
+test('POST /api/hub/ack with valid bearer is accepted', async () => {
+  const res = await fetch(`${base}/api/hub/ack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ id: 'nonexistent' }),
+  })
+  assert.strictEqual(res.status, 200)
+  const body = await res.json()
+  assert.strictEqual(body.ok, true)
+})
+
+test('non-hub route without bearer is still rejected (no regression to global POST gate)', async () => {
+  const res = await fetch(`${base}/api/policy`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rule: { mode: 'local-only' } }),
+  })
+  assert.strictEqual(res.status, 401)
 })
