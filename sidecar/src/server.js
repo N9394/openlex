@@ -453,15 +453,12 @@ async function handle(req, res) {
 
     // Setup state for the first-run flow: token, model, packs.
     // ── Hub: offline link with the desktop app ──────────────────────────
-    // Pane (same origin, browser sets Sec-Fetch-Site) or a local process
-    // holding ~/.lexvault/run/hub.token. The hub/events stream is an
-    // EventSource GET: Chromium sends Sec-Fetch-Site but no Origin on
-    // same-origin EventSource connections, so a GET pane is recognised by
-    // the fetch metadata request_guard already validated (a foreign Origin
-    // is refused there, before routing). POSTs keep the full
-    // isPaneRequest test above.
+    // Pane (same origin, browser sets Sec-Fetch-Site + Origin) or a local
+    // process holding ~/.lexvault/run/hub.token. Owner decision 3A: GET and
+    // POST /api/hub/* both require a trusted pane Origin or a valid bearer
+    // token — the former GET-only Sec-Fetch-Site same-origin bypass is gone.
     if (p.startsWith('/api/hub/')) {
-      const pane = isPaneRequest(req) || (req.method === 'GET' && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin')
+      const pane = isPaneRequest(req)
       if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const from = pane ? 'word' : String(req.headers['x-openlex-client'] || 'local').slice(0, 20)
       if (req.method === 'GET' && p === '/api/hub/info') {
