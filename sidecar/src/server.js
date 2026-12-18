@@ -450,7 +450,11 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/api/status') {
-      const llm = await llmPing()
+      // An unauthenticated read must not spawn the keychain helper: llmPing
+      // answers hasKey from env/cache only. Pane and hub-token requests may
+      // read the store.
+      const authed = isPaneRequest(req) || hub.tokenOk(req)
+      const llm = await llmPing({ localOnly: !authed })
       // One health object for chip/chat/dialog/Diagnose (F-04/F-05/F-23):
       // selected model, size, port owner, reachability and reason.
       const modelHealth = await localModels.health(llm).catch(() => null)
@@ -1134,6 +1138,9 @@ async function handle(req, res) {
     }
     if (req.method === 'GET' && p === '/api/providers') {
       const cur = providerSettings.load()
+      // An unauthenticated read must not spawn the keychain helper: answer
+      // hasKey from env/cache only. Pane and hub-token requests may read the store.
+      const authed = isPaneRequest(req) || hub.tokenOk(req)
       const list = []
       for (const id of Object.keys(PROVIDERS)) {
         const d = providerSettings.resolve(id)
@@ -1141,7 +1148,7 @@ async function handle(req, res) {
           id, label: d.label, labels: { en: d.label, de: d.labelDe || d.label }, kind: d.kind, local: !!d.local, needsKey: d.needsKey,
           baseUrl: d.baseUrl || null, model: d.model || d.defaultModel || null, models: d.models || [],
           region: d.region || null, project: d.project || null,
-          ctx: d.ctx || null, hasKey: d.needsKey ? await secrets.hasKey(id) : null,
+          ctx: d.ctx || null, hasKey: d.needsKey ? (authed ? await secrets.hasKey(id) : secrets.hasKeyLocal(id)) : null,
           // The picker (desktop app, Word pane): section, one plain line, who gets the data.
           group: d.group || 'other', about: d.about || null, company: d.company || null, keyHelp: d.keyHelp || null,
           usParent: !!d.usParent, noticeSeen: d.local ? null : cloudNotice.seen(id),
@@ -1377,12 +1384,18 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/api/setup/status') {
+      // The Word pane is the only caller. A bare local program gets no token,
+      // model or registry state, and the cached registry is served - never
+      // fetched or written (the download path fetches on demand).
+      if (!isPaneRequest(req) && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'token required' })
       return sendJson(res, 200, {
         token: !!loadToken(),
         model: resolveModelPath() ? config.LLM_MODEL : null,
         models: await downloads.installedModels(),
         packs: packStore.installedJurisdictions(),
-        available: await downloads.fetchRegistry().then((r) => r.models ? Object.keys(r.models) : []).catch(() => []),
+        // Cached registry only: an unauthenticated GET must not fetch or write
+        // it (the download path still fetches on demand).
+        available: Object.keys(downloads.cachedRegistry()?.models || {}),
       })
     }
 
