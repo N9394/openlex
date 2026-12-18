@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { parseStat, readProcState, childrenOf, verdict, procReport, formatProcReport } from './proc-state.mjs'
+import { parseStat, readProcState, childrenOf, verdict, procReport, formatProcReport,
+  parseThreadStat, readThreadSnapshot, diffThreads, threadReport, formatThreadReport } from './proc-state.mjs'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-proc-'))
 const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text) }
@@ -61,6 +62,63 @@ test('procReport joins metrics with /proc state and the child tree', () => {
   const lines = formatProcReport(r)
   assert.match(lines[0], /type=Browser pid=100 .*verdict=blocked:do_epoll_wait/)
   assert.ok(lines.some((l) => /tree depth=1 parent=101 pid=102 comm=electron/.test(l)))
+})
+
+// Threads of the Tab process 102: two wait on the same futex, one runs.
+write('102/task/102/comm', 'electron\n')
+write('102/task/102/stat', '102 (electron) S 101 102 102 0 -1 0 0 0 0 0 10 5\n')
+write('102/task/102/wchan', 'futex_do_wait\n')
+write('102/task/1021/comm', 'Chrome_IOThread\n')
+write('102/task/1021/stat', '1021 (Chrome_IOThread) S 101 102 102 0 -1 0 0 0 0 0 4 2\n')
+write('102/task/1021/wchan', 'futex_do_wait\n')
+write('102/task/1022/comm', 'Compositor\n')
+write('102/task/1022/stat', '1022 (Compositor) R 101 102 102 0 -1 0 0 0 0 0 7 4\n')
+write('102/task/1022/wchan', '0\n')
+
+test('parseThreadStat keeps a comm with parentheses and the CPU ticks', () => {
+  assert.deepEqual(parseThreadStat('9 (Thread (x)) S 1 9 9 0 -1 0 0 0 0 0 3 4'), { tid: 9, comm: 'Thread (x)', state: 'S', utime: 3, stime: 4 })
+  assert.equal(parseThreadStat('not a stat line'), null)
+})
+
+test('readThreadSnapshot lists every thread sorted by tid', () => {
+  const s = readThreadSnapshot(102, root)
+  assert.deepEqual(s.threads.map((t) => t.tid), [102, 1021, 1022])
+  assert.deepEqual(s.threads.map((t) => t.comm), ['electron', 'Chrome_IOThread', 'Compositor'])
+  assert.equal(s.threads[1].wchan, 'futex_do_wait')
+  assert.deepEqual(s.errors, {})
+})
+
+test('a pid without a task dir is an error row, never a throw', () => {
+  const s = readThreadSnapshot(999, root)
+  assert.deepEqual(s.threads, [])
+  assert.equal(s.errors.task, 'ENOENT')
+})
+
+test('diffThreads computes per-thread CPU and groups threads by wchan', () => {
+  const before = readThreadSnapshot(102, root)
+  const after = { pid: 102, threads: before.threads.map((t) => ({ ...t, utime: t.utime + 5, stime: t.stime })) }
+  const d = diffThreads(before, after, 500)
+  // 5 ticks over half a second at 100 Hz is 10 %.
+  assert.deepEqual(d.rows.map((r) => [r.tid, r.ticks, r.cpuPct]), [[102, 5, 10], [1021, 5, 10], [1022, 5, 10]])
+  assert.deepEqual(d.groups.map((g) => [g.wchan, g.tids]), [['futex_do_wait', [102, 1021]], ['0', [1022]]])
+})
+
+test('threadReport samples twice and formatThreadReport names the shared futex', async () => {
+  const r = await threadReport(102, { root, sampleMs: 20 })
+  assert.equal(r.rows.length, 3)
+  assert.ok(r.elapsedMs >= 0)
+  const lines = formatThreadReport(r, 'Tab')
+  assert.match(lines[0], /host=Tab pid=102 threads=3/)
+  assert.ok(lines.some((l) => /shared wchan=futex_do_wait count=2 tids=102,1021/.test(l)))
+  assert.ok(!lines.some((l) => /shared wchan=0/.test(l)))
+  assert.ok(lines.some((l) => /tid=1022 comm=Compositor state=R wchan=0/.test(l)))
+})
+
+test('formatThreadReport keeps unreadable fields visible', async () => {
+  const r = await threadReport(999, { root, sampleMs: 1 })
+  const lines = formatThreadReport(r, 'Browser')
+  assert.match(lines[0], /host=Browser pid=999 threads=0/)
+  assert.ok(lines.some((l) => /unreadable\(task=ENOENT\)/.test(l)))
 })
 
 test('an unreadable /proc root still reports the metric rows', () => {
