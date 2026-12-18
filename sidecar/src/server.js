@@ -709,6 +709,8 @@ async function handle(req, res) {
 
     // ── Harness map (routes, hooks, agents, features — layered config) ───
     if (p === '/api/harness' || p.startsWith('/api/harness/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const harness = require('./harness')
       const routing = require('./routing')
       require('./workspace').setBase(require('./agent-config').load().workspace)
