@@ -398,6 +398,37 @@ test('retention: old lines removed with a marker (count and dates), the chain st
   assert.deepStrictEqual(record.setSettings({ keepMonths: 'all' }).keepMonths, null)
 })
 
+test('size bound: prune when chain log exceeds max bytes (default-off retention)', () => {
+  reset()
+  const prev = process.env.OPENLEX_RECORD_MAX_BYTES
+  process.env.OPENLEX_RECORD_MAX_BYTES = String(70 * 1024) // small bound for the test
+  try {
+    fs.mkdirSync(path.dirname(policy.AUDIT_PATH), { recursive: true })
+    // append enough records to exceed the bound (each ~270B)
+    for (let i = 0; i < 400; i++) {
+      chain.append(policy.AUDIT_PATH, { ts: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), provider: 'local', model: 'm', call: 'chat', decision: 'allowed', n: i })
+    }
+    const before = fs.statSync(policy.AUDIT_PATH).size
+    assert.ok(before > 70 * 1024, `expected over bound, got ${before}`)
+    // fail-before condition (on unfixed code applyRetention would return [] with keepMonths null): file stays over bound
+    // pass-after: applyRetention prunes by size
+    const r = record.applyRetention()
+    const after = fs.statSync(policy.AUDIT_PATH).size
+    assert.ok(after <= 70 * 1024, `expected <= bound after prune, got ${after} (before ${before})`)
+    assert.ok(r.some((x) => x.by === 'size' && x.removed && x.removed.count > 0), `expected size prune result: ${JSON.stringify(r)}`)
+    const v = chain.verify(policy.AUDIT_PATH)
+    assert.ok(v.ok, `chain verify failed: ${v.broken && v.broken.why}`)
+    // newest records readable (last appended n=399)
+    const lines = fs.readFileSync(policy.AUDIT_PATH, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    const entries = lines.filter((e) => e.chain !== 'start')
+    assert.ok(entries.length > 0)
+    const last = entries[entries.length - 1]
+    assert.strictEqual(last.n, 399)
+  } finally {
+    if (prev === undefined) delete process.env.OPENLEX_RECORD_MAX_BYTES; else process.env.OPENLEX_RECORD_MAX_BYTES = prev
+  }
+})
+
 test('export: PDF, CSV and Markdown in the matter folder (or "records" for all matters) with explanation, summary, table and check', async () => {
   reset()
   const m = matters.create({ title: 'Export matter', number: '2026-17' })
