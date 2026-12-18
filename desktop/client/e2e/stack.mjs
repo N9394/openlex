@@ -36,6 +36,13 @@ export async function startStack(opts = {}) {
   const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-e2e-'))
   const seen = []
   const model = http.createServer((req, res) => {
+    // Ollama-style discovery: the App probes this to decide whether an AI
+    // program "on this computer" is ready (local_models.health). Without it
+    // a perfectly answering fake model reads as not installed.
+    if (req.method === 'GET' && (req.url === '/api/tags' || req.url === '/v1/models')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify({ models: [{ name: 'gpt-test', model: 'gpt-test', size: 1 }], data: [{ id: 'gpt-test' }] }))
+    }
     let raw = ''
     req.on('data', (c) => { raw += c })
     req.on('end', () => {
