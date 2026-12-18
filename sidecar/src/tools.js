@@ -12,6 +12,7 @@ const path = require('path')
 const { lawDigest } = require('./compress')
 const { compressToolOutput } = require('./compression')
 const { getCatalogText, getSchemas } = require('./catalog')
+const { safeErrMessage } = require('./providers/common')
 
 /** Language for EU texts: explicit, else the document's language, else English. */
 function euLang(explicit, doc) {
@@ -288,7 +289,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
       try {
         hits = await library.search(query, { matterId: require('./policy').currentMatter(), limit: 6 })
       } catch (err) {
-        return { output: `FIRM LIBRARY ERROR: ${err.message}` }
+        return { output: `FIRM LIBRARY ERROR: ${safeErrMessage(err)}` }
       }
       if (!hits.length) return { output: `NO RESULTS in the firm library for "${query}".` }
       const lines = hits.map((h) => `[${h.title} · part ${h.chunk + 1}] ${h.text.replace(/\s+/g, ' ').slice(0, 600)}`)
@@ -334,7 +335,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         }
       } catch (err) {
         if (err.code === 'window') return { output: `RIS: not looked up. ${err.plain}.` }
-        return { output: `RIS ERROR: ${err.message}` }
+        return { output: `RIS ERROR: ${safeErrMessage(err)}` }
       }
     }
 
@@ -352,7 +353,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
           webSources: r.results.map((x) => ({ title: x.title || x.celex, url: x.url, inForce: x.inForce })),
         }
       } catch (err) {
-        return { output: `EUR-Lex ERROR: ${err.message}` }
+        return { output: `EUR-Lex ERROR: ${safeErrMessage(err)}` }
       }
     }
 
@@ -370,7 +371,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
           lawSources: [{ chunk_id: null, source_name: `CELEX ${r.celex}`, section: r.article ? `Art. ${r.article}` : '', snippet: String(r.text || '').replace(/\s+/g, ' ').slice(0, 140), url: r.url || null, origin: 'online', from: 'EUR-Lex' }],
         }
       } catch (err) {
-        return { output: `EUR-Lex ERROR: ${err.message}` }
+        return { output: `EUR-Lex ERROR: ${safeErrMessage(err)}` }
       }
     }
 
@@ -409,7 +410,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         const r = ls.setEnabled(String(args.source || ''), true)
         const st = (await ls.status()).find((s) => s.id === r.id)
         return { output: `Switched on: ${st.status}${st.state === 'needs_key' ? `. It needs a key: use request_law_source_key.` : ''}` }
-      } catch (err) { return { output: `LAW SOURCE ERROR: ${err.plain || err.message}` } }
+      } catch (err) { return { output: `LAW SOURCE ERROR: ${err.plain || safeErrMessage(err)}` } }
     }
 
     case 'request_law_source_key': {
@@ -419,7 +420,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         if (!c.needsKey && !c.optionalKey) return { output: `${c.label} needs no key.` }
         const keyRequest = { source: c.id, label: c.label, labelDe: c.de?.label || c.label, keyHelp: c.keyHelp || null, keyHelpDe: c.de?.keyHelp || null, guide: `${ls.GUIDE}#${c.guide || c.id}`, signIn: !!c.signIn }
         return { output: `A secure field for the ${c.label} key is now shown to the lawyer, with these steps: ${c.keyHelp || keyRequest.guide}. The key goes straight into this computer's keychain; do not ask for it in the chat. Tell the lawyer in one or two sentences what to do, then wait.`, keyRequest }
-      } catch (err) { return { output: `LAW SOURCE ERROR: ${err.plain || err.message}` } }
+      } catch (err) { return { output: `LAW SOURCE ERROR: ${err.plain || safeErrMessage(err)}` } }
     }
 
     case 'get_law_source': {
@@ -435,21 +436,21 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
           lawSources: [{ chunk_id: null, source_name: r.citation || r.title || r.sourceLabel, section: args.article ? String(args.article) : '', snippet: String(r.text || '').replace(/\s+/g, ' ').slice(0, 140), url: r.url || null, origin: r.local ? 'copy' : 'online', from: r.sourceLabel || r.source, ...(r.sourceLabelDe ? { fromDe: r.sourceLabelDe } : {}) }],
         }
       } catch (err) {
-        return { output: `LAW SOURCE ERROR: ${err.plain || err.message}` }
+        return { output: `LAW SOURCE ERROR: ${err.plain || safeErrMessage(err)}` }
       }
     }
 
     case 'download_to_matter': {
       const guard = require('./web/guard')
       let u
-      try { u = await guard.assertPublicUrl(args.url) } catch (err) { return { output: `ERROR: ${err.message}` } }
+      try { u = await guard.assertPublicUrl(args.url) } catch (err) { return { output: `ERROR: ${safeErrMessage(err)}` } }
       const blocked = guard.checkWeb(u.hostname, name) || await guard.webHook(u.hostname, name, u)
       if (blocked) return { output: blocked }
       try {
         const r = await require('./web/browser').downloadToMatter(u.href, require('./workspace').matterFolder(currentMatterName()))
         return { output: `DOWNLOADED ${r.file} (${r.contentType || 'unknown type'}, ${Math.round(r.bytes / 1024)} KB) from ${r.finalUrl} at ${r.fetchedAt}, sha256 ${r.sha256.slice(0, 12)}… → ${r.path}` }
       } catch (err) {
-        return { output: `DOWNLOAD ERROR: ${err.message}` }
+        return { output: `DOWNLOAD ERROR: ${safeErrMessage(err)}` }
       }
     }
 
@@ -457,7 +458,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
     case 'web_save': {
       const guard = require('./web/guard')
       let u
-      try { u = await guard.assertPublicUrl(args.url) } catch (err) { return { output: `ERROR: ${err.message}` } }
+      try { u = await guard.assertPublicUrl(args.url) } catch (err) { return { output: `ERROR: ${safeErrMessage(err)}` } }
       const blocked = guard.checkWeb(u.hostname, name) || await guard.webHook(u.hostname, name, u)
       if (blocked) return { output: blocked }
       const browser = require('./web/browser')
@@ -470,7 +471,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         const r = await browser.saveToMatter(u.href, require('./workspace').matterFolder(currentMatterName()))
         return { output: `SAVED "${r.title}" (${r.finalUrl}) at ${r.fetchedAt} — page text, screenshot and provenance (sha256 ${r.sha256.text.slice(0, 12)}…) in ${path.dirname(r.files[0])}` }
       } catch (err) {
-        return { output: `BROWSER ERROR: ${err.message}` }
+        return { output: `BROWSER ERROR: ${safeErrMessage(err)}` }
       }
     }
 
@@ -566,7 +567,8 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         const loc = fo.write(args.path, args.content, { append: name === 'append_file' })
         return { output: `${name === 'write_file' ? 'written' : 'appended'}: ${loc.abs}` }
       } catch (e) {
-        return { output: `ERROR: ${e.message}${/configuration/.test(e.message) ? '. Save your output in a matter folder instead.' : ''}` }
+        const msg = safeErrMessage(e)
+        return { output: `ERROR: ${msg}${/configuration/.test(e.message) ? '. Save your output in a matter folder instead.' : ''}` }
       }
     }
 
@@ -577,7 +579,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         if (!r.text.trim()) return { output: `${r.loc.rel || args.path}: no readable text (perhaps a scanned document).` }
         return { output: r.text + (r.more !== null ? `\n…(${r.total} characters in total — read on with start: ${r.more})` : '') }
       } catch (e) {
-        return { output: `ERROR: ${e.message}` }
+        return { output: `ERROR: ${safeErrMessage(e)}` }
       }
     }
 
@@ -591,7 +593,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         const cap = r.truncated ? `\n…only the first ${r.files.length} files are shown (the folder is large). List a subfolder or search to find more.` : ''
         return { output: `${head}:\n` + r.files.map((f) => `${f.path} (${f.size} B)`).join('\n') + cap }
       } catch (e) {
-        return { output: `ERROR: ${e.message}` }
+        return { output: `ERROR: ${safeErrMessage(e)}` }
       }
     }
 
@@ -605,7 +607,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         if (!r.hits.length) return { output: `NO MATCHES for "${args.query}" in ${where}${cap}` }
         return { output: `MATCHES for "${args.query}":\n` + r.hits.map((h) => `${h.file}:${h.line}  ${h.text}`).join('\n') + cap }
       } catch (e) {
-        return { output: `ERROR: ${e.message}` }
+        return { output: `ERROR: ${safeErrMessage(e)}` }
       }
     }
 
@@ -615,7 +617,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         const r = fo.remove(args.path)
         return { output: `deleted: ${r.loc.abs} (a copy is kept in OpenLex's history and can be restored)` }
       } catch (e) {
-        return { output: `ERROR: ${e.message}` }
+        return { output: `ERROR: ${safeErrMessage(e)}` }
       }
     }
 
@@ -625,7 +627,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         const r = fo.rename(args.path, args.to)
         return { output: `renamed: ${r.from.abs} → ${r.to.abs}` }
       } catch (e) {
-        return { output: `ERROR: ${e.message}` }
+        return { output: `ERROR: ${safeErrMessage(e)}` }
       }
     }
 
@@ -641,7 +643,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         const counts = `${model.clauses.length} clauses · ${model.obligations.length} obligations · ${model.deadlines.length} deadlines`
         return { output: `exported ${out.ext.toUpperCase()} → ${p} (${counts})` }
       } catch (e) {
-        return { output: `ERROR: ${e.message}` }
+        return { output: `ERROR: ${safeErrMessage(e)}` }
       }
     }
 
@@ -688,7 +690,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
       const content = ws.readFile(`playbooks/${name}.json`, 200000)
       if (content === null) return { output: `ERROR: no playbook "${name}" in the workspace playbooks/ folder` }
       let rules
-      try { rules = JSON.parse(content) } catch (e) { return { output: `ERROR: playbook ${name} is not valid JSON: ${e.message}` } }
+      try { rules = JSON.parse(content) } catch (e) { return { output: `ERROR: playbook ${name} is not valid JSON: ${safeErrMessage(e)}` } }
       const findings = []
       const docText = String(doc.text || '')
       for (const rule of rules || []) {
@@ -708,7 +710,7 @@ async function dispatch({ doc, memory, search, embeddings, packStore }, rawName,
         const out = await ws.runBash(args.command)
         return { output: out }
       } catch (e) {
-        return { output: `ERROR: ${e.message}` }
+        return { output: `ERROR: ${safeErrMessage(e)}` }
       }
     }
 
