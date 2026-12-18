@@ -74,7 +74,7 @@ async function routed(kind, messages, opts, runLocal, runCloud) {
       if (!firstErr || (firstErr.code === 'POLICY_BLOCKED' && err.code !== 'POLICY_BLOCKED')) firstErr = err
       const last = i === cands.length - 1
       if (last || streamed || !retryable(err) || opts.signal?.aborted) throw err.code === 'POLICY_BLOCKED' && firstErr ? firstErr : err
-      console.warn(`[llm] ${c.provider.id} failed for ${opts.role || opts.phase || kind} (${String(err.message).slice(0, 120)}), trying ${cands[i + 1].provider.id}`)
+      console.warn(`[llm] ${c.provider.id} failed for ${opts.role || opts.phase || kind} (${safeErrMessage(String(err.message).slice(0, 120))}), trying ${cands[i + 1].provider.id}`)
     }
   }
   throw firstErr || new Error('no model provider available')
@@ -195,7 +195,7 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
       restorer?.flush()
       r = { ...r, content: red.restore(r.content), reasoning: red.restore(r.reasoning) }
     }
-    try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local, reservation }) } catch (err) { console.warn('[spend] not recorded:', err.message) }
+    try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local, reservation }) } catch (err) { console.warn('[spend] not recorded:', safeErrMessage(err.message)) }
     policy.audit({ provider: p.id, model: p.model || null, ...(p.region ? { region: p.region } : {}), matter, call: kind, ...(opts.role || opts.phase ? { role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed', ok: true, ms: Date.now() - t0, inChars: chars(messagesOut), outChars: (r.content || '').length, ...(red ? { redacted: red.replaced, hidden: red.hidden, ...note } : {}) })
     return r
   } catch (err) {
@@ -302,9 +302,30 @@ async function testProvider(id) {
   }
 }
 
+/**
+ * Redact secrets from an error message string for console/log safety.
+ * Replaces known secret patterns (Bearer tokens, sk- prefixes, api_key= values)
+ * with `[REDACTED]` while preserving useful context and respecting a max length.
+ * @param {string} msg - The error/message string to redact.
+ * @returns {string} The redacted message.
+ */
+function safeErrMessage(msg) {
+  const MAX = 300
+  let m = String(msg || '')
+  if (m.length > MAX) m = m.slice(0, MAX) + '...'
+  // Bearer tokens and sk- API keys
+  m = m.replace(/(Bearer[^\s]{0,100})/gi, '[REDACTED]')
+  m = m.replace(/\bsk-[a-zA-Z0-9]{20,}/g, '[REDACTED]')
+  // api_key= values
+  m = m.replace(/\bapi_key=[a-zA-Z0-9._-]{20,}/g, '[REDACTED]')
+  // Generic URL-like secrets
+  m = m.replace(/https?:\/\/\S+/g, '[REDACTED URL]')
+  return m
+}
+
 /** The provider a call for this role would try first (for concurrency and display). */
 function providerFor(role) {
   return routing.primary({ role, matterId: policy.currentMatter() })
 }
 
-module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable }
+module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable, safeErrMessage }
