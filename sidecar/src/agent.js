@@ -318,7 +318,7 @@ async function thinkChat(messages, opts = {}) {
     latencyMs: Date.now() - t0,
     reasoningChars: reasoning.join('').length,
     contentChars: res ? (res.content || '').length : 0,
-    stop, err: err ? String(err.message || err) : '',
+    stop, err: err ? safeErrMessage(err) : '',
     // Item64: the durable line stores the code/status, not the message text.
     errCode: err ? (err.code || (Number.isFinite(err.status) ? `HTTP_${err.status}` : Number.isFinite(err.statusCode) ? `HTTP_${err.statusCode}` : err.name === 'AbortError' ? err.name : '')) : '',
   })
@@ -683,8 +683,8 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
         } catch (err) {
           // A broken tool (no law packs, embeddings service down, network)
           // must not end the run: the model gets the error and carries on.
-          console.warn(`[agent] tool ${toolName} failed:`, err.message)
-          const why = /ECONNREFUSED|ENOTFOUND|fetch failed/.test(String(err.message)) ? 'the service it needs is not available on this machine' : String(err.message).slice(0, 200)
+          console.warn(`[agent] tool ${toolName} failed:`, safeErrMessage(err))
+          const msg = safeErrMessage(err); const why = /ECONNREFUSED|ENOTFOUND|fetch failed/.test(String(err.message)) ? 'the service it needs is not available on this machine' : msg
           r = { output: `ERROR: ${toolName} failed (${why}). Do not retry it; continue with the other tools or explain what could not be checked.` }
           emit('step', { text: `failed: ${toolName}`, kind: 'tool_failed', tool: toolName, detail: stepDetail, offline: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|timed? ?out/i.test(String(err.message)) })
         }
@@ -707,7 +707,7 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
           const { text: delegated } = compressToolOutput('delegate_task', call.args, delegateResult.content || '')
           output = `[Delegated task result]: ${delegated}`
         } catch (err) {
-          output = `[Delegation failed: ${err.message}]`
+          output = `[Delegation failed: ${safeErrMessage(err)}]`
         }
       }
       // Handle compress_context: compress the current tool history
