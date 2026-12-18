@@ -21,7 +21,7 @@
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')
-const { request, strip, SourceError } = require('./http')
+const { request, strip, SourceError, BINARY_MAX_BYTES } = require('./http')
 const { paced } = require('./pace')
 const localdata = require('./localdata')
 const fts = require('./fts')
@@ -168,7 +168,7 @@ const localXml = (slug) => {
 }
 
 async function fetchXml(slug, signal) {
-  const res = await get(`${BASE()}/${slug}/xml.zip`, { timeoutMs: 60000 })
+  const res = await get(`${BASE()}/${slug}/xml.zip`, { timeoutMs: 60000, maxBytes: BINARY_MAX_BYTES })
   const buf = Buffer.from(await res.arrayBuffer())
   if (signal?.aborted) throw new Error('aborted')
   const xml = unzip(buf).find((x) => /\.xml$/i.test(x.name))

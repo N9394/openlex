@@ -14,7 +14,7 @@
  *   GET  …/htm (USCODE, PLAW) or …/pdf (USCOURTS)          the text
  */
 
-const { request, getJson, htmlToText, strip, SourceError } = require('./http')
+const { request, getJson, htmlToText, strip, SourceError, BINARY_MAX_BYTES } = require('./http')
 const { paced } = require('./pace')
 const { sliceSection } = require('./text')
 
@@ -82,7 +82,7 @@ const connector = {
     const body = { query: `(${cols.map((c) => `collection:${c}`).join(' OR ')}) AND (${words})`, pageSize: Math.min(limit, 20), offsetMark: '*', sorts: [{ field: 'score', sortOrder: 'DESC' }] }
     const res = await call(() => request(`${BASE()}/search`, { label: LABEL, method: 'POST', headers: { ...hdr(key), 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) }))
     let j
-    try { j = await res.json() } catch { throw new SourceError(`${LABEL} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
+    try { j = await res.json() } catch (e) { if (e instanceof SourceError) throw e; throw new SourceError(`${LABEL} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
     if (!Array.isArray(j?.results)) throw new SourceError(`${LABEL} sent an answer OpenLex cannot read`, 'bad', 'no results')
     return j.results.slice(0, limit).map((r) => ({
       ref: r.granuleId ? `${r.packageId}/${r.granuleId}` : r.packageId,
@@ -109,7 +109,7 @@ const connector = {
       const res = await call(() => request(own(dl.txtLink), { label: LABEL, headers: { ...hdr(key), Accept: 'text/html' } }))
       text = htmlToText(String(await res.text()).replace(/<!--[\s\S]*?-->/g, ''))
     } else if (dl.pdfLink) {
-      const res = await call(() => request(own(dl.pdfLink), { label: LABEL, headers: { ...hdr(key), Accept: 'application/pdf' } }))
+      const res = await call(() => request(own(dl.pdfLink), { label: LABEL, headers: { ...hdr(key), Accept: 'application/pdf' }, maxBytes: BINARY_MAX_BYTES }))
       const buf = Buffer.from(await res.arrayBuffer())
       try { text = await require('../pdf_text').pdfText(buf, { maxPages: 80, ocr: false }) } catch { text = '' }
       if (!text.trim()) { text = strip(meta.docketText || ''); note = 'The full text is only published as a PDF that OpenLex could not read; open the link to read it.' }

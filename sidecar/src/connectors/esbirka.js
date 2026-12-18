@@ -42,7 +42,7 @@ async function sparql(query) {
     body: new URLSearchParams({ query: PREFIX + query }).toString(),
   })
   let j
-  try { j = await res.json() } catch { throw new SourceError(`${LABEL} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
+  try { j = await res.json() } catch (e) { if (e instanceof SourceError) throw e; throw new SourceError(`${LABEL} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
   return (j?.results?.bindings || []).map((b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.value])))
 }
 
