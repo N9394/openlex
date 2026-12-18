@@ -236,10 +236,18 @@ jobs:
         run: npm run build
       # @playwright/test is the owner-mandated E2E runner (2026-12-18); the
       # Electron binary is the browser, so no Playwright browser download.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ hashFiles('desktop/electron/package-lock.json') }}
       - name: Install Electron and the test runner
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
         run: npm ci --no-audit --no-fund
+      # Explicit: the launch would otherwise download Electron inside the
+      # 120 s test timeout on a cold runner.
+      - name: Fetch the Electron binary
+        run: node node_modules/electron/install.js
       - name: Journey E2E (Linux, headless)
         if: runner.os == 'Linux'
         run: xvfb-run -a npx playwright test --timeout=120000
