@@ -71,7 +71,7 @@ export const test = base.extend({
   // eslint-disable-next-line no-empty-pattern
   stack: async ({}, use) => {
     console.log('[harness] starting the local stack')
-    const stack = await startStack({ answer: fakeAnswer, logRequests: !!(process.env.CI || process.env.E2E_VERBOSE), sseTrace: true })
+    const stack = await startStack({ answer: fakeAnswer, logRequests: !!(process.env.CI || process.env.E2E_VERBOSE), sseTrace: true, minimalDoc: process.env.E2E_DOC === 'minimal' })
     // Offer the fake model as the local AI too, but leave OpenAI active: the
     // journey itself chooses the local one in /model.
     await post(stack.DATA, '/api/providers', { provider: 'local-server', overrides: { baseUrl: model, model: 'gpt-test' } })
