@@ -8,6 +8,7 @@
 const fs = require('fs')
 const path = require('path')
 const { DATA_DIR } = require('../config')
+const { readConfigText } = require('../config_read')
 const { PROVIDERS, getProvider } = require('./catalog')
 
 const SETTINGS_PATH = path.join(DATA_DIR, 'providers.json')
@@ -24,7 +25,7 @@ const DEFAULTS = { active: 'local', overrides: {} }
  */
 function readSaved() {
   let raw
-  try { raw = fs.readFileSync(SETTINGS_PATH, 'utf8') } catch (err) {
+  try { raw = readConfigText(SETTINGS_PATH) } catch (err) {
     return err && err.code === 'ENOENT' ? { saved: null, error: null } : { saved: null, error: err }
   }
   try {
