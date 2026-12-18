@@ -61,6 +61,7 @@ export async function startStack(opts = {}) {
       try { body = JSON.parse(raw || '{}') } catch { /* empty */ }
       const prompt = (body.messages || []).map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n')
       seen.push(prompt)
+      if (process.env.E2E_VERBOSE) console.error(`[fake] ${req.method} ${req.url} messages=${(body.messages || []).length} prompt=${prompt.length}`)
       const reply = opts.answer ? opts.answer(prompt, body) : ANSWER
       if (body.stream) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' })
