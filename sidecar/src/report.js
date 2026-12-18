@@ -1,4 +1,5 @@
 "use strict"
+const { csvSafe } = require('./csv')
 /**
  * One way to turn a tool's result into the files a lawyer takes away:
  * Word, PDF, CSV (Excel), Excel (.xlsx) and Markdown — for the tools that
@@ -110,12 +111,7 @@ function tableOf(r) {
 
 /** CSV for Excel: UTF-8 with BOM, quoted where needed, formulas neutralised. */
 function toCsv(rows) {
-  const cellCsv = (v) => {
-    let t = String(v ?? '').replace(/\r?\n/g, ' ')
-    if (/^[=+\-@]/.test(t)) t = `'${t}`
-    return /[",;\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
-  }
-  return '﻿' + rows.map((r) => r.map(cellCsv).join(',')).join('\r\n') + '\r\n'
+  return '\ufeff' + rows.map((r) => r.map((v) => csvSafe(String(v ?? '').replace(/\r?\n/g, ' '))).join(',')).join('\r\n') + '\r\n'
 }
 
 function render(r, format) {
