@@ -37,8 +37,8 @@ async function post(p, body, headers = {}) {
   return { status: res.status, json: await res.json().catch(() => null) }
 }
 
-async function get(p) {
-  const res = await fetch(`${base}${p}`)
+async function get(p, headers = {}) {
+  const res = await fetch(`${base}${p}`, { headers })
   return { status: res.status, json: await res.json().catch(() => null) }
 }
 
@@ -108,7 +108,7 @@ test('editing permission rules needs the token', async () => {
   const added = await post('/api/permissions/rules', { action: 'allow', pattern: 'write_file' }, auth)
   assert.strictEqual(added.status, 200, JSON.stringify(added.json))
   assert.deepStrictEqual(added.json.user.allow, ['write_file'])
-  const before = await get('/api/permissions')
+  const before = await get('/api/permissions', { Authorization: `Bearer ${token}` })
   assert.strictEqual(before.status, 200, JSON.stringify(before.json))
   assert.deepStrictEqual(before.json.user, added.json.user)
   for (const headers of [{}, wrong]) {
@@ -117,7 +117,7 @@ test('editing permission rules needs the token', async () => {
     const removed = await post('/api/permissions/rules', { action: 'remove', pattern: 'write_file' }, headers)
     assert.strictEqual(removed.status, 401, JSON.stringify(removed.json))
   }
-  const after = await get('/api/permissions')
+  const after = await get('/api/permissions', { Authorization: `Bearer ${token}` })
   assert.strictEqual(after.status, 200)
   assert.deepStrictEqual(after.json.user, before.json.user, 'GET describe unchanged after refused deny/remove attempts')
 })
@@ -130,14 +130,14 @@ test('changing the redaction settings needs the token', async () => {
   const seeded = await post('/api/redaction/settings', { check: true }, auth)
   assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
   assert.strictEqual(seeded.json.settings.check, true)
-  const before = await get('/api/redaction')
+  const before = await get('/api/redaction', { Authorization: `Bearer ${token}` })
   assert.strictEqual(before.status, 200, JSON.stringify(before.json))
   assert.strictEqual(before.json.settings.check, true)
   for (const headers of [{}, wrong]) {
     const refused = await post('/api/redaction/settings', { check: false }, headers)
     assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
   }
-  const after = await get('/api/redaction')
+  const after = await get('/api/redaction', { Authorization: `Bearer ${token}` })
   assert.strictEqual(after.status, 200)
   assert.strictEqual(after.json.settings.check, true, 'redaction check still on after refused attempts')
   assert.deepStrictEqual(after.json.settings, before.json.settings)
@@ -162,15 +162,26 @@ test('the pane EventSource stream (GET, Sec-Fetch-Site but no Origin) is not tok
   assert.strictEqual(denied.status, 401, 'no pane metadata and no token stays refused')
 })
 
-test('reads (GET) stay open to local programs', async () => {
-  const res = await fetch(`${base}/api/status`)
-  assert.strictEqual(res.status, 200)
+test('reads (GET /api) require the hub token (same gate as POST)', async () => {
+  // Fail-before (main before this PR): unauthenticated GET /api/status returned 200.
+  // Pass-after: unauthenticated non-pane GET is refused.
+  const open = await fetch(`${base}/api/status`)
+  assert.strictEqual(open.status, 401, 'unauthenticated non-pane GET must be refused')
+  const wrong = await fetch(`${base}/api/status`, { headers: { Authorization: `Bearer ${'0'.repeat(64)}` } })
+  assert.strictEqual(wrong.status, 401)
+  const ok = await fetch(`${base}/api/status`, { headers: { Authorization: `Bearer ${token}` } })
+  assert.strictEqual(ok.status, 200)
 })
 
-// GET read-back helper for the settings oracles below (unauthenticated by
-// design; named getJson so this file section stands alone at EOF).
-async function getJson(p) {
-  const res = await fetch(`${base}${p}`)
+test('a pane GET (same-origin browser headers) needs no token', async () => {
+  const r = await fetch(`${base}/api/status`, { headers: { Origin: base, 'Sec-Fetch-Site': 'same-origin' } })
+  assert.strictEqual(r.status, 200)
+})
+
+// GET read-back helper for the settings oracles below. GET /api now requires
+// the hub token (same gate as POST), so read-backs use the token.
+async function getJson(p, headers = { Authorization: `Bearer ${token}` }) {
+  const res = await fetch(`${base}${p}`, { headers })
   return { status: res.status, json: await res.json().catch(() => null) }
 }
 

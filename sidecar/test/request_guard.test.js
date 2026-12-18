@@ -99,7 +99,8 @@ test('the engine refuses rebinding and cross-site requests on every route, and a
       if (!up) await new Promise((r) => setTimeout(r, 100))
     }
     assert.ok(up, 'engine started')
-    assert.strictEqual((await call(port, '/api/sessions')).status, 200, 'a local program is answered')
+    const token = fs.readFileSync(path.join(DATA, 'run', 'hub.token'), 'utf8').trim()
+    assert.strictEqual((await call(port, '/api/sessions', { Authorization: `Bearer ${token}` })).status, 200, 'a local program with hub token is answered')
     assert.strictEqual((await call(port, '/api/sessions', { Host: `localhost:${port}`, Origin: `https://localhost:${port}`, 'Sec-Fetch-Site': 'same-origin' })).status, 200, 'the pane is answered')
     const rebound = await call(port, '/api/sessions', { Host: `attacker.example:${port}`, 'Sec-Fetch-Site': 'same-origin' })
     assert.strictEqual(rebound.status, 421)
