@@ -202,12 +202,29 @@ function hasMatterContext() {
   return !!s && 'matterId' in s
 }
 
+/**
+ * Redact credential shapes a provider error body may echo back (item 267):
+ * Bearer tokens, x-api-key/api-key header values, sk- keys and AWS access
+ * key ids. Applied to the free-text audit fields (error, reason) at the
+ * single write choke point, so no caller can persist an echoed secret.
+ */
+function scrubErrorText(text) {
+  return String(text)
+    .replace(/\bBearer\s+[A-Za-z0-9._\-+/=]+/gi, 'Bearer [redacted]')
+    .replace(/\b(x-api-key|api-key)(\s*[:=]\s*)["']?[^\s"',{}\]]+/gi, '$1$2[redacted]')
+    .replace(/\bsk-[A-Za-z0-9_-]{6,}\b/g, '[redacted]')
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[redacted]')
+}
+
 function appendAudit(entry) {
   const rid = matterStore.getStore()?.rid
   // The agent profile a call ran under (a panel's agents, "@drafter") — its name only.
   let agent = null
   try { const a = require('./agents').current(); if (a && a.name !== 'associate') agent = a.name } catch { /* no profiles */ }
-  require('./chain').append(AUDIT_PATH, { ts: new Date().toISOString(), ...entry, ...(rid && !entry.rid ? { rid } : {}), ...(agent && !entry.agent ? { agent } : {}) })
+  const safe = { ...entry }
+  if (typeof safe.error === 'string') safe.error = scrubErrorText(safe.error)
+  if (typeof safe.reason === 'string') safe.reason = scrubErrorText(safe.reason)
+  require('./chain').append(AUDIT_PATH, { ts: new Date().toISOString(), ...safe, ...(rid && !safe.rid ? { rid } : {}), ...(agent && !safe.agent ? { agent } : {}) })
 }
 
 /** Write an audit line; a failed write is warned about, never thrown. */
