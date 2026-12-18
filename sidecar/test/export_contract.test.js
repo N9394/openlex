@@ -125,3 +125,44 @@ test('default still writes directly (CLI/programmatic callers confirm by issuing
   const a = analysis.exportAnalysis(AN_ID, 'docx')
   assert.ok(fs.existsSync(a.file), 'direct analysis export writes the file')
 })
+
+test('a stored analysis without any location still renders every export (legacy record)', () => {
+  const id = 'an_fedcba9876543210'
+  const legacy = {
+    id, matterId, createdAt: '2026-01-01T00:00:00.000Z', overall: null, readability: {},
+    document: { name: 'old-contract.docx', pages: 1, language: 'en' },
+    summary: { what: 'A contract.', parties: [], keyPoints: [] },
+    stats: { verified: 5, dropped: 0, lawSearches: 0, web: 0, high: 1, medium: 1, low: 0, errors: [], strategy: { mode: 'full', parts: 1 } },
+    risks: [{ level: 'high', title: 'RISK-TITLE', why: 'Why', quote: 'q', sources: [] }],
+    deadlines: [{ date: '', when: 'soon', what: 'DEADLINE-WHAT', importance: 'high', quote: 'q' }],
+    obligations: [{ party: 'Tenant', duty: 'OBLIGATION-DUTY', quote: 'q' }],
+    keyTerms: [{ term: 'TERM-NAME', value: 'v', quote: 'q' }],
+    clauses: [{ kind: 'notable', title: 'CLAUSE-TITLE', quote: 'q' }],
+    glossary: [],
+  }
+  fs.writeFileSync(path.join(config.DATA_DIR, 'analyses', `${id}.json`), JSON.stringify(legacy))
+  for (const format of ['md', 'docx', 'pdf']) {
+    const r = analysis.exportAnalysis(id, format, { write: false })
+    assert.ok(r.bytes > 0, `${format} rendered for a legacy record`)
+    if (format === 'md') {
+      const md = Buffer.from(r.data, 'base64').toString('utf8')
+      for (const s of ['RISK-TITLE', 'DEADLINE-WHAT', 'OBLIGATION-DUTY', 'TERM-NAME', 'CLAUSE-TITLE']) assert.ok(md.includes(s), `md keeps ${s}`)
+    }
+  }
+  assert.doesNotThrow(() => analysis.brief(legacy), 'brief renders a legacy record')
+})
+
+test('a legacy string location keeps its text (not silently dropped)', () => {
+  const id = 'an_1111222233334444'
+  const legacy = {
+    id, matterId, createdAt: '2026-01-01T00:00:00.000Z', overall: null, readability: {},
+    document: { name: 'old-contract.docx', pages: 1, language: 'en' },
+    summary: { what: 'A contract.', parties: [], keyPoints: [] },
+    stats: { verified: 1, dropped: 0, lawSearches: 0, web: 0, high: 0, medium: 0, low: 1, errors: [], strategy: { mode: 'full', parts: 1 } },
+    risks: [], obligations: [], keyTerms: [], clauses: [], glossary: [],
+    deadlines: [{ date: '2027-01-01', what: 'Notice', importance: 'high', quote: 'q', location: '§ 3' }],
+  }
+  fs.writeFileSync(path.join(config.DATA_DIR, 'analyses', `${id}.json`), JSON.stringify(legacy))
+  const md = Buffer.from(analysis.exportAnalysis(id, 'md', { write: false }).data, 'base64').toString('utf8')
+  assert.ok(md.includes('§ 3'), 'the legacy location text survives the export')
+})
