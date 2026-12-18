@@ -140,7 +140,7 @@ if (process.platform === 'win32' && !process.env.LEXVAULT_KEEPALIVE) {
       if (err) {
         // Command failed (timeout, permission, etc.) — treat as "Word not running"
         // but don't start the exit countdown on transient errors.
-        console.warn('[sidecar] tasklist failed:', err.message)
+        console.warn('[sidecar] tasklist failed:', safeErrMessage(err))
         return
       }
       const outStr = String(out || '').trim()
@@ -911,7 +911,7 @@ async function handle(req, res) {
           if (body.action === 'remove') return sendJson(res, 200, { model: gowa.remove() })
           if (body.action === 'unload') { gowa.unload(); return sendJson(res, 200, { model: gowa.status() }) }
           if (!gowa.manifest().files.length) return sendJson(res, 409, { error: gowa.MANIFEST.note, code: 'NOT_AVAILABLE', model: gowa.status() })
-          gowa.install().catch((err) => console.warn('[gowa] download failed:', err.message))
+          gowa.install().catch((err) => console.warn('[gowa] download failed:', safeErrMessage(err)))
           return sendJson(res, 202, { model: gowa.status() })
         }
         if (p === '/api/decide/tasks') {
@@ -1279,7 +1279,7 @@ async function handle(req, res) {
           // No ONNX runtime here (CLI tarball, Homebrew): nothing to download that could run.
           const st = ner.status()
           if (!st.available) return sendJson(res, 409, { error: st.runtime?.reason === 'not-bundled' ? 'The name finder needs the desktop app.' : `The name finder cannot run on this computer: ${st.runtime?.error || 'the ONNX runtime does not load'}`, code: 'ONNX_UNAVAILABLE', model: st })
-          ner.install().catch((err) => console.warn('[redaction] model download failed:', err.message))
+          ner.install().catch((err) => console.warn('[redaction] model download failed:', safeErrMessage(err)))
           return sendJson(res, 200, { model: ner.status() })
         }
         return sendJson(res, 404, { error: 'not found' })
@@ -1991,7 +1991,7 @@ server.listen(config.PORT, '127.0.0.1', () => {
     const keep = () => { for (const r of record.applyRetention()) console.log('[record] retention:', r.name, r.error || `${r.removed.count} old entries removed`) }
     keep()
     setInterval(keep, 24 * 3600 * 1000).unref()
-  } catch (err) { console.warn('[record] startup failed:', err.message) }
+  } catch (err) { console.warn('[record] startup failed:', safeErrMessage(err)) }
   // Monitors (Phase 7.4): check due watches every 15 minutes while the engine runs.
   if (process.env.OPENLEX_MONITORS !== '0') require('./monitors').startScheduler()
   if (process.env.OPENLEX_MONITORS !== '0') require('./web/ris').startNightly() // RIS local copy, only in the hours the RIS terms allow (opt-in)
@@ -2003,11 +2003,11 @@ server.listen(config.PORT, '127.0.0.1', () => {
   // Connectors: start configured MCP servers (their tools join the agent).
   mcpClient.connectAll().then((st) => {
     for (const sv of st) console.log(`[mcp] ${sv.name}: ${sv.connected ? `${sv.tools.length} tools` : `not connected (${sv.error || 'disabled'})`}`)
-  }).catch((err) => console.warn('[mcp] connect failed:', err.message))
+  }).catch((err) => console.warn('[mcp] connect failed:', safeErrMessage(err)))
   process.on('exit', () => mcpClient.stopAll())
   // Firm library: catch up on changes made while we were down, then watch.
   if (library.status().folders.length) {
-    runLibrarySync().then(logLibrarySync).catch((err) => console.warn('[library] startup sync failed:', err.message))
+    runLibrarySync().then(logLibrarySync).catch((err) => console.warn('[library] startup sync failed:', safeErrMessage(err)))
     library.watchAll({ onSync: logLibrarySync })
   }
   // Announce ourselves to the desktop app (offline discovery via file).
