@@ -66,7 +66,7 @@ export const test = base.extend({
   // eslint-disable-next-line no-empty-pattern
   stack: async ({}, use) => {
     console.log('[harness] starting the local stack')
-    const stack = await startStack({ answer: fakeAnswer })
+    const stack = await startStack({ answer: fakeAnswer, logRequests: !!(process.env.CI || process.env.E2E_VERBOSE) })
     // Offer the fake model as the local AI too, but leave OpenAI active: the
     // journey itself chooses the local one in /model.
     await post(stack.DATA, '/api/providers', { provider: 'local-server', overrides: { baseUrl: model, model: 'gpt-test' } })
@@ -124,6 +124,23 @@ export const test = base.extend({
     console.log('[harness] Electron launched')
     const page = await app.firstWindow()
     console.log('[harness] first window:', page.url())
+    // Renderer identity and death: "never created", "crashed" and "alive but not
+    // answering" are three different findings. getOSProcessId() is 0 before the
+    // renderer exists; child-process-gone carries the exit code. Both land in
+    // the main-process lifecycle ring, which survives the stdout-pipe race.
+    await app.evaluate(({ app, webContents }) => {
+      const log = (line) => {
+        if (Array.isArray(globalThis.__openlexLifecycle)) globalThis.__openlexLifecycle.push(line)
+        console.log(line)
+      }
+      app.on('child-process-gone', (_e, d) => log(`[harness-child] type=${d.type} reason=${d.reason} exitCode=${d.exitCode}${d.type === 'Renderer' ? ' RENDERER' : ''}`))
+      for (const wc of webContents.getAllWebContents()) {
+        log(`[harness-renderer] webContents osPid=${wc.getOSProcessId()} url=${wc.getURL()}`)
+        wc.on('render-process-gone', (_e, d) => log(`[harness-renderer] render-process-gone reason=${d.reason} exitCode=${d.exitCode}`))
+        wc.on('unresponsive', () => log('[harness-renderer] unresponsive'))
+        wc.on('responsive', () => log('[harness-renderer] responsive'))
+      }
+    })
     // Crash vs stall: 'crash' fires when the renderer dies; the exit line
     // separates "renderer exited" from "renderer alive but not answering CDP".
     let crashed = false
