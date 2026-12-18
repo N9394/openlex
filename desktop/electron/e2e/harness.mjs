@@ -93,6 +93,8 @@ export const test = base.extend({
     else env.APPDATA = path.join(userDataRoot, 'AppData', 'Roaming')
 
     console.log('[harness] launching Electron')
+    const hits = () => `web requests: ${stack.webHits.length}${stack.webHits.length ? ` (first: ${stack.webHits[0]})` : ''}`
+    console.log(`[harness] before launch - ${hits()}`)
     // The window loads the static server: prove both ports answer before
     // Electron starts, so a runner where one is unreachable says so here
     // instead of surfacing as ERR_FAILED only when the window is closed.
@@ -117,6 +119,9 @@ export const test = base.extend({
     page.on('pageerror', (e) => console.log(`[harness] page error: ${e.message}`))
     page.on('console', (m) => { if (m.type() === 'error') console.log(`[harness] console error: ${m.text()}`) })
     if (process.env.CI || process.env.E2E_VERBOSE) {
+      // Both streams in CI: the renderer lifecycle lines in main.js are
+      // console.log (stdout); errors go to stderr.
+      app.process().stdout?.on('data', (d) => process.stdout.write(`[app] ${d}`))
       app.process().stderr?.on('data', (d) => process.stderr.write(`[electron] ${d}`))
     }
     if (process.env.E2E_VERBOSE) {
@@ -128,6 +133,7 @@ export const test = base.extend({
     // A trace is kept on failure when the runner supports it; a hanging
     // tracing.start (seen on CI) must not hold the journey.
     const load = await stage('page load', page.waitForLoadState('domcontentloaded', { timeout: 60_000 }).then(() => page.url()), 60_000)
+    console.log(`[harness] after page load - ${hits()}`)
     if (load !== 'ok') {
       // Capture the state while the window is still open: on timeout the
       // teardown screenshot below fails with "target closed".
@@ -143,6 +149,7 @@ export const test = base.extend({
 
     await use({ app, page })
 
+    console.log(`[harness] at teardown - ${hits()}`)
     const failed = testInfo.status !== testInfo.expectedStatus
     if (failed) {
       await page.screenshot({ path: testInfo.outputPath('failure.png') }).catch(() => {})
