@@ -47,7 +47,43 @@ const { spawn } = require('child_process')
 
 const EVENTS = ['before_model', 'before_tool', 'after_tool', 'before_answer', 'on_suggestion', 'before_web', 'after_workflow']
 const ACTIONS = ['allow', 'deny', 'warn', 'flag']
+const CONTENT_EVENTS = new Set(['before_answer', 'on_suggestion', 'before_tool', 'after_workflow'])
+const META_RE = /[;&|$`\n\r()<>]/  // shell metacharacters rejected in command strings
 const asList = (v) => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v])
+
+function safeEnv(ev) {
+  const out = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (k === 'PATH' || k.startsWith('OPENLEX_')) out[k] = v
+  }
+  out.OPENLEX_HOOK_EVENT = ev.event
+  return out
+}
+
+function parseCommand(cmd) {
+  const s = String(cmd || '').trim()
+  if (!s) throw new Error('empty command')
+  if (META_RE.test(s)) throw new Error('hook command contains forbidden shell metacharacters')
+  const args = []
+  let cur = ''
+  let q = null
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (q) {
+      if (c === q) { q = null; continue }
+      if (c === '\\' && q === '"' && i + 1 < s.length) { cur += s[++i]; continue }
+      cur += c
+      continue
+    }
+    if (c === '"' || c === "'") { q = c; continue }
+    if (/\s/.test(c)) { if (cur) { args.push(cur); cur = '' } continue }
+    cur += c
+  }
+  if (q) throw new Error('unterminated quote in hook command')
+  if (cur) args.push(cur)
+  if (!args.length) throw new Error('empty command')
+  return { file: args[0], args: args.slice(1) }
+}
 
 function regex(src) {
   const s = String(src)
@@ -102,8 +138,16 @@ function runCommand(h, ev) {
     let settled = false
     const done = (r) => { if (!settled) { settled = true; resolve(r) } }
     let child
+    let parsedCmd
     try {
-      child = spawn(String(h.command), { shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, OPENLEX_HOOK_EVENT: ev.event } })
+      parsedCmd = Array.isArray(h.command) ? { file: String(h.command[0] || ''), args: h.command.slice(1).map(String) } : parseCommand(h.command)
+      if (!parsedCmd.file) throw new Error('empty command')
+      if (Array.isArray(h.command)) {
+        for (const a of [parsedCmd.file, ...parsedCmd.args]) {
+          if (META_RE.test(String(a))) throw new Error('hook command contains forbidden shell metacharacters')
+        }
+      }
+      child = spawn(parsedCmd.file, parsedCmd.args, { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: safeEnv(ev) })
     } catch (err) { return done({ error: err.message }) }
     const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch { /* gone */ } done({ error: `timed out after ${timeoutMs} ms` }) }, timeoutMs)
     child.stdout.on('data', (c) => { if (out.length < 100000) out += c })
@@ -158,7 +202,11 @@ async function run(event, payload = {}) {
       res = { error: err.message }
     }
     if (res.skipped) continue
-    if (res.error) res = { decision: h.onError === 'deny' ? 'deny' : 'allow', message: `hook ${event}[${i}] failed: ${res.error}` }
+    if (res.error) {
+      const defaultDeny = CONTENT_EVENTS.has(event)
+      const failClosed = h.onError === 'deny' || (h.onError !== 'allow' && defaultDeny)
+      res = { decision: failClosed ? 'deny' : 'allow', message: `hook ${event}[${i}] failed: ${res.error}` }
+    }
     const decision = ACTIONS.includes(res.decision) ? res.decision : 'allow'
     if (decision !== 'allow') policy.audit({ provider: 'hook', model: null, matter: payload.matterId ?? policy.currentMatter(), call: event, decision: decision === 'deny' ? 'blocked' : decision, hook: i, ...(type !== 'rule' ? { type } : {}) })
     if (decision === 'deny') return { ...out, decision: 'deny', reason: res.message || h.reason || `blocked by firm rule (${event} #${i + 1})` }
