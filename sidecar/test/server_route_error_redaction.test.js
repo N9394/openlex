@@ -46,13 +46,9 @@ test('no raw err.message in server.js JSON/SSE response emissions (source guard)
   const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'server.js'), 'utf8')
   const lines = serverSrc.split('\n')
   const allowed = new Set([
-    "console.warn('[sidecar] tasklist failed:', err.message)",
-    "gowa.install().catch((err) => console.warn('[gowa] download failed:', err.message))",
-    "ner.install().catch((err) => console.warn('[redaction] model download failed:', err.message))",
-    "} catch (err) { console.warn('[record] startup failed:', err.message) }",
-    "}).catch((err) => console.warn('[mcp] connect failed:', err.message))",
-    "runLibrarySync().then(logLibrarySync).catch((err) => console.warn('[library] startup sync failed:', err.message))",
+    // already redacted with explicit key (connector test path)
     "return sendJson(res, 200, { ok: false, error: redactSecrets(String(err && err.message || ''), [key]) })",
+    // condition-only check; emitted value is safeErrMessage(err)
     "return sendJson(res, 413, { error: /too large/.test(err.message) ? limits.tooLargeMessage('This file', +(req.headers['content-length'] || 0) / 1.37) : safeErrMessage(err), code: 'FILE_TOO_LARGE' })",
     "try { retryable = require('./llm').retryable(err.message) } catch { /* keep true */ }",
   ])
