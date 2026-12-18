@@ -85,6 +85,7 @@ export const test = base.extend({
       LEXVAULT_DEV_FRONTEND: web,
       OPENLEX_MONITORS: '0',
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+      ...(process.env.E2E_VERBOSE ? { OPENLEX_SSE_TRACE: '1' } : {}),
     }
     // main.js puts userData under appData/LexVault; move appData into a fresh
     // folder so no test sees another test's settings, models or caches.

@@ -230,6 +230,8 @@ function redactionGate(res, matterId, body) {
   return null
 }
 
+const SSE_SEQ = new WeakMap()
+
 function sendSse(res, event) {
   // Client disconnected mid-stream (pane closed, Word reloaded): writes to
   // a destroyed socket can raise an 'error' on the response — one unhandled
@@ -238,6 +240,11 @@ function sendSse(res, event) {
   if (!res || res.destroyed || res.writableEnded) return
   // Steps the engine itself emits get their plain sentence here (explain.js).
   require('./explain').withPlain(event)
+  if (process.env.OPENLEX_SSE_TRACE) {
+    const n = (SSE_SEQ.get(res) || 0) + 1
+    SSE_SEQ.set(res, n)
+    console.error(`[sse-engine] #${n} ${event?.type || '?'}`)
+  }
   res.write(`data: ${JSON.stringify(event)}\n\n`)
 }
 
