@@ -26,15 +26,32 @@ function ids(report) {
   return report.hits.map((h) => h.pattern_id)
 }
 
-test('clean artifact fixture passes', () => {
+test('clean artifact fixture passes (includes public_key.pem allowlist)', () => {
   const root = mk('ol-scan-clean-')
   write(root, 'sidecar/src/app.js', '"use strict"\nmodule.exports = { ok: true }\n')
   write(root, 'sidecar/package.json', '{"name":"openlex-sidecar","version":"0.0.0"}\n')
   write(root, 'docs/README.txt', 'no secrets here\n')
+  // public_key.pem is an explicit allowlist case (spec: public key only)
   write(root, 'public_key.pem', '-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----\n')
   const report = scanArtifactDir(root)
   assert.strictEqual(report.result, 'PASS', JSON.stringify(report.hits))
   assert.deepStrictEqual(report.hits, [])
+})
+
+test('code-name references without populated values pass (allowlist)', () => {
+  const root = mk('ol-scan-coderef-')
+  // Source code mentioning secret names/fields is allowed when no populated value is present.
+  write(root, 'sidecar/src/secrets.js', [
+    '"use strict"',
+    "const SERVICE = 'openlex'",
+    "const id = process.env.OPENLEX_KEY_OPENAI",
+    "function get(access_token) { return access_token }",
+    "const names = ['source-ansvar', 'source-piste', 'source-ansvar-client']",
+    "module.exports = { SERVICE, id, get, names }",
+    '',
+  ].join('\n'))
+  const report = scanArtifactDir(root)
+  assert.strictEqual(report.result, 'PASS', JSON.stringify(report.hits))
 })
 
 test('P02 dotenv file fails', () => {
