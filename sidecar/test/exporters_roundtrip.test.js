@@ -189,7 +189,8 @@ async function main() {
       const safe = d.date.replace(/-/g, '')
       ok(fmt, text.includes('DTSTART;VALUE=DATE:' + safe), 'DTSTART for ' + d.date)
       ok(fmt, text.includes('DTEND;VALUE=DATE:'), 'DTEND present')
-      ok(fmt, text.includes('SUMMARY:' + d.text), 'SUMMARY verbatim for ' + d.date)
+      const esc = (v) => String(v).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+      ok(fmt, text.includes('SUMMARY:' + esc(d.text)), 'SUMMARY RFC5545-escaped for ' + d.date)
     }
   }
 
