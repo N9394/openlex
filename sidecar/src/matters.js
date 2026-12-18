@@ -27,12 +27,39 @@ const STATUSES = ['open', 'on-hold', 'closed']
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
 function read() {
+  let raw
   try {
-    const d = JSON.parse(fs.readFileSync(MATTERS_PATH, 'utf8'))
-    return { matters: Array.isArray(d.matters) ? d.matters : [], active: d.active && typeof d.active === 'object' ? d.active : {} }
-  } catch {
-    return { matters: [], active: {} }
+    raw = fs.readFileSync(MATTERS_PATH, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { matters: [], active: {} }
+    throw err
   }
+  let d
+  try {
+    d = JSON.parse(raw)
+  } catch (err) {
+    let backup = `${MATTERS_PATH}.corrupt-${Date.now()}`
+    try {
+      const st = fs.statSync(MATTERS_PATH)
+      backup = `${MATTERS_PATH}.corrupt-${Math.floor(st.mtimeMs)}-${st.size}`
+      if (!fs.existsSync(backup)) fs.copyFileSync(MATTERS_PATH, backup)
+    } catch { /* best effort backup */ }
+    const e = new Error(`matters.json is corrupt or unreadable; backup at ${path.basename(backup)}: ${err && err.message || err}`)
+    e.code = 'MATTERS_CORRUPT'
+    throw e
+  }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) {
+    let backup = `${MATTERS_PATH}.corrupt-${Date.now()}`
+    try {
+      const st = fs.statSync(MATTERS_PATH)
+      backup = `${MATTERS_PATH}.corrupt-${Math.floor(st.mtimeMs)}-${st.size}`
+      if (!fs.existsSync(backup)) fs.copyFileSync(MATTERS_PATH, backup)
+    } catch { /* best effort backup */ }
+    const e = new Error(`matters.json is corrupt or unreadable; backup at ${path.basename(backup)}: invalid root type`)
+    e.code = 'MATTERS_CORRUPT'
+    throw e
+  }
+  return { matters: Array.isArray(d.matters) ? d.matters : [], active: d.active && typeof d.active === 'object' ? d.active : {} }
 }
 
 function write(d) {
