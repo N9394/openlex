@@ -8,10 +8,21 @@
 const UA = 'OpenLex (+https://github.com/N9394/openlex)'
 const TIMEOUT_MS = 25000
 
+function redactDetail(detail) {
+  const s = String(detail ?? '')
+  // minimal redaction without importing common.js (connectors may run in isolation)
+  return s
+    .replace(/\b(Bearer\s+)[A-Za-z0-9\-._~+/]{8,}=*/g, '$1[REDACTED]')
+    .replace(/(sk-[A-Za-z0-9_-]{8,})/g, '[REDACTED]')
+    .replace(/("(?:api[_-]?key|access[_-]?token|secret(?:[_-]?key)?|token|password|authorization|credentials?|private[_-]?key|session[_-]?token|client[_-]?secret|x-api-key)"\s*:\s*")((?:[^"\\]|\\.)*)(")/gi, '$1[REDACTED]$3')
+    .slice(0, 300)
+}
+
 class SourceError extends Error {
   /** @param {string} plain one sentence for the lawyer; code: offline | down | key | limit | notfound | bad */
   constructor(plain, code = 'bad', detail = '') {
-    super(detail ? `${plain} (${detail})` : plain)
+    const safeDetail = redactDetail(detail)
+    super(safeDetail ? `${plain} (${safeDetail})` : plain)
     this.plain = plain
     this.code = code
   }

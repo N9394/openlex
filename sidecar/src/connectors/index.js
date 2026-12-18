@@ -280,7 +280,7 @@ async function run(c, fn) {
     policy.audit({ provider: `source:${c.id}`, model: 'connector', matter, call: 'law_source', decision: 'allowed', ok: true, ms: Date.now() - t0, results: Array.isArray(r) ? r.length : 1 })
     return r
   } catch (err) {
-    policy.audit({ provider: `source:${c.id}`, model: 'connector', matter, call: 'law_source', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
+    policy.audit({ provider: `source:${c.id}`, model: 'connector', matter, call: 'law_source', decision: 'allowed', ok: false, ms: Date.now() - t0, error: safeErrMessage(err).slice(0, 200) })
     throw err
   }
 }
@@ -467,7 +467,7 @@ async function offline({ countries, plan: wantPlan = false } = {}) {
   if (wantPlan) {
     out.downloads = []
     for (const p of offlineParts(list)) {
-      try { out.downloads.push({ ...(await downloadPlan(p.source, p.part)), label: p.label }) } catch (err) { out.downloads.push({ source: p.source, part: p.part, label: p.label, error: err.plain || String(err.message) }) }
+      try { out.downloads.push({ ...(await downloadPlan(p.source, p.part)), label: p.label }) } catch (err) { out.downloads.push({ source: p.source, part: p.part, label: p.label, error: err.plain || safeErrMessage(err) }) }
     }
     const total = out.downloads.reduce((n, d) => n + (d.bytes || 0), 0)
     out.total = { bytes: total, size: localdata.sizeWords(total, true) }
@@ -486,7 +486,7 @@ async function setOffline(on, { countries, confirm = false } = {}) {
   if (!confirm) throw new SourceError('Look at what will be downloaded first, then confirm', 'confirm')
   const started = []
   for (const p of offlineParts(list)) {
-    try { started.push(await download(p.source, p.part, { confirm: true })) } catch (err) { started.push({ source: p.source, part: p.part, state: 'failed', error: err.plain || String(err.message) }) }
+    try { started.push(await download(p.source, p.part, { confirm: true })) } catch (err) { started.push({ source: p.source, part: p.part, state: 'failed', error: err.plain || safeErrMessage(err) }) }
   }
   saveOffline({ on: true, countries: list })
   return { on: true, countries: list, downloads: started }
