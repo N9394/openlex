@@ -185,6 +185,8 @@ async function main() {
     const events = (text.match(/BEGIN:VEVENT/g) || []).length
     const dated = model.deadlines.filter((d) => d.date)
     ok(fmt, events === dated.length, 'event count (' + events + ' vs ' + dated.length + ' dated deadlines)')
+    const expectedStamp = String(model.generatedAt).replace(/[-:]/g, '').slice(0, 15) + 'Z'
+    ok(fmt, text.includes('DTSTAMP:' + expectedStamp), 'DTSTAMP deterministic from generatedAt')
     for (const d of dated) {
       const safe = d.date.replace(/-/g, '')
       ok(fmt, text.includes('DTSTART;VALUE=DATE:' + safe), 'DTSTART for ' + d.date)
