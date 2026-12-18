@@ -218,7 +218,11 @@ const engine = http.createServer((req, res) => {
 let ink, React, App, paths, h, explain
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const flat = (f) => String(f).replace(/\s+/g, ' ')
-async function waitFor(r, text, ms = 3000) {
+// A loaded CI runner (macOS, Node 20) can take seconds to paint the next
+// frame; 3 s is enough locally but not there (main CI run 50038294958 timed
+// out after 3.7 s). The assertions themselves are unchanged.
+const WAIT_MS = Number(process.env.OPENLEX_TUI_WAIT_MS || (process.env.CI ? 10000 : 3000))
+async function waitFor(r, text, ms = WAIT_MS) {
   const until = Date.now() + ms
   while (Date.now() < until) {
     const f = r.lastFrame() || ''
