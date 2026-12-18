@@ -32,7 +32,7 @@ function base() { return baseDir }
 
 /** Real (symlink-free) path of the workspace root. */
 function realBase() {
-  try { return fs.realpathSync(baseDir) } catch { return baseDir }
+  return realPathOf(baseDir)
 }
 
 /**
