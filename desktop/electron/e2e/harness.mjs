@@ -23,6 +23,9 @@ import { procReport, formatProcReport } from './proc-state.mjs'
 
 export { expect }
 
+/** Sentinel a bounded teardown stage returns when its timeout wins the race. */
+const TEARDOWN_TIMEOUT = Symbol('teardown timeout')
+
 /** The fake model's replies: valid analysis JSON for /analyse, prose for chat. */
 const ANALYSIS_JSON = {
   summary: {
@@ -79,12 +82,17 @@ export const test = base.extend({
 
   app: async ({ stack }, use, testInfo) => {
     const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-electron-'))
+    // Forced-failure arm: the window points at a closed port so the journey
+    // fails on a page that never loads. The preflights below still check the
+    // real stack, so a failure here is the window's, not the stack's. It only
+    // exercises the failure path (teardown, artifacts) locally.
+    const frontend = process.env.E2E_DEAD_WEB ? `http://127.0.0.1:${WEB_PORT + 100}` : web
     const env = {
       ...process.env,
       LEXVAULT_DATA_DIR: stack.DATA,
       OPENLEX_DATA_DIR: stack.DATA,
       LEXVAULT_DEV_BACKEND: engine,
-      LEXVAULT_DEV_FRONTEND: web,
+      LEXVAULT_DEV_FRONTEND: frontend,
       OPENLEX_MONITORS: '0',
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
       // Always on in the journey: the harness reads the per-hop SSE trace and
@@ -229,19 +237,40 @@ export const test = base.extend({
 
     console.log(`[harness] at teardown - ${hits()} crashed: ${crashed}`)
     const failed = testInfo.status !== testInfo.expectedStatus
+    // Teardown is bounded stage by stage: a hung renderer must cost seconds,
+    // not the job's timeout, and every failure is one logged line - never a
+    // silent catch. The artifacts that matter (screenshot, html, trace) are
+    // captured before app.close(), while the window still answers.
+    const bounded = async (name, fn, ms) => {
+      const t0 = Date.now()
+      let timer
+      const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(TEARDOWN_TIMEOUT), ms); timer.unref?.() })
+      try {
+        const r = await Promise.race([Promise.resolve().then(fn), timeout])
+        if (r === TEARDOWN_TIMEOUT) { console.log(`[harness-teardown] ${name} timed out after ${ms} ms`); return { ok: false } }
+        console.log(`[harness-teardown] ${name} ok in ${Date.now() - t0} ms`)
+        return { ok: true, value: r }
+      } catch (e) {
+        console.log(`[harness-teardown] ${name} failed after ${Date.now() - t0} ms: ${String(e.message || e).split('\n')[0]}`)
+        return { ok: false }
+      } finally { clearTimeout(timer) }
+    }
     if (failed) {
-      await page.screenshot({ path: testInfo.outputPath('failure.png') }).catch(() => {})
+      await bounded('failure screenshot', () => page.screenshot({ path: testInfo.outputPath('failure.png') }), 10_000)
     }
     if (tracing) {
-      if (failed) await app.context().tracing.stop({ path: testInfo.outputPath('trace.zip') }).catch(() => {})
-      else await app.context().tracing.stop().catch(() => {})
+      await bounded(failed ? 'tracing.stop (failure trace)' : 'tracing.stop', () => (failed ? app.context().tracing.stop({ path: testInfo.outputPath('trace.zip') }) : app.context().tracing.stop()), 15_000)
     }
     const video = page.video()
-    await app.close()
-    if (video) {
-      if (failed) await video.saveAs(testInfo.outputPath('video.webm')).catch(() => {})
-      else await video.delete().catch(() => {})
+    const closed = await bounded('app.close', () => app.close(), 10_000)
+    if (!closed.ok) {
+      // The app outlived its close budget: kill it so the run cannot hang.
+      try { app.process().kill('SIGKILL'); console.log('[harness-teardown] app killed (SIGKILL) after the close timeout') } catch (e) { console.log('[harness-teardown] kill failed:', String(e.message || e).split('\n')[0]) }
     }
-    fs.rmSync(userDataRoot, { recursive: true, force: true })
+    if (video) {
+      if (failed) await bounded('video.saveAs', () => video.saveAs(testInfo.outputPath('video.webm')), 15_000)
+      else await bounded('video.delete', () => video.delete(), 15_000)
+    }
+    await bounded('userData cleanup', async () => fs.rmSync(userDataRoot, { recursive: true, force: true }), 5_000)
   },
 })
