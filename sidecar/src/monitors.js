@@ -35,6 +35,7 @@ const ALERTS = path.join(DATA_DIR, 'monitor-alerts.jsonl')
 const TYPES = ['eurlex', 'ris', 'rss', 'page']
 const MIN_HOURS = 1
 const SEEN_MAX = 2000
+const MAX_ALERTS = 1000 // bounded like sessions (no unbounded growth)
 const UA = 'OpenLex monitor (+https://openlex.dev)'
 
 // ── storage ──────────────────────────────────────────────────────────────
@@ -213,10 +214,19 @@ async function summarize(items) {
 }
 
 // ── check ────────────────────────────────────────────────────────────────
+function trimAlerts(list) {
+  return list.length > MAX_ALERTS ? list.slice(-MAX_ALERTS) : list
+}
+
 function appendAlerts(alerts) {
   if (!alerts.length) return
   fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
   fs.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
+  // Bound growth (same pattern as sessions): keep the newest alerts.
+  const all = readAlerts()
+  if (all.length > MAX_ALERTS) {
+    fs.writeFileSync(ALERTS, trimAlerts(all).map((a) => JSON.stringify(a)).join('\n') + '\n')
+  }
 }
 
 /** Check one monitor now. Returns { alerts, checked, error? }. */
@@ -285,7 +295,7 @@ function alerts({ matterId, unread = false, limit = 100 } = {}) {
 
 function markRead(ids) {
   const want = new Set(ids === 'all' ? readAlerts().map((a) => a.id) : ids || [])
-  const all = readAlerts().map((a) => (want.has(a.id) ? { ...a, read: true } : a))
+  const all = trimAlerts(readAlerts().map((a) => (want.has(a.id) ? { ...a, read: true } : a)))
   fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
   fs.writeFileSync(ALERTS, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
   return all.filter((a) => !a.read).length
@@ -310,4 +320,4 @@ function startScheduler(intervalMs = 15 * 60 * 1000) {
   setTimeout(tick, 60000).unref?.() // first pass a minute after start
 }
 
-module.exports = { list, create, update, remove, check, checkDue, alerts, markRead, fileAlert, parseFeed, fetchers, startScheduler, TYPES }
+module.exports = { list, create, update, remove, check, checkDue, alerts, markRead, fileAlert, parseFeed, fetchers, startScheduler, TYPES, MAX_ALERTS, trimAlerts, readAlerts, appendAlerts }
