@@ -31,6 +31,17 @@ const OLD = {
   '.pages': 'Pages files cannot be read. Export it as Word (.docx) or PDF first.',
 }
 const SUPPORTED = ['.docx', '.pdf', '.xlsx', '.eml', '.html', '.htm', '.rtf', ...TEXT_EXT]
+// Zip/markup formats: an extraction that yields no text from a non-empty
+// file is a failed read (corrupt file, empty body, markup-only HTML),
+// never a silent empty document — downstream analysis must not proceed
+// on nothing (item 234 PF-G2). Deliberate exclusions, pinned by
+// parser_contract.test.js / read_fuzz.test.js on main: .eml keeps its
+// lenient-empty contract ("no readable content", callers guard), .pdf
+// throws its own no-text-layer error, text kinds are left to their
+// callers (attachments.js guards them, folder.js lists them), and
+// zero-byte buffers keep the fuzz-pinned string return. A valid
+// empty-sheet .xlsx still passes: its text carries the sheet header.
+const STRUCTURED = new Set(['.docx', '.xlsx', '.html', '.htm', '.rtf'])
 
 /** Rough token count (the same 4-characters rule compress.js uses, a little more for safety). */
 const tokensFor = (text) => Math.ceil(String(text || '').length / 3.8)
@@ -235,6 +246,11 @@ async function readDocument(src = {}, opts = {}) {
     throw e
   }
   text = String(text || '').replace(/\r\n/g, '\n')
+  if (STRUCTURED.has(ext) && buf.length > 0 && !text.trim()) {
+    const e = new Error(`${name}: no text found — this file may be corrupt, empty, or carry no readable text`)
+    e.code = 'EMPTY'
+    throw e
+  }
   const ocrPages = (text.match(/\[Page \d+ · OCR\]/g) || []).length
   return { name, kind, bytes: buf.length, text, chars: text.length, pages: pagesOf(text), ocrPages, tokens: tokensFor(text), ...(attachments ? { attachments } : {}) }
 }
