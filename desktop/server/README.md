@@ -1,4 +1,13 @@
-# OpenLex desktop backend (`desktop/server`)
+# OpenLex desktop backend (`desktop/server`) — DEPRECATED / UNSUPPORTED
+
+> **DEPRECATED / UNSUPPORTED (owner decision 1A, 2026-12-18).** This legacy
+> desktop API server is **not** part of the supported OpenLex product surface.
+> It is being removed from this repository on **2026-12-25**. Do not build on it,
+> deploy it, or file issues against it.
+>
+> **Use instead:** the supported engine is `sidecar/` (local API, `openlex serve`)
+> and the Word/Outlook add-in is `add-in/` (served by the engine). See the
+> top-level [README](../../README.md) and [docs/LOCAL_API.md](../../docs/LOCAL_API.md).
 
 The Express API behind the desktop app (research, document analysis, investigations, M&A due diligence, workshop, teams). It ships as **compiled JavaScript** in `dist/`. The original TypeScript sources are not part of this repository; `dist/` is the source of truth and is edited directly. Newer versions of some modules live in `../server-fixes/` and are copied over `dist/` when the app is packaged (see `desktop/electron/scripts/prepare-resources.js`, `fixMap`).
 

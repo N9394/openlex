@@ -35,7 +35,7 @@ Start with [Getting started](docs/guides/getting-started.md). All guides: [docs/
 |---|---|---|
 | **Engine + CLI** | `sidecar/` | The local engine every front end shares (agent loop, model providers, data policy, matters, firm library, workflows, law search, MCP, local API) and the `openlex` command line. Node ≥ 20. |
 | **Word add-in** (+ Outlook) | `add-in/` | The task pane in Word (review, suggested edits as tracked changes and comments, review grid, skills) and the Outlook mail pane. Served by the engine. |
-| **Desktop app** | `desktop/` | Electron shell (`electron/`), React UI (`client/`), the app's API server (`server/`, compiled JavaScript, with newer modules in `server-fixes/`; **legacy, being replaced by the engine**). Runs the local model, Qdrant, embeddings and the engine. |
+| **Desktop app** | `desktop/` | Electron shell (`electron/`), React UI (`client/`). The embedded API server (`server/`, compiled JS, plus `server-fixes/`) is **DEPRECATED/UNSUPPORTED** (removal 2026-12-25; not part of the supported surface) — use the engine (`sidecar/`) and Word/Outlook add-in (`add-in/`) instead. |
 | Skills and playbooks | `sidecar/skills/`, `sidecar/playbooks/` | Starter skills (`SKILL.md`) and review checklists. Firms add their own as files. |
 | Docs | `docs/` | [Harness map](docs/HARNESS.md) (`openlex.json`), [Local API](docs/LOCAL_API.md). |
 | Benchmarks | `benchmarks/legalbench/` | LegalBench runner, judge and leaderboard. |
@@ -137,7 +137,7 @@ Installers: `scripts/package-mac.sh` (pkg; fetches llama.cpp and Qdrant from the
 
 ## Desktop app
 
-The desktop app's API server (`desktop/server`) is **legacy and being replaced by the engine** (`sidecar/`); it only listens on 127.0.0.1.
+The desktop app's API server (`desktop/server`) is **DEPRECATED/UNSUPPORTED** (removal 2026-12-25). Use the engine (`sidecar/`) and Word/Outlook add-in (`add-in/`) instead. It is not hardened and must not be exposed beyond 127.0.0.1.
 
 ```bash
 cd desktop/server && npm ci && npx prisma generate     # API server (once)

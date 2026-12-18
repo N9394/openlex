@@ -1,25 +1,9 @@
-version: '3.8'
-
-services:
-  client:
-    build:
-      context: .
-      args:
-        - VITE_API_URL=http://localhost:8000
-    ports:
-      - "3000:3000"
-    depends_on:
-      - server
-    networks:
-      - openlex-network
-
-  server:
-    image: openlex-server:latest
-    ports:
-      - "8000:8000"
-    networks:
-      - openlex-network
-
-networks:
-  openlex-network:
-    driver: bridge
+# DEPRECATED / UNSUPPORTED (owner decision 1A, 2026-12-18).
+# This legacy desktop/client + desktop/server docker-compose wiring is NOT part
+# of the supported OpenLex product surface and is scheduled for removal on
+# 2026-12-25. It is kept only as a historical reference.
+#
+# Supported path: run the engine (`sidecar/`, `openlex serve`) and use the
+# Word/Outlook add-in (`add-in/`) or the desktop app. See ../../README.md.
+#
+# The legacy desktop/server image/service is intentionally not wired here.
