@@ -22,6 +22,35 @@ for (const fmt of ['csv', 'xml', 'json', 'md', 'dat', 'ics']) {
   ok(!!out && out.ext === fmt, `${fmt} export produced (content ${typeof out.content})`)
 }
 
+// Table-driven: every interpolated XML field must be XML-escaped.
+{
+  const PAYLOAD = 'A&<">\'B'
+  const ESCAPED = 'A&amp;&lt;&quot;&gt;\'B' // escXml escapes & < > "
+  const m = {
+    matter: PAYLOAD,
+    generatedAt: PAYLOAD,
+    docId: PAYLOAD,
+    inventory: [{ section: PAYLOAD, heading: PAYLOAD, chars: 0 }],
+    clauses: [],
+    deadlines: [],
+    obligations: [{ section: PAYLOAD, subject: PAYLOAD, type: PAYLOAD, clause: PAYLOAD }],
+  }
+  const xml = exportFile(m, 'xml').content
+  const fields = [
+    ['matter attr', `matter="${PAYLOAD}"`, `matter="${ESCAPED}"`],
+    ['generated attr', `generated="${PAYLOAD}"`, `generated="${ESCAPED}"`],
+    ['inventory/obligation section', `<section>${PAYLOAD}</section>`, `<section>${ESCAPED}</section>`],
+    ['heading', `<heading>${PAYLOAD}</heading>`, `<heading>${ESCAPED}</heading>`],
+    ['party', `<party>${PAYLOAD}</party>`, `<party>${ESCAPED}</party>`],
+    ['type', `<type>${PAYLOAD}</type>`, `<type>${ESCAPED}</type>`],
+    ['clause', `<clause>${PAYLOAD}</clause>`, `<clause>${ESCAPED}</clause>`],
+  ]
+  for (const [name, raw, escaped] of fields) {
+    ok(!xml.includes(raw), `xml ${name}: raw payload absent`)
+    ok(xml.includes(escaped), `xml ${name}: escaped value present`)
+  }
+}
+
 // PDF: buffer + magic + trailer + non-trivial size
 const pdf = exportFile(model, 'pdf')
 ok(Buffer.isBuffer(pdf && pdf.content), 'pdf content is a Buffer')
