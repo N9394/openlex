@@ -18,6 +18,14 @@
  * module object). Reported-cost providers (usage.cost) are NOT covered by
  * the bound — settle still applies their reported cost.
  *
+ * The par6/par3 arm is gate-driven, not latency-driven (item121): the fake
+ * holds responses until the test observes the expected number of SPEND_CAP
+ * reserve throws, so every wave reserve has landed (or been refused) before
+ * the first settle can release a hold. A fixed 300ms latency margin raced
+ * this ordering under parallel-suite CPU load (CI run 49608611269:
+ * stopped:false !== 'cap') — settled actuals (~€0.0003/call) never reach the
+ * €0.02 cap, so the cap stop depends entirely on outstanding reserves.
+ *
  *   node --test test/spend_reserve.test.js
  */
 
@@ -34,8 +42,10 @@ process.env.OPENLEX_KEY_OPENAI = 'sk-test'
 
 const PRICE = { in: 1, out: 10 } // EUR per million tokens, pinned for gpt-x
 const requests = []
-let latencyMs = 300 // wide margin: every wave reserve must land before the first settle
+let latencyMs = 300
 let fail400 = false
+let gatePromise = null // when armed, the fake holds every response until releaseGate()
+let gateRelease = null
 
 function replyFor(body) {
   const sys = body.messages.find((m) => m.role === 'system')?.content || ''
@@ -60,7 +70,8 @@ const fake = http.createServer((req, res) => {
     const moderator = /You moderate a panel/.test(body.messages.find((m) => m.role === 'system')?.content || '')
     const rec = { inChars, moderator }
     requests.push(rec)
-    await new Promise((r) => setTimeout(r, latencyMs))
+    if (gatePromise) await gatePromise
+    else await new Promise((r) => setTimeout(r, latencyMs))
     if (res.destroyed) return
     if (fail400) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'bad request: rejected' } })) }
     const content = replyFor(body)
@@ -77,7 +88,28 @@ const fake = http.createServer((req, res) => {
 
 let spend, panel, policy, llm
 let maxReserve = 0
+let capThrows = 0
+let capWaiter = null
 const origReserve = () => {}
+
+/** Arm the fake-server gate: responses are held until releaseGate() (item121). */
+function armGate() {
+  gatePromise = new Promise((resolve) => { gateRelease = resolve })
+}
+function releaseGate() {
+  const rel = gateRelease
+  gatePromise = null
+  gateRelease = null
+  if (rel) rel()
+}
+/** Resolve once the reserve wrapper has observed n SPEND_CAP refusals; bounded explicit fail. */
+function waitCapThrows(n) {
+  return new Promise((resolve, reject) => {
+    if (capThrows >= n) return resolve()
+    const timer = setTimeout(() => { capWaiter = null; reject(new Error(`gate: expected ${n} SPEND_CAP reserve throws within 15s, saw ${capThrows} (requests=${requests.length})`)) }, 15000)
+    capWaiter = () => { if (capThrows >= n) { clearTimeout(timer); capWaiter = null; resolve() } }
+  })
+}
 let writeSeq = 0
 const writeUser = (cfg) => {
   // Varying padding: the harness layer cache keys on (mtimeMs, size), and
@@ -107,9 +139,20 @@ test.before(async () => {
   policy = require('../src/policy')
   llm = require('../src/llm')
   policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
-  // Record the largest reserve issued (the pin tolerance) per arm. llm.js
-  // calls require('./spend').reserve(...) through the module object.
-  spend.reserve = ((orig) => (provider, o) => { const h = orig(provider, o); maxReserve = Math.max(maxReserve, h.amount); return h })(spend.reserve || origReserve)
+  // Record the largest reserve issued (the pin tolerance) per arm, and count
+  // SPEND_CAP refusals — the event-driven gate signal for the par arms
+  // (item121). llm.js calls require('./spend').reserve(...) through the
+  // module object.
+  spend.reserve = ((orig) => (provider, o) => {
+    try {
+      const h = orig(provider, o)
+      maxReserve = Math.max(maxReserve, h.amount)
+      return h
+    } catch (e) {
+      if (e && e.code === 'SPEND_CAP') { capThrows++; if (capWaiter) capWaiter() }
+      throw e
+    }
+  })(spend.reserve || origReserve)
 })
 test.after(() => { fake.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 
@@ -247,9 +290,41 @@ async function panelArm({ mode, conc, cap, agents, rounds }) {
   return { r, tally: monthTally(), tol: maxReserve, reqs: requests.slice() }
 }
 
+/** Parallel arm with the response gate held until every non-admitted turn's
+ * reserve has been refused (item121) — order is event-driven, never timed.
+ * expectedThrows: conc6 admits 2 of 6 concurrent turns (4 refusals);
+ * conc3 admits 2 of the 3 slotted turns (1 refusal sets the cap stop, the
+ * queued turns then never start). */
+async function panelArmGated({ conc, cap, agents, expectedThrows }) {
+  writeUser({ ...pricesCfg, spending: { cap }, panel: { concurrency: conc } })
+  resetSpend()
+  requests.length = 0
+  maxReserve = 0
+  capThrows = 0
+  capWaiter = null
+  armGate()
+  let runP
+  try {
+    runP = runPanel({ mode: 'parallel', rounds: 1, question: 'Is the clause valid?', agents, concurrency: conc })
+  } catch (e) {
+    releaseGate()
+    throw e
+  }
+  // Observe the panel promise immediately: an early rejection must not become
+  // an unhandled rejection (process kill) while the gate wait is pending.
+  const settled = runP.then((r) => ({ r }), (e) => ({ e }))
+  let waitErr = null
+  try { await waitCapThrows(expectedThrows) } catch (e) { waitErr = e }
+  releaseGate()
+  const s = await settled
+  if (waitErr) throw waitErr
+  if (s.e) throw s.e
+  return { r: s.r, tally: monthTally(), tol: maxReserve, reqs: requests.slice() }
+}
+
 test('panel par6/par3: tally <= cap + largest reserve, stopped:"cap", only the admitted wave is sent', async () => {
   for (const conc of [6, 3]) {
-    const { r, tally, tol, reqs } = await panelArm({ mode: 'parallel', conc, cap: 0.02, agents: SIX })
+    const { r, tally, tol, reqs } = await panelArmGated({ conc, cap: 0.02, agents: SIX, expectedThrows: conc === 6 ? 4 : 1 })
     assert.ok(tol > 0, `conc${conc}: reserves were issued`)
     assert.ok(tally <= 0.02 + tol, `conc${conc}: tally €${tally} <= cap €0.02 + tolerance €${tol}`)
     assert.strictEqual(r.stopped, 'cap', `conc${conc}: panel reports the cap stop`)
