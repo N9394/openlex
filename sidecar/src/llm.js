@@ -30,6 +30,17 @@ const ADAPTERS = {
 const { stripCache } = require('./providers/common')
 const plain = (messages) => messages.map((m) => (typeof m.content === 'string' && m.content.includes('openlex:cache') ? { ...m, content: stripCache(m.content) } : m))
 
+/** Audit-log error label: a validated HTTP status / code / name token only, never the error body — the audit log is metadata only (policy.js). Status must be a finite 100–599 number and code/name a short token (mirrors turndump.js safeErrCode bounds), so a hostile error shape cannot smuggle text into the record. */
+const auditError = (err) => {
+  try {
+    if (err && Number.isFinite(err.status) && err.status >= 100 && err.status <= 599) return `HTTP ${Math.trunc(err.status)}`
+    for (const v of [err && err.code, err && err.name]) {
+      if (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(v.trim())) return v.trim()
+    }
+  } catch { /* odd throws fall through to the constant */ }
+  return 'Error'
+}
+
 function active() {
   return settings.resolve()
 }
@@ -202,7 +213,7 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
     // Only a call that was actually sent gets a failure outcome line; a
     // pre-send audit failure blocked the send, so there is no failed call
     // to record (and the audit log is the thing that just failed).
-    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: String(err.message).slice(0, 200) })
+    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: auditError(err) })
     throw err
   }
   } finally {
@@ -297,7 +308,7 @@ async function testProvider(id) {
     policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: true })
     return r
   } catch (err) {
-    policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: false, error: String(err.message).slice(0, 200) })
+    policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: false, error: auditError(err) })
     throw err
   }
 }
@@ -307,4 +318,4 @@ function providerFor(role) {
   return routing.primary({ role, matterId: policy.currentMatter() })
 }
 
-module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable }
+module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable, auditError }
