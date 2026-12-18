@@ -42,6 +42,7 @@ const undici_1 = require("undici");
 const firmMemoryService_1 = require("./firmMemoryService");
 const rag_1 = require("./rag");
 const mandatoryTerms_1 = require("../data/mandatoryTerms");
+const endpointAllowlist_1 = require("../utils/endpointAllowlist");
 const llmAgent = new undici_1.Agent({
     headersTimeout: 5 * 60 * 1000,
     bodyTimeout: 5 * 60 * 1000,
@@ -49,8 +50,11 @@ const llmAgent = new undici_1.Agent({
 });
 const FAST_MODEL = process.env.OLLAMA_MODEL_FAST || 'qwen3:8b';
 const FULL_MODEL = process.env.OLLAMA_MODEL || 'qwen3:14b';
-const OLLAMA_URL = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
-const OLLAMA_FALLBACK_URL = process.env.OLLAMA_FALLBACK_URL ? `http://${process.env.OLLAMA_FALLBACK_URL}` : null;
+const OLLAMA_URL = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
+const OLLAMA_FALLBACK_RAW = process.env.OLLAMA_FALLBACK_URL || '';
+const OLLAMA_FALLBACK_URL = OLLAMA_FALLBACK_RAW
+    ? (0, endpointAllowlist_1.resolveLlmUrl)(/^[a-z][a-z0-9+.-]*:\/\//i.test(OLLAMA_FALLBACK_RAW) ? OLLAMA_FALLBACK_RAW : `http://${OLLAMA_FALLBACK_RAW}`, '', { name: 'OLLAMA_FALLBACK_URL' })
+    : null;
 // Helper: OpenRouter primary, Ollama fallback
 async function openRouterGenerate(payload, timeoutMs = 60000) {
     const apiKey = process.env.OPENROUTER_API_KEY;
