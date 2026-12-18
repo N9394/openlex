@@ -26,7 +26,13 @@
  *   command         runs a local program; the event is JSON on stdin; it may
  *                   print JSON {"decision": "allow|deny|warn|flag", "message": "…"}.
  *                   Exit code 2 = deny. Timeout (default 10 s) or failure →
- *                   `onError` (default allow; set "deny" to fail closed).
+ *                   `onError`: default deny for events that carry content
+ *                   (before_model, before_tool, before_answer, on_suggestion,
+ *                   before_web), default allow for observe-only events
+ *                   (after_tool, after_workflow). Set it explicitly to override.
+ *                   The command is an argv array, or a string split on
+ *                   whitespace with ' and " quoting; unquoted shell
+ *                   metacharacters are refused (no shell is used).
  *   decide          asks the decision model (Phase 9, System One yes/no) the
  *                   hook's question about the event text; p ≥ threshold →
  *                   action. Skipped when no decision model is configured.
@@ -47,7 +53,63 @@ const { spawn } = require('child_process')
 
 const EVENTS = ['before_model', 'before_tool', 'after_tool', 'before_answer', 'on_suggestion', 'before_web', 'after_workflow']
 const ACTIONS = ['allow', 'deny', 'warn', 'flag']
+// Events that carry matter content (text, tool args, answer, host) to a hook.
+// A failed hook on these must fail closed; observe-only events keep the
+// historical fail-open default so a broken audit command cannot block work.
+const CONTENT_EVENTS = new Set(['before_model', 'before_tool', 'before_answer', 'on_suggestion', 'before_web'])
+// The only environment a hook command inherits. Everything else in
+// process.env (provider keys, license tokens, proxy URLs) stays out.
+const ENV_ALLOW = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TEMP', 'TMP', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR']
+const SHELL_META = /[;&|$`<>*?()[\]{}\n\r]/
 const asList = (v) => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v])
+
+/**
+ * Turn a configured command into argv without a shell.
+ * Quoted spans are literal; unquoted shell metacharacters are refused so a
+ * config string can never chain or substitute a second command.
+ * @returns {string[]}
+ */
+function parseCommand(input) {
+  if (Array.isArray(input)) {
+    const argv = input.map((x) => String(x))
+    if (!argv.length || !argv[0]) throw new Error('hook command is empty')
+    return argv
+  }
+  const s = String(input ?? '')
+  const argv = []
+  let cur = ''
+  let quote = null
+  let has = false
+  for (const c of s) {
+    if (quote) {
+      if (c === quote) quote = null
+      else { cur += c; has = true }
+      continue
+    }
+    if (c === '"' || c === "'") { quote = c; has = true; continue }
+    if (/\s/.test(c)) { if (has) { argv.push(cur); cur = ''; has = false } continue }
+    if (SHELL_META.test(c)) throw new Error(`hook command contains an unquoted shell metacharacter ${JSON.stringify(c)}; quote it or use an array command`)
+    cur += c; has = true
+  }
+  if (quote) throw new Error('hook command has an unterminated quote')
+  if (has) argv.push(cur)
+  if (!argv.length || !argv[0]) throw new Error('hook command is empty')
+  return argv
+}
+
+/** The minimal environment a hook command receives. */
+function hookEnv(ev) {
+  const env = { OPENLEX_HOOK_EVENT: ev.event }
+  for (const k of ENV_ALLOW) if (process.env[k] !== undefined) env[k] = process.env[k]
+  return env
+}
+
+/** Whether a hook error denies for this event (explicit onError wins). */
+function deniesOnError(h, event) {
+  if (h.onError === 'deny') return true
+  if (h.onError === 'allow') return false
+  return CONTENT_EVENTS.has(event)
+}
 
 function regex(src) {
   const s = String(src)
@@ -87,7 +149,12 @@ function validate(hooks = {}) {
       const type = h?.type || 'rule'
       if (!['rule', 'command', 'decide'].includes(type)) problems.push(`${where}: unknown type "${type}"`)
       if (type !== 'command' && h.action !== undefined && !ACTIONS.includes(h.action)) problems.push(`${where}: action must be one of ${ACTIONS.join(', ')}`)
-      if (type === 'command' && !String(h.command || '').trim()) problems.push(`${where}: needs a command`)
+      if (type === 'command') {
+        if (!String(h.command ?? '').trim()) problems.push(`${where}: needs a command`)
+        else {
+          try { parseCommand(h.command) } catch (err) { problems.push(`${where}: ${err.message}`) }
+        }
+      }
       if (type === 'decide' && !String(h.question || '').trim()) problems.push(`${where}: needs a question`)
       for (const k of ['regex', 'notRegex']) if (h?.match?.[k] !== undefined) { try { regex(h.match[k]) } catch (err) { problems.push(`${where}.match.${k}: ${err.message}`) } }
     })
@@ -103,7 +170,8 @@ function runCommand(h, ev) {
     const done = (r) => { if (!settled) { settled = true; resolve(r) } }
     let child
     try {
-      child = spawn(String(h.command), { shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, OPENLEX_HOOK_EVENT: ev.event } })
+      const argv = parseCommand(h.command)
+      child = spawn(argv[0], argv.slice(1), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: hookEnv(ev) })
     } catch (err) { return done({ error: err.message }) }
     const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch { /* gone */ } done({ error: `timed out after ${timeoutMs} ms` }) }, timeoutMs)
     child.stdout.on('data', (c) => { if (out.length < 100000) out += c })
@@ -158,7 +226,7 @@ async function run(event, payload = {}) {
       res = { error: err.message }
     }
     if (res.skipped) continue
-    if (res.error) res = { decision: h.onError === 'deny' ? 'deny' : 'allow', message: `hook ${event}[${i}] failed: ${res.error}` }
+    if (res.error) res = { decision: deniesOnError(h, event) ? 'deny' : 'allow', message: `hook ${event}[${i}] failed: ${res.error}` }
     const decision = ACTIONS.includes(res.decision) ? res.decision : 'allow'
     if (decision !== 'allow') policy.audit({ provider: 'hook', model: null, matter: payload.matterId ?? policy.currentMatter(), call: event, decision: decision === 'deny' ? 'blocked' : decision, hook: i, ...(type !== 'rule' ? { type } : {}) })
     if (decision === 'deny') return { ...out, decision: 'deny', reason: res.message || h.reason || `blocked by firm rule (${event} #${i + 1})` }
@@ -173,4 +241,4 @@ function has(event) {
   try { return asList(require('./harness').load().hooks?.[event]).length > 0 } catch { return false }
 }
 
-module.exports = { run, has, validate, matches, EVENTS, ACTIONS }
+module.exports = { run, has, validate, matches, parseCommand, EVENTS, ACTIONS }
