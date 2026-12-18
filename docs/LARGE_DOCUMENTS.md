@@ -40,6 +40,25 @@ A folder or a data room is analysed **one document at a time in the background**
 
 One size rule: about **100 MB per file** (`limits.js`; `OPENLEX_MAX_FILE_MB` or `maxFileMB` in the agent settings). Above it the lawyer gets one sentence: split the file (for example one PDF per volume) or raise the limit.
 
+## Peak memory when reading a document
+
+Measured 2026-12-17 with `scripts/doc-peak-rss.mjs` (Node 22, one child process per run, peak RSS = `ru_maxrss`): reading the file (`readDocument`, no OCR) plus the local analysis preparation (outline map, strategy, part split), N = 3 runs per point, median (min–max). Fixtures are generated with the product's own PDF and Word writers; a Word "page" is 3,000 characters, the `pagesOf()` heuristic, since a .docx has no page markers.
+
+| pages | PDF peak RSS | PDF wall | Word peak RSS | Word wall |
+|---|---|---|---|---|
+| 10 | 109.3 MB (109.3–117.5) | 334 ms | 55.7 MB (55.6–56.0) | 77 ms |
+| 50 | 118.9 MB (117.8–120.2) | 502 ms | 56.4 MB (56.4–56.5) | 71 ms |
+| 200 | 125.8 MB (124.8–126.6) | 1,049 ms | 60.1 MB (60.0–60.2) | 129 ms |
+| 500 | 141.1 MB (140.8–141.5) | 2,232 ms | 71.4 MB (71.2–71.6) | 156 ms |
+
+There is no knee in this range: growth is roughly linear at **0.06 MB/page for PDF** and **0.03 MB/page for Word** on top of the runtime baseline (PDF text extraction starts around 105 MB, Word around 55 MB). No point comes near the 512 MB budget, so there is no OOM-risk finding at 500 pages; the first size above the budget is none.
+
+The gate replays the same probe and compares it with `scripts/doc-peak-rss.snapshot.json` (30% or +48 MB tolerance, hard 512 MB budget):
+
+    node scripts/doc-peak-rss.mjs --check scripts/doc-peak-rss.snapshot.json
+
+Exit 0 pass, 1 regression, 2 fixture failure, 3 measurement failure. It is a manual gate, not part of the sidecar test suite; `node --test scripts/doc-peak-rss.test.mjs` tests the summary math.
+
 ## What we took from the DeepSeek harness
 
 "DeepSeek harness" here means [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness), DeepSeek's open-source agent harness. Its design notes describe:

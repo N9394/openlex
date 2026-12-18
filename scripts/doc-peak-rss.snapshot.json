@@ -1,0 +1,41 @@
+{
+  "generated": "2026-12-17T16:39:13.731Z",
+  "host": "ubuntu-16gb-hel1-1",
+  "node": "v22.23.1",
+  "runs": 3,
+  "budgetMB": 512,
+  "points": {
+    "pdf:10": {
+      "rssMB": 109.3,
+      "wallMs": 334
+    },
+    "pdf:50": {
+      "rssMB": 118.9,
+      "wallMs": 502
+    },
+    "pdf:200": {
+      "rssMB": 125.8,
+      "wallMs": 1049
+    },
+    "pdf:500": {
+      "rssMB": 141.1,
+      "wallMs": 2232
+    },
+    "docx:10": {
+      "rssMB": 55.7,
+      "wallMs": 77
+    },
+    "docx:50": {
+      "rssMB": 56.4,
+      "wallMs": 71
+    },
+    "docx:200": {
+      "rssMB": 60.1,
+      "wallMs": 129
+    },
+    "docx:500": {
+      "rssMB": 71.4,
+      "wallMs": 156
+    }
+  }
+}
