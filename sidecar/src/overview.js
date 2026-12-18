@@ -28,6 +28,7 @@
  */
 
 const fs = require('fs')
+const { safeErrMessage } = require('./providers/common')
 const path = require('path')
 const wf = require('./workflows')
 
@@ -538,7 +539,7 @@ async function handle(method, p, params, body = {}) {
       const id = get('id')
       const r = recall(id, get('q'), { limit: Math.min(50, parseInt(get('limit'), 10) || 15) })
       if (get('summary') === '1' || get('summary') === 'true') {
-        try { Object.assign(r, await summarizeHits(id, r)) } catch (err) { r.summaryError = err.message }
+        try { Object.assign(r, await summarizeHits(id, r)) } catch (err) { r.summaryError = safeErrMessage(err) }
       }
       if (get('format') === 'text') r.text = recallText(r)
       return { status: 200, json: r }
@@ -548,7 +549,7 @@ async function handle(method, p, params, body = {}) {
     }
     return { status: 404, json: { error: 'not found' } }
   } catch (err) {
-    return { status: /unknown matter/.test(err.message) ? 404 : 400, json: { error: err.message } }
+    return { status: /unknown matter/.test(err.message) ? 404 : 400, json: { error: safeErrMessage(err) } }
   }
 }
 

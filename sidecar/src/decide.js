@@ -28,6 +28,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const { safeErrMessage } = require('./providers/common')
 const net = require('net')
 const { DATA_DIR } = require('./config')
 const policy = require('./policy')
@@ -173,7 +174,7 @@ async function systemOne({ state, questions, signal, task = null, use = null } =
     policy.audit({ provider: 'decide', model: cfg.model, host: p.host, ...(p.region ? { region: p.region } : {}), matter, call: 'systemone', decision: 'allowed', ok: true, ms: Date.now() - t0, inChars: body.length, questions: Object.keys(qs).length })
     return { answers: json.answers, model: json.model || cfg.model, ...(json.latency_ms !== undefined ? { latency_ms: json.latency_ms } : {}) }
   } catch (err) {
-    const msg = err.name === 'AbortError' ? 'decision model timed out or was cancelled' : err.message
+    const msg = err.name === 'AbortError' ? 'decision model timed out or was cancelled' : safeErrMessage(err)
     policy.audit({ provider: 'decide', model: cfg.model, host: p.host, matter, call: 'systemone', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(msg).slice(0, 200) })
     throw new Error(msg)
   } finally {
@@ -194,7 +195,7 @@ async function gowaCall({ state, qs, signal, task, matter }) {
     policy.audit({ provider: 'decide', model: r.model, host: 'this computer', local: true, matter, call: 'systemone', decision: 'allowed', ok: true, ms: Date.now() - t0, questions: Object.keys(qs).length, ...(task ? { task } : {}) })
     return r
   } catch (err) {
-    policy.audit({ provider: 'decide', model: 'gowa-small', host: 'this computer', local: true, matter, call: 'systemone', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
+    policy.audit({ provider: 'decide', model: 'gowa-small', host: 'this computer', local: true, matter, call: 'systemone', decision: 'allowed', ok: false, ms: Date.now() - t0, error: safeErrMessage(err) })
     throw err
   }
 }

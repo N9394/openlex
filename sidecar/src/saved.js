@@ -24,6 +24,7 @@
  */
 
 const fs = require('fs')
+const { safeErrMessage } = require('./providers/common')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -219,7 +220,7 @@ function handle(method, p, params, body = {}) {
     if (p === '/api/saved/export') return { status: 200, json: body.id ? exportItem(body.id, body.format) : exportList(body) }
     return { status: 404, json: { error: 'not found' } }
   } catch (err) {
-    return { status: 400, json: { error: err.message } }
+    return { status: 400, json: { error: safeErrMessage(err) } }
   }
 }
 

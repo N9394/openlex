@@ -26,6 +26,7 @@
  */
 
 const fs = require('fs')
+const { safeErrMessage } = require('./providers/common')
 const os = require('os')
 const path = require('path')
 
@@ -197,7 +198,7 @@ function handle(method, p, params, body = {}) {
     set(body.auto ? null : body.gb)
     return { status: 200, json: describe(body.lang || 'en') }
   } catch (err) {
-    return { status: 400, json: { error: err.message } }
+    return { status: 400, json: { error: safeErrMessage(err) } }
   }
 }
 
