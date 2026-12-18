@@ -20,6 +20,7 @@
     "smoke": "node scripts/smoke-packaged.js"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "electron": "^45.2.0",
     "electron-builder": "^25.0.0"
   },

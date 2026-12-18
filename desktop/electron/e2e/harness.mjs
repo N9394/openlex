@@ -1,0 +1,124 @@
+// Electron harness for the desktop App's journey tests.
+//
+// It starts the same test stack the browser checks use (desktop/client/e2e/
+// stack.mjs): a fake OpenAI-compatible model, the real OpenLex engine on spare
+// ports with a throw-away data folder, and a static server for the built
+// client. Electron then runs the real App against it in dev mode
+// (LEXVAULT_DEV_BACKEND / LEXVAULT_DEV_FRONTEND): real main process, real
+// preload, real renderer, real IPC. Only the model and the save dialog are
+// stand-ins.
+//
+// Each test gets a fresh userData folder (the per-OS appData directory points
+// into a temporary root) and a fresh engine data folder (startStack). On
+// failure the screenshot, video and trace stay in the test's output folder.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { test as base, expect, _electron as electron } from '@playwright/test'
+import { startStack, ENGINE_PORT, WEB_PORT } from '../../client/e2e/stack.mjs'
+
+export { expect }
+
+/** The fake model's replies: valid analysis JSON for /analyse, prose for chat. */
+const ANALYSIS_JSON = {
+  summary: {
+    type: 'service agreement',
+    what: 'A synthetic service agreement used as a test fixture.',
+    parties: [{ name: 'Alpha Beispiel GmbH', role: 'customer' }, { name: 'Beta Test AG', role: 'provider' }],
+    purpose: 'Exercises the analysis pipeline without real client data.',
+    key_points: ['two-year term', 'Austrian governing law'],
+    governing_law: 'Austria',
+  },
+  key_terms: [{ term: 'term', value: 'two years', quote: 'Term: two years from signing.', location: '1.' }],
+  dates: [],
+  obligations: [],
+  risks: [{ title: 'Long term', level: 'low', why: 'Two years may bind the client longer than needed.', fix: 'Consider a one-year term with renewal.', law_query: '', quote: 'Term: two years from signing.', location: '1.' }],
+  clauses: [],
+  glossary: [],
+}
+
+export const fakeAnswer = (prompt) => {
+  if (/Reply with JSON only, one object/.test(prompt)) return JSON.stringify(ANALYSIS_JSON)
+  if (/Reply with JSON only: \[/.test(prompt)) return '[]'
+  return '**Short answer:** the fixture has a two-year term, governed by Austrian law.'
+}
+
+const APP_ROOT = fileURLToPath(new URL('..', import.meta.url))
+const engine = `http://127.0.0.1:${ENGINE_PORT}`
+const model = `http://127.0.0.1:${ENGINE_PORT + 1}/v1`
+const web = `http://127.0.0.1:${WEB_PORT}`
+
+// The engine requires the hub token on every POST /api/... (the Electron hub
+// attaches it itself; this fixture talks to the engine directly).
+const hubToken = (data) => {
+  try { return fs.readFileSync(path.join(data, 'run', 'hub.token'), 'utf8').trim() } catch { return '' }
+}
+const post = async (data, p, body) => {
+  const token = hubToken(data)
+  const r = await fetch(engine + p, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) })
+  if (!r.ok) throw new Error(`engine ${p} answered ${r.status}: ${await r.text()}`)
+}
+
+export const test = base.extend({
+  // eslint-disable-next-line no-empty-pattern
+  stack: async ({}, use) => {
+    const stack = await startStack({ answer: fakeAnswer })
+    // Offer the fake model as the local AI too, but leave OpenAI active: the
+    // journey itself chooses the local one in /model.
+    await post(stack.DATA, '/api/providers', { provider: 'local-server', overrides: { baseUrl: model, model: 'gpt-test' } })
+    await use(stack)
+    stack.stop()
+  },
+
+  app: async ({ stack }, use, testInfo) => {
+    const userDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-electron-'))
+    const env = {
+      ...process.env,
+      LEXVAULT_DATA_DIR: stack.DATA,
+      OPENLEX_DATA_DIR: stack.DATA,
+      LEXVAULT_DEV_BACKEND: engine,
+      LEXVAULT_DEV_FRONTEND: web,
+      OPENLEX_MONITORS: '0',
+      ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
+    }
+    // main.js puts userData under appData/LexVault; move appData into a fresh
+    // folder so no test sees another test's settings, models or caches.
+    if (process.platform === 'linux') env.XDG_CONFIG_HOME = path.join(userDataRoot, '.config')
+    else if (process.platform === 'darwin') env.HOME = userDataRoot
+    else env.APPDATA = path.join(userDataRoot, 'AppData', 'Roaming')
+
+    const app = await electron.launch({
+      args: ['.'],
+      cwd: APP_ROOT,
+      env,
+      recordVideo: { dir: testInfo.outputPath('video') },
+      tracesDir: testInfo.outputDir,
+    })
+    const page = await app.firstWindow()
+    if (process.env.E2E_VERBOSE) {
+      app.process().stdout?.on('data', (d) => process.stdout.write(`[app] ${d}`))
+      app.process().stderr?.on('data', (d) => process.stderr.write(`[app!] ${d}`))
+      page.on('console', (m) => console.log(`[renderer:${m.type()}] ${m.text()}`))
+      page.on('pageerror', (e) => console.log(`[renderer:error] ${e.message}`))
+    }
+    await app.context().tracing.start({ screenshots: true, snapshots: true })
+
+    await use({ app, page })
+
+    const failed = testInfo.status !== testInfo.expectedStatus
+    if (failed) {
+      await page.screenshot({ path: testInfo.outputPath('failure.png') }).catch(() => {})
+      await app.context().tracing.stop({ path: testInfo.outputPath('trace.zip') }).catch(() => {})
+    } else {
+      await app.context().tracing.stop().catch(() => {})
+    }
+    const video = page.video()
+    await app.close()
+    if (video) {
+      if (failed) await video.saveAs(testInfo.outputPath('video.webm')).catch(() => {})
+      else await video.delete().catch(() => {})
+    }
+    fs.rmSync(userDataRoot, { recursive: true, force: true })
+  },
+})
