@@ -75,6 +75,7 @@ export async function startStack(opts = {}) {
   await listen(model, MODEL_PORT)
 
   const env = { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(ENGINE_PORT), OPENLEX_KEY_OPENAI: 'sk-test-fake', OPENLEX_MONITORS: '0',
+    ...(process.env.E2E_VERBOSE ? { OPENLEX_SSE_TRACE: '1' } : {}),
     LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:2', OLLAMA_HOST: 'http://127.0.0.1:3', LEXVAULT_KEEPALIVE: '1',
     OPENLEX_TRUSTED_ORIGINS: `http://127.0.0.1:${WEB_PORT}` }
   const out = execFileSync(process.execPath, ['-e', `
