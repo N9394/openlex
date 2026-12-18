@@ -4,6 +4,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Fixed
+- **ICS export no longer drops duration-only deadlines.** Deadlines without an anchor date (e.g. "within 30 days") are exported as `VTODO` items with summary/description and no fabricated `DTSTART`/`DTEND`, instead of being silently skipped.
+
 ### Added
 - **GOWA (General OpenLex Worker Agent), OpenLex's own decision model: the infrastructure.** It is mmBERT-small with one Kev-style decision head. It answers yes/no, choice and score questions with calibrated probabilities on this computer, through the same System One API as a local Kev or Jev (`decide.json` → `{ "provider": "gowa" }`). The weights are not trained yet, so the engine shows "GOWA small v0 — not yet available". Model management (a pinned download with SHA-256 per file, size, remove), loading on first use, unloading when idle, a CPU thread cap and batching are ready. So are `openlex gowa`, `/api/decide/gowa` and `/api/decide/tasks`. The training pipeline is in `models/gowa/`: licence register, converters, labelling script for public texts, training, int8 export, evaluation, Colab notebook.
 - **Tasks behind switches, all off by default:** the redaction check v2 (candidates from patterns, lists, heuristics, first names, capitalised words and GLiNER; GOWA classifies each one in context, and the lawyer reviews), a prompt-injection flag in the permission prompt (it never blocks), clause types on analysis cards, law-search reranking, request routing, and claim-support hints for the judge. Each task call adds one line to the AI record with counts and confidences, never content.
