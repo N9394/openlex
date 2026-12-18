@@ -400,6 +400,19 @@ function startHub() {
 
 // --- Window ------------------------------------------------------------------
 
+// Journey-harness diagnostics. Renderer lifecycle lines are the evidence for a
+// hung load, but a line printed before the harness attaches its stdout pipe is
+// lost (measured 2026-12-18: did-navigate and the preload start line missing
+// from the default arm). Keep the last lines in a ring the harness reads from
+// the main process over CDP, which stays responsive while the renderer does not.
+const lifecycleLines = []
+globalThis.__openlexLifecycle = lifecycleLines
+const lifecycle = (line, error = false) => {
+  (error ? console.error : console.log)(line)
+  lifecycleLines.push(line)
+  if (lifecycleLines.length > 200) lifecycleLines.shift()
+}
+
 async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -436,9 +449,9 @@ async function createWindow() {
   // Attach the diagnostics BEFORE the first load: a listener registered after
   // `await loadURL(...)` never sees the failure it is meant to report (the
   // promise only rejects later, and on a hang it never settles until close).
-  mainWindow.webContents.on('did-finish-load', () => console.log('[renderer] did-finish-load'))
+  mainWindow.webContents.on('did-finish-load', () => lifecycle('[renderer] did-finish-load'))
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
-    console.error(`[renderer] did-fail-load code=${code} main=${isMainFrame} url=${url}: ${desc}`)
+    lifecycle(`[renderer] did-fail-load code=${code} main=${isMainFrame} url=${url}: ${desc}`, true)
   })
   mainWindow.webContents.on('console-message', (e, level, message, line, source) => {
     // Electron 35+ passes one event object (level is a word); older ones positional args.
@@ -447,16 +460,23 @@ async function createWindow() {
     console.log(`[renderer:${tag}] ${source}:${line}  ${message}`)
   })
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
-    console.error('[renderer] render-process-gone:', details)
+    lifecycle(`[renderer] render-process-gone: ${JSON.stringify(details)}`, true)
   })
   // Lifecycle lines: with an empty first-window URL these decide whether the
   // renderer was never created, crashed, or is stuck before navigation.
-  mainWindow.webContents.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => console.log(`[renderer] did-start-navigation main=${isMainFrame} ${url}`))
-  mainWindow.webContents.on('did-start-loading', () => console.log('[renderer] did-start-loading'))
-  mainWindow.webContents.on('dom-ready', () => console.log('[renderer] dom-ready'))
-  mainWindow.webContents.on('did-stop-loading', () => console.log('[renderer] did-stop-loading'))
-  mainWindow.webContents.on('preload-error', (_e, preloadPath, error) => console.error(`[renderer] preload-error ${preloadPath}: ${error?.message || error}`))
-  app.on('child-process-gone', (_e, details) => console.error('[child] child-process-gone:', details))
+  mainWindow.webContents.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => lifecycle(`[renderer] did-start-navigation main=${isMainFrame} ${url}`))
+  // Commit is the line between "the renderer received the document" and "the
+  // renderer parsed it": on the CI hang it decides whether the block is before
+  // commit (renderer/preload startup) or after it (parse/execute). Electron
+  // 45.2.0 has no 'did-commit-navigation' event (checked electron.d.ts and the
+  // binary); 'did-navigate' is the exposed main-frame post-commit event, and
+  // the preload's first line marks document creation from the renderer side.
+  mainWindow.webContents.on('did-navigate', (_e, url, httpResponseCode, httpStatusText) => lifecycle(`[renderer] did-navigate code=${httpResponseCode} ${httpStatusText} ${url}`))
+  mainWindow.webContents.on('did-start-loading', () => lifecycle('[renderer] did-start-loading'))
+  mainWindow.webContents.on('dom-ready', () => lifecycle('[renderer] dom-ready'))
+  mainWindow.webContents.on('did-stop-loading', () => lifecycle('[renderer] did-stop-loading'))
+  mainWindow.webContents.on('preload-error', (_e, preloadPath, error) => lifecycle(`[renderer] preload-error ${preloadPath}: ${error?.message || error}`, true))
+  app.on('child-process-gone', (_e, details) => lifecycle(`[child] child-process-gone: ${JSON.stringify(details)}`, true))
 
   // The load is the App's first real step; log its target and its outcome.
   // A rejection here used to surface only as an unhandled rejection on close.
@@ -483,6 +503,9 @@ async function createWindow() {
 // --- IPC bridge for the renderer --------------------------------------------
 
 function registerIpc(license) {
+  // Diagnostic channel for the journey harness: startup lines from the
+  // sandboxed preload (its console output is not in the main-process log).
+  ipcMain.on('lexvault:diag', (_e, message) => lifecycle(`[preload] ${message}`))
   ipcMain.handle('lexvault:identity', () => rendererIdentity(license, {
     backendUrl,
     isDev,

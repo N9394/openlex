@@ -102,11 +102,16 @@ export const test = base.extend({
     for (const [name, url] of [['preflight web', web], ['preflight engine', engine]]) {
       await stage(name, fetch(url).then((r) => `HTTP ${r.status}`), 10_000)
     }
+    // Diagnostic arm (E2E_NO_SANDBOX=1): run the same journey with the
+    // Chromium sandbox off. If the page commits/loads only in this arm, the
+    // block is sandbox/renderer startup, not the app bundle or the network.
+    const sandboxArgs = process.env.E2E_NO_SANDBOX ? ['--no-sandbox'] : []
+    console.log(`[harness] sandbox arm: ${process.env.E2E_NO_SANDBOX ? 'no-sandbox' : 'default'}`)
     const app = await electron.launch({
       // Direct connections only: a runner's system proxy would otherwise
       // intercept the App's requests to its own 127.0.0.1 backend (the load
       // never finished on macOS/Windows/Linux runners).
-      args: ['.', '--no-proxy-server'],
+      args: ['.', '--no-proxy-server', ...sandboxArgs],
       cwd: APP_ROOT,
       env,
       recordVideo: { dir: testInfo.outputPath('video') },
@@ -131,8 +136,8 @@ export const test = base.extend({
       app.process().stderr?.on('data', (d) => process.stderr.write(`[electron] ${d}`))
     }
     if (process.env.E2E_VERBOSE) {
-      app.process().stdout?.on('data', (d) => process.stdout.write(`[app] ${d}`))
-      app.process().stderr?.on('data', (d) => process.stderr.write(`[app!] ${d}`))
+      // stdout/stderr are already piped above when E2E_VERBOSE is set; only the
+      // renderer console needs the verbose listeners here (no double lines).
       page.on('console', (m) => console.log(`[renderer:${m.type()}] ${m.text()}`))
       page.on('pageerror', (e) => console.log(`[renderer:error] ${e.message}`))
     }
@@ -140,6 +145,15 @@ export const test = base.extend({
     // tracing.start (seen on CI) must not hold the journey.
     const load = await stage('page load', page.waitForLoadState('domcontentloaded', { timeout: 60_000 }).then(() => page.url()), 60_000)
     console.log(`[harness] after page load - ${hits()}`)
+    // The main-process lifecycle ring survives the stdout-pipe race: a line
+    // emitted before the pipe attached is otherwise lost, and on a hung load
+    // these lines are the evidence. The main process answers over CDP even
+    // when the renderer does not, and the read is bounded.
+    const ring = await Promise.race([
+      app.evaluate(() => (globalThis.__openlexLifecycle || []).join('\n')).catch(() => ''),
+      new Promise((resolve) => { const t = setTimeout(() => resolve(''), 10_000); t.unref?.() }),
+    ])
+    console.log(`[harness] main-process lifecycle (${ring ? ring.split('\n').length : 0} lines):\n${ring}`)
     if (load !== 'ok') {
       // Capture the state while the window is still open: on timeout the
       // teardown screenshot below fails with "target closed".

@@ -9,6 +9,12 @@
  */
 const { contextBridge, ipcRenderer } = require('electron')
 
+// First line of preload startup, forwarded to the main process: a sandboxed
+// preload's console output is not visible in the CI log, and on the CI hang
+// this line distinguishes "preload never ran" from "preload ran and the
+// renderer blocked after it".
+ipcRenderer.send('lexvault:diag', `start pid=${process.pid} sandboxed=${process.sandboxed} contextIsolated=${process.contextIsolated} electron=${process.versions.electron}`)
+
 let cachedIdentity = null
 
 // Electron wraps a rejected invoke handler as
