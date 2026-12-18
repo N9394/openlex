@@ -27,7 +27,7 @@ const ADAPTERS = {
 }
 
 // The local model gets the prompt without the cache mark (providers/common.js).
-const { stripCache } = require('./providers/common')
+const { stripCache, redactSecrets } = require('./providers/common')
 const plain = (messages) => messages.map((m) => (typeof m.content === 'string' && m.content.includes('openlex:cache') ? { ...m, content: stripCache(m.content) } : m))
 
 function active() {
@@ -297,7 +297,9 @@ async function testProvider(id) {
     policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: true })
     return r
   } catch (err) {
-    policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: false, error: String(err.message).slice(0, 200) })
+    const safeMessage = redactSecrets(String(err && err.message || ''), [key])
+    policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: false, error: safeMessage.slice(0, 200) })
+    if (err && typeof err === 'object') err.message = safeMessage
     throw err
   }
 }
