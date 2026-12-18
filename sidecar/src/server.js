@@ -1224,11 +1224,14 @@ async function handle(req, res) {
 
     if (req.method === 'POST' && p === '/api/providers/test') {
       const body = await readBody(req)
+      const provider = body.provider || providerSettings.load().active
       try {
-        const r = await policy.withMatter(body.matterId, () => testProvider(body.provider || providerSettings.load().active))
+        const r = await policy.withMatter(body.matterId, () => testProvider(provider))
         return sendJson(res, 200, r)
       } catch (err) {
-        return sendJson(res, 200, { ok: false, error: err.message, code: err.code || null })
+        const code = typeof err.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(err.code) ? err.code : null
+        const status = Number.isFinite(err.status) ? err.status : (Number.isFinite(err.statusCode) ? err.statusCode : null)
+        return sendJson(res, 200, { ok: false, provider, error: 'provider test failed', code, status })
       }
     }
 
