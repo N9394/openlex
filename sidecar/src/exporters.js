@@ -133,7 +133,7 @@ function toICS(model) {
       `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
       // All-day events: DTEND is exclusive (RFC 5545), so it is the next day.
       `DTSTART;VALUE=DATE:${safe}`, `DTEND;VALUE=DATE:${new Date(Date.parse(`${safe.slice(0, 4)}-${safe.slice(4, 6)}-${safe.slice(6, 8)}T00:00:00Z`) + 86400000).toISOString().slice(0, 10).replace(/-/g, '')}`,
-      `SUMMARY:${icsOneLine(String(d.text || 'Deadline')).replace(/[,;\\]/g, ' ').slice(0, 100)}`,
+      `SUMMARY:${String(d.text || 'Deadline').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n').slice(0, 100)}`,
       'END:VEVENT')
   }
   L.push('END:VCALENDAR')
