@@ -102,7 +102,12 @@ export async function startStack(opts = {}) {
   // it on every POST /api/… (sidecar/src/server.js). Read per request so a
   // token created/rotated after startup is picked up; never widen the gate.
   const hubToken = () => { try { return fs.readFileSync(path.join(DATA, 'run', 'hub.token'), 'utf8').trim() || null } catch { return null } }
+  // Every request the renderer makes to the test-process server lands here.
+  // Empty after a failed window load means the renderer never asked at all
+  // (dead/hung renderer), not that the server was unreachable.
+  const webHits = []
   const web = http.createServer((req, res) => {
+    webHits.push(`${req.method} ${req.url}`)
     if (req.url.startsWith('/__engine/')) {
       const token = hubToken()
       const headers = { 'content-type': req.headers['content-type'] || 'application/json', 'x-openlex-client': 'app', ...(token ? { authorization: `Bearer ${token}` } : {}) }
@@ -144,7 +149,7 @@ export async function startStack(opts = {}) {
     await Promise.allSettled([closeSrv(model), closeSrv(web)])
     try { fs.rmSync(DATA, { recursive: true, force: true }) } catch { /* busy */ }
   }
-  return { DATA, ids, stop, seen }
+  return { DATA, ids, stop, seen, webHits }
 }
 
 /** Stand-in for the Electron preload: the engine through the proxy, matters, a few no-ops. */

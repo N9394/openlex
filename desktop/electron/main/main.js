@@ -449,12 +449,20 @@ async function createWindow() {
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
     console.error('[renderer] render-process-gone:', details)
   })
+  // Lifecycle lines: with an empty first-window URL these decide whether the
+  // renderer was never created, crashed, or is stuck before navigation.
+  mainWindow.webContents.on('did-start-navigation', (_e, url, isInPlace, isMainFrame) => console.log(`[renderer] did-start-navigation main=${isMainFrame} ${url}`))
+  mainWindow.webContents.on('did-start-loading', () => console.log('[renderer] did-start-loading'))
+  mainWindow.webContents.on('dom-ready', () => console.log('[renderer] dom-ready'))
+  mainWindow.webContents.on('did-stop-loading', () => console.log('[renderer] did-stop-loading'))
+  mainWindow.webContents.on('preload-error', (_e, preloadPath, error) => console.error(`[renderer] preload-error ${preloadPath}: ${error?.message || error}`))
+  app.on('child-process-gone', (_e, details) => console.error('[renderer] child-process-gone:', details))
 
   // The load is the App's first real step; log its target and its outcome.
   // A rejection here used to surface only as an unhandled rejection on close.
   if (DEV_FRONTEND) {
     const target = DEV_FRONTEND + (backendUrl ? `?${require('./legacy').windowSearch(backendUrl)}` : '')
-    console.log(`[renderer] loading ${target}`)
+    console.log(`[renderer] loading ${target} (electron ${process.versions.electron}, chrome ${process.versions.chrome}, ci ${!!process.env.CI})`)
     try {
       await mainWindow.loadURL(target)
     } catch (e) {
