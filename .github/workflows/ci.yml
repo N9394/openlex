@@ -248,6 +248,9 @@ jobs:
       # 120 s test timeout on a cold runner.
       - name: Fetch the Electron binary
         run: node node_modules/electron/install.js
+      # The stage helper must never read a rejection as ok; no Electron needed.
+      - name: Harness stage helper tests
+        run: node --test e2e/stage.test.mjs
       - name: Journey E2E (Linux, headless)
         if: runner.os == 'Linux'
         run: xvfb-run -a npx playwright test --timeout=120000
