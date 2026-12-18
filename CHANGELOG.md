@@ -55,6 +55,10 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 - **Prompt injection: engine-sounding prefixes no longer skip the data block.** A web page or connector result beginning with `ERROR:`, `BLOCKED:`, `NO RESULTS` or `SEARCH ERROR` was treated as OpenLex's own message: it reached the AI unwrapped and did not count as "something was read", so the after-reading questions and the copied-passage check did not apply. Now only the engine's own complete one-line messages are exempt from wrapping, and every allowed read of outside text counts as read — whatever it starts with. Six new red-team cases (English and German) cover the prefix pages, spaced/zero-width block-close attempts and a bidi-hidden instruction.
 - **Local API: changing anything now needs the hub token.** Every `POST /api/…` request — answering a permission prompt, saving an API key, changing the data policy, adding a connector — must send `Authorization: Bearer <token>` from `~/.lexvault/run/hub.token`, unless it comes from one of the panes in the browser. Until now any local program could make those calls without a token; reads (GET) are unchanged. The CLI, terminal app and desktop app already send the token. Own integrations that POST to the engine need to read the token file and send it (see `docs/LOCAL_API.md`).
 
+### Fixed
+- **Provider calls no longer send the API key when a public hostname resolves to a private address at connect time.** Provider fetches now resolve the hostname first and refuse to connect when any resolved address is private, loopback, link-local or a metadata IP (DNS-rebinding guard, item 235). Declared-local loopback endpoints are still allowed. No new dependency.
+
+
 ## [0.3.4] - 2026-10-31
 
 (0.3.1–0.3.3 were built but not published; their changes, listed below, ship with this release.)

@@ -16,6 +16,7 @@
 
 const crypto = require('crypto')
 const { normalizeMessages, httpError, timeoutSignal } = require('./common')
+const pg = require('./guard')
 const native = require('./native_tools')
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex')
@@ -88,7 +89,7 @@ async function complete(p, key, messages, opts = {}) {
   const headers = creds.bearer
     ? { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.bearer}` }
     : sigv4({ method: 'POST', url, body, region, creds })
-  const res = await fetch(url, { method: 'POST', headers, body, signal: timeoutSignal(opts.timeoutMs || 180000, opts.signal) })
+  const res = await pg.guardedFetch(url, { method: 'POST', headers, body, signal: timeoutSignal(opts.timeoutMs || 180000, opts.signal) }, { allowPrivate: !!p.local })
   if (!res.ok) throw await httpError(res, p.label)
   const json = await res.json()
   const blocks = json.output?.message?.content || []
