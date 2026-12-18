@@ -331,6 +331,11 @@ class Updater {
     this.pendingArtifactPath = null
     this.pendingVersion = null
     this.pendingSha256 = null
+    // test seams (no behavior change)
+    this._fetchJson = fetchJson
+    this._downloadFile = null // lazily uses require('./downloads').downloadFile
+    this._streamSha256 = streamSha256
+    this._applyUpdate = applyUpdate
   }
 
   emit(payload) {
@@ -386,7 +391,7 @@ class Updater {
      if (this.applying) throw new Error('update already in progress')
      const token = loadToken()
      if (!token) throw new Error('no token — cannot download update')
-    const manifest = await fetchJson(`${licenseBase()}/api/app/update/plugin-${platformKey()}`, token)
+    const manifest = await this._fetchJson(`${licenseBase()}/api/app/update/plugin-${platformKey()}`, token)
     assertManifestTrusted(manifest)
     const expectedSha256 = requireManifestSha256(manifest)
     const artifactName = requireSafePayloadFilename(manifest.filename)
@@ -402,7 +407,7 @@ class Updater {
 
     if (fs.existsSync(artifactPath)) {
       // Already downloaded — verify; redownload on mismatch.
-      const actual = await streamSha256(artifactPath)
+      const actual = await this._streamSha256(artifactPath)
       if (actual.toLowerCase() === expectedSha256.toLowerCase()) {
         this.pendingArtifactPath = artifactPath
         this.pendingVersion = manifest.version
@@ -412,9 +417,9 @@ class Updater {
       fs.rmSync(artifactPath, { force: true })
     }
 
-    const { downloadFile } = require('./downloads')
+    const downloadFileFn = this._downloadFile || require('./downloads').downloadFile
     let lastPct = -1
-    await downloadFile(`${licenseBase()}/api/app/update/plugin/${encodeURIComponent(safeArtifactName)}`, artifactPath, {
+    await downloadFileFn(`${licenseBase()}/api/app/update/plugin/${encodeURIComponent(safeArtifactName)}`, artifactPath, {
       token,
       expectedSha256: expectedSha256,
       requireSha256: true,
@@ -446,14 +451,19 @@ class Updater {
     // sets pendingArtifactPath in production and it always records the
     // hash, so a missing recorded hash means apply() was handed an
     // unverified artifact — refuse rather than skip the re-check.
-    if (!this.pendingSha256) throw new Error('no recorded sha256 for pending update artifact — refusing to apply')
+    if (typeof this.pendingSha256 !== 'string' || !this.pendingSha256.trim()) {
+      throw new Error('update sha256 missing (no recorded sha256) — refusing to apply')
+    }
+    if (!fs.existsSync(this.pendingArtifactPath)) {
+      throw new Error('update artifact missing — refusing to apply')
+    }
     // Set the gate before the first await: check-and-set must be atomic
     // or a concurrent apply()/download() interleaves past it.
     this.applying = true
     try {
       let actual
       try {
-        actual = await streamSha256(this.pendingArtifactPath)
+        actual = await this._streamSha256(this.pendingArtifactPath)
       } catch (e) {
         throw new Error(`sha256 re-check failed for pending update artifact — refusing to apply (${e.message})`)
       }
@@ -462,7 +472,7 @@ class Updater {
       }
       // applyUpdate is a module-level function reading this.pendingVersion —
       // bind the Updater instance (dropping the bind broke the marker write).
-      const backup = await applyUpdate.bind(this)(this.pendingArtifactPath, this.emit)
+      const backup = await this._applyUpdate.call(this, this.pendingArtifactPath, this.emit)
       this.state = { status: 'applied', current: this.pendingVersion, available: null, error: null }
       this.emit({ kind: 'applied', version: this.pendingVersion })
       return backup
