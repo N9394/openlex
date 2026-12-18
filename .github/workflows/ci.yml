@@ -284,6 +284,9 @@ jobs:
       # The stage helper must never read a rejection as ok; no Electron needed.
       - name: Harness stage helper tests
         run: node --test e2e/stage.test.mjs
+      # The SSE frame integrity check: every forwarded frame must be delivered.
+      - name: SSE frame integrity tests
+        run: node --test e2e/sse-integrity.test.mjs
       # One experiment (2026-12-18): two arms in the same job. The default arm
       # and the --disable-gpu diagnostic arm run back to back; each arm is
       # bounded by the 120 s test timeout, and the job reports both exit codes

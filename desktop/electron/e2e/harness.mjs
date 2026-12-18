@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { test as base, expect, _electron as electron } from '@playwright/test'
 import { startStack, ENGINE_PORT, WEB_PORT } from '../../client/e2e/stack.mjs'
 import { stage } from './stage.mjs'
+import { checkSseIntegrity, describeSseFailure } from './sse-integrity.mjs'
 
 export { expect }
 
@@ -66,7 +67,7 @@ export const test = base.extend({
   // eslint-disable-next-line no-empty-pattern
   stack: async ({}, use) => {
     console.log('[harness] starting the local stack')
-    const stack = await startStack({ answer: fakeAnswer, logRequests: !!(process.env.CI || process.env.E2E_VERBOSE) })
+    const stack = await startStack({ answer: fakeAnswer, logRequests: !!(process.env.CI || process.env.E2E_VERBOSE), sseTrace: true })
     // Offer the fake model as the local AI too, but leave OpenAI active: the
     // journey itself chooses the local one in /model.
     await post(stack.DATA, '/api/providers', { provider: 'local-server', overrides: { baseUrl: model, model: 'gpt-test' } })
@@ -85,7 +86,9 @@ export const test = base.extend({
       LEXVAULT_DEV_FRONTEND: web,
       OPENLEX_MONITORS: '0',
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
-      ...(process.env.E2E_VERBOSE ? { OPENLEX_SSE_TRACE: '1' } : {}),
+      // Always on in the journey: the harness reads the per-hop SSE trace and
+      // fails the test when a forwarded frame never reaches the renderer.
+      OPENLEX_SSE_TRACE: '1',
     }
     // main.js puts userData under appData/LexVault; move appData into a fresh
     // folder so no test sees another test's settings, models or caches.
@@ -122,7 +125,14 @@ export const test = base.extend({
       tracesDir: testInfo.outputDir,
     })
     console.log('[harness] Electron launched')
+    // SSE frame integrity: each hop prints frame ordinals under
+    // OPENLEX_SSE_TRACE - main process (hub, ipc) to stderr, preload to the
+    // renderer console, engine to stack.engineLogs. Checked at teardown.
+    const sseLines = []
+    const collectSse = (line) => { for (const l of String(line).split('\n')) if (l.trim()) sseLines.push(l) }
+    app.process().stderr?.on('data', (d) => collectSse(d))
     const page = await app.firstWindow()
+    page.on('console', (m) => collectSse(m.text()))
     console.log('[harness] first window:', page.url())
     // Renderer identity and death: "never created", "crashed" and "alive but not
     // answering" are three different findings. getOSProcessId() is 0 before the
@@ -189,6 +199,14 @@ export const test = base.extend({
     const tracing = trace === 'ok'
 
     await use({ app, page })
+
+    // The stream is over when the journey is: compare every hop's frames per
+    // stream. A lost frame fails a journey that otherwise passed; a journey
+    // that already failed keeps its own error.
+    const sse = checkSseIntegrity([...(stack.engineLogs || []), ...sseLines])
+    fs.writeFileSync(testInfo.outputPath('sse-integrity.json'), JSON.stringify(sse, null, 2))
+    console.log(`[harness] SSE integrity: ok=${sse.ok} streams=${sse.streams} counts=${JSON.stringify(sse.counts)}`)
+    if (!sse.ok && testInfo.status === testInfo.expectedStatus) throw new Error(describeSseFailure(sse))
 
     console.log(`[harness] at teardown - ${hits()} crashed: ${crashed}`)
     const failed = testInfo.status !== testInfo.expectedStatus
