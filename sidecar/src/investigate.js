@@ -38,6 +38,7 @@ const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
 const wf = require('./workflows')
+const { safeErrMessage } = require('./providers/common')
 
 const DIR = path.join(DATA_DIR, 'investigations')
 const ID_RE = /^inv_[a-f0-9]{16}$/
@@ -371,7 +372,7 @@ function handle(method, p, params, body = {}) {
     if (method === 'GET' && p === '/api/investigate/presets') return { status: 200, json: { presets: Object.entries(PRESETS).map(([id, t]) => ({ id, ...t })) } }
     if (method === 'POST' && p === '/api/investigation/export') return { status: 200, json: exportInvestigation(body.id, body.format, { write: body.write !== false }) }
     return null
-  } catch (err) { return { status: 400, json: { error: err.message } } }
+  } catch (err) { return { status: 400, json: { error: safeErrMessage(err) } } }
 }
 
 module.exports = { investigateOne, finish, get, docResult, exportInvestigation, reportOf, brief, questionFor, handle, PRESETS, DIR, scanPrompt, readPrompt }

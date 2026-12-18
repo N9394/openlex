@@ -85,4 +85,32 @@ function timeoutSignal(ms, outer) {
   return AbortSignal.any(signals)
 }
 
-module.exports = { CACHE_MARK, stripCache, normalizeMessages, httpError, sseEvents, timeoutSignal }
+/** Replace secret values and common credential patterns in provider error text.
+ *  Exact secrets (len>=8) are always replaced; targeted credential patterns
+ *  (Bearer/sk-* tokens, secret-named JSON fields) are scrubbed even when the
+ *  secret value is not in scope. Accepts (text, secrets[]) or (text, ...secrets). */
+function redactSecrets(text, secrets = []) {
+  let out = String(text ?? '')
+  const list = Array.isArray(secrets) ? secrets : [secrets]
+  for (let i = 2; i < arguments.length; i++) {
+    const v = arguments[i]
+    if (Array.isArray(v)) list.push(...v)
+    else list.push(v)
+  }
+  for (const s of list) {
+    if (typeof s !== 'string' || s.length < 8) continue
+    // Exact match only for known secrets; split/join avoids regex special-char issues.
+    out = out.split(s).join('[REDACTED]')
+  }
+  // Targeted credential patterns (provider body may carry secrets not in scope).
+  out = out.replace(/\b(Bearer\s+)[A-Za-z0-9\-._~+/]{8,}=*/g, '$1[REDACTED]')
+  out = out.replace(/(sk-[A-Za-z0-9_-]{8,})/g, '[REDACTED]')
+  out = out.replace(/("(?:api[_-]?key|access[_-]?token|secret(?:[_-]?key)?|token|password|authorization|credentials?|private[_-]?key|session[_-]?token|client[_-]?secret|x-api-key)"\s*:\s*")((?:[^"\\]|\\.)*)(")/gi, '$1[REDACTED]$3')
+  return out
+}
+
+function safeErrMessage(err, secrets = []) {
+  return redactSecrets(String(err && err.message || 'error'), secrets).slice(0, 300)
+}
+
+module.exports = { CACHE_MARK, stripCache, normalizeMessages, httpError, sseEvents, timeoutSignal, redactSecrets, safeErrMessage }

@@ -44,6 +44,7 @@ const SOURCE_CHARS = 30000
 
 const str = (v, max = 600) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : typeof v === 'number' ? String(v) : '')
 const langNameOf = (t) => { const an = require('./analysis'); return require('./workflows_docs').LANGS[an.detectLanguage(t)] || 'English' }
+const { safeErrMessage } = require('./providers/common')
 
 function file(id) { if (!ID_RE.test(String(id || ''))) throw new Error('unknown draft'); return path.join(DIR, `${id}.json`) }
 function get(id) { try { return JSON.parse(fs.readFileSync(file(id), 'utf8')) } catch (err) { if (/unknown draft/.test(err.message)) throw err; throw new Error('unknown draft') } }
@@ -416,7 +417,7 @@ async function handle(method, p, params, body = {}) {
       default: return { status: 404, json: { error: 'not found' } }
     }
   } catch (err) {
-    return { status: err.code === 'POLICY_BLOCKED' ? 403 : 400, json: { error: err.message, ...(err.code ? { code: err.code } : {}) } }
+    return { status: err.code === 'POLICY_BLOCKED' ? 403 : 400, json: { error: safeErrMessage(err), ...(err.code ? { code: err.code } : {}) } }
   }
 }
 

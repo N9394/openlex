@@ -31,6 +31,7 @@
  */
 
 const { AsyncLocalStorage } = require('async_hooks')
+const { safeErrMessage } = require('./providers/common')
 
 const NAME_RE = /^[a-z][a-z0-9-]{1,31}$/
 const DEPTHS = ['fast', 'balanced', 'deep', 'ultra']
@@ -131,7 +132,7 @@ function list() {
   const merged = { ...BUILT_IN }
   for (const [name, a] of Object.entries(fromConfig)) merged[name] = a && typeof a === 'object' ? { ...(BUILT_IN[name] ? overlay(BUILT_IN[name], a) : a), source: BUILT_IN[name] ? 'built-in+config' : 'config' } : a
   return Object.entries(merged).map(([name, a]) => {
-    try { return { ...clean(name, a || {}), source: a?.source || 'built-in' } } catch (err) { return { name, error: err.message } }
+    try { return { ...clean(name, a || {}), source: a?.source || 'built-in' } } catch (err) { return { name, error: safeErrMessage(err) } }
   })
 }
 
@@ -350,7 +351,7 @@ async function handle(method, p, params, body = {}) {
     if (p === '/api/agents/propose') return { status: 200, json: await propose({ sessionId: body.sessionId, matterId: body.matterId || null }) }
     return { status: 404, json: { error: 'not found' } }
   } catch (err) {
-    return { status: 400, json: { error: err.message } }
+    return { status: 400, json: { error: safeErrMessage(err) } }
   }
 }
 

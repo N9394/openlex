@@ -35,6 +35,7 @@ const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
 const wf = require('./workflows')
+const { safeErrMessage } = require('./providers/common')
 
 const DIR = path.join(DATA_DIR, 'diligence')
 const ID_RE = /^dd_[a-f0-9]{16}$/
@@ -295,7 +296,7 @@ function handle(method, p, params, body = {}) {
     if (method === 'GET' && p === '/api/diligence') return { status: 200, json: { diligence: get(q('id')) } }
     if (method === 'POST' && p === '/api/diligence/export') return { status: 200, json: exportDiligence(body.id, body.format, { write: body.write !== false }) }
     return null
-  } catch (err) { return { status: 400, json: { error: err.message } } }
+  } catch (err) { return { status: 400, json: { error: safeErrMessage(err) } } }
 }
 
 module.exports = { prepare, reviewOne, finish, get, docResult, exportDiligence, reportOf, brief, optionsFor, handle, COLUMNS, TIERS, CATEGORIES, EXPECTED, DIR }

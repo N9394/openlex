@@ -11,6 +11,7 @@
 const http = require('http')
 const { LLM_BASE, LLM_MODEL, AGENT } = require('../config')
 const { effectiveAgent } = require('../agent-config')
+const { safeErrMessage } = require('./common')
 const activeCtx = () => effectiveAgent().CTX_BUDGET_TOKENS
 
 const url = new URL(LLM_BASE)
@@ -121,7 +122,7 @@ async function ping() {
     resolvedModel = models.find((m) => /lotus/i.test(m)) || models[0] || LLM_MODEL
     return { ok: true, models }
   } catch (err) {
-    return { ok: false, error: err.message }
+    return { ok: false, error: safeErrMessage(err) }
   }
 }
 

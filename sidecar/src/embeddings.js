@@ -17,6 +17,7 @@
 
 const http = require('http')
 const config = require('./config')
+const { safeErrMessage } = require('./providers/common')
 
 const APP_EMBEDDINGS_URL = process.env.LEXVAULT_EMBEDDINGS_URL || 'http://127.0.0.1:11435'
 const LLM_BASE = config.LLM_BASE
@@ -56,7 +57,7 @@ async function appHealth() {
     const h = await httpJson('GET', APP_EMBEDDINGS_URL, '/', null, 3000)
     return { ok: true, status: h.status, service: h.service }
   } catch (err) {
-    return { ok: false, error: err.message }
+    return { ok: false, error: safeErrMessage(err) }
   }
 }
 

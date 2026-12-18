@@ -12,6 +12,7 @@
 
 const http = require('http')
 const { QDRANT_BASE, QDRANT_COLLECTION } = require('./config')
+const { safeErrMessage } = require('./providers/common')
 
 const url = new URL(QDRANT_BASE)
 
@@ -84,7 +85,7 @@ async function hybridSearch(query, opts = {}) {
     for (const r of sparse.result || []) byId.set(r.id, r)
     return { results: ranked.slice(0, limit).map(([id]) => byId.get(id)) }
   } catch (err) {
-    return { results: [], error: err.message }
+    return { results: [], error: safeErrMessage(err) }
   }
 }
 

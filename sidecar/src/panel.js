@@ -42,6 +42,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
+const { safeErrMessage } = require('./providers/common')
 
 const DIR = path.join(DATA_DIR, 'panels')
 const MODES = ['parallel', 'debate', 'review']
@@ -551,7 +552,7 @@ async function handle(method, p, params, body = {}) {
     if (method === 'POST' && p === '/api/panel/export') return { status: 200, json: exportPanel(body.id, body.format, { write: body.write !== false }) }
     return null
   } catch (err) {
-    return { status: 400, json: { error: err.message } }
+    return { status: 400, json: { error: safeErrMessage(err) } }
   }
 }
 
