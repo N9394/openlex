@@ -27,7 +27,7 @@ const ADAPTERS = {
 }
 
 // The local model gets the prompt without the cache mark (providers/common.js).
-const { stripCache } = require('./providers/common')
+const { stripCache, safeErrMessage } = require('./providers/common')
 const plain = (messages) => messages.map((m) => (typeof m.content === 'string' && m.content.includes('openlex:cache') ? { ...m, content: stripCache(m.content) } : m))
 
 function active() {
@@ -74,7 +74,7 @@ async function routed(kind, messages, opts, runLocal, runCloud) {
       if (!firstErr || (firstErr.code === 'POLICY_BLOCKED' && err.code !== 'POLICY_BLOCKED')) firstErr = err
       const last = i === cands.length - 1
       if (last || streamed || !retryable(err) || opts.signal?.aborted) throw err.code === 'POLICY_BLOCKED' && firstErr ? firstErr : err
-      console.warn(`[llm] ${c.provider.id} failed for ${opts.role || opts.phase || kind} (${String(err.message).slice(0, 120)}), trying ${cands[i + 1].provider.id}`)
+      console.warn(`[llm] ${c.provider.id} failed for ${opts.role || opts.phase || kind} (${safeErrMessage(err).slice(0, 120)}), trying ${cands[i + 1].provider.id}`)
     }
   }
   throw firstErr || new Error('no model provider available')
@@ -195,7 +195,7 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
       restorer?.flush()
       r = { ...r, content: red.restore(r.content), reasoning: red.restore(r.reasoning) }
     }
-    try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local, reservation }) } catch (err) { console.warn('[spend] not recorded:', err.message) }
+    try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local, reservation }) } catch (err) { console.warn('[spend] not recorded:', safeErrMessage(err)) }
     policy.audit({ provider: p.id, model: p.model || null, ...(p.region ? { region: p.region } : {}), matter, call: kind, ...(opts.role || opts.phase ? { role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed', ok: true, ms: Date.now() - t0, inChars: chars(messagesOut), outChars: (r.content || '').length, ...(red ? { redacted: red.replaced, hidden: red.hidden, ...note } : {}) })
     return r
   } catch (err) {
