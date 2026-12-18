@@ -80,6 +80,7 @@ function buildModel(doc, matter) {
 
 function escXml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') }
 function csvEscape(s) { const t = String(s ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
+function datEscape(s) { return String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/\|/g, '¦') }
 
 function toCSV(rows, cols) {
   const head = cols.join(',')
@@ -99,7 +100,7 @@ function toDAT(model) {
   // Relativity-style load file (pipe-delimited): DOCID|BEGBATES|ENDBATES|FILE|TITLE|TEXT
   const rows = model.inventory.map((c, i) => {
     const id = String(i + 1).padStart(6, '0')
-    return `${id}|LV${id}|LV${id}||${escXml(c.heading)}|${escXml(c.heading)} § ${c.section}`
+    return `${id}|LV${id}|LV${id}||${datEscape(c.heading)}|${datEscape(c.heading)} § ${c.section}`
   })
   return 'DOCID|BEGBATES|ENDBATES|FILE|TITLE|TEXT\n' + rows.join('\n') + '\n'
 }
