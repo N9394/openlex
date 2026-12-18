@@ -1,0 +1,35 @@
+{
+  "version": "v1-2026-12-18",
+  "spec": "research/openlex-dsr-export-bundle-allowlist-spec-v1-2026-12-18.md",
+  "pinned_commit": "68327c3",
+  "scope": "Future DSR export bundle allowlist boundary (no runtime DSR implementation)",
+  "default_policy": "deny",
+  "rule": "Allowlist, not denylist. Only classes listed in allowlist may be included. Any non-allowlisted path/record/field is excluded by default.",
+  "allowlist": [
+    {"id":"A1","name":"matter_metadata","classification":"allow","permitted_sources":["matter_record:<requested_matter_id>"],"permitted_fields":["matter_id","title","label","created_at","updated_at","status","bound_doc_ids","bound_doc_titles"],"notes":"Only requested matter scope; no credential fields."},
+    {"id":"A2","name":"ai_activity_record_metadata","classification":"allow","permitted_sources":["activity_log:<requested_matter_id>","audit_log_joined_by_matter_or_rid"],"permitted_fields":["when","window","matter","title","kind","result","files_saved","counts","durations","ai_service_region_local_flags","names_hidden_flag","lookup_source_names","permission_decisions","check_result"],"forbidden_fields":["prompt","answer","document_text","file_content","search_words","instructions"],"notes":"Metadata-only projection; must preserve record.js 'Never contains' contract."},
+    {"id":"A3","name":"record_verification_manifest","classification":"allow","permitted_sources":["record_verify_output"],"permitted_fields":["ok","text","fingerprint","checkedAt","files_summary","notes"],"notes":"No raw secret values."},
+    {"id":"A4","name":"user_visible_policy_settings_non_secret","classification":"allow","permitted_sources":["$DATA_DIR/policy.json","$DATA_DIR/record.json"],"permitted_fields":["policy_modes","provider_allow_list","matter_rules","record_settings"],"notes":"No secret-shaped fields; JSON with schema note."},
+    {"id":"A5","name":"matter_workspace_artifacts_selected","classification":"allow","permitted_sources":["$WORKSPACE/<requested_matter_folder>/**"],"permitted_fields":["relative_path","bytes","content_type","sha256"],"notes":"Only explicitly selected matter workspace folder; normalize paths; deny symlinks escaping workspace; exclude known secret/config locations."},
+    {"id":"A6","name":"export_manifest","classification":"allow","required":true,"permitted_sources":["generated_at_export_time"],"permitted_fields":["manifest_version","export_id","created_at","requested_scope","app_version_pin","included_artifacts","excluded_class_summary","verifier_result"],"notes":"Mandatory. Bundle without manifest is invalid."}
+  ],
+  "excludes": [
+    {"id":"X1","name":"provider_connector_decision_secret_store","classification":"exclude","paths":["OS_KEYCHAIN/openlex/*","ENV:OPENLEX_KEY_*","**/secret-store-dump*"],"reason":"Secret credentials/API keys/OAuth credential JSON."},
+    {"id":"X2","name":"dpapi_secret_blobs","classification":"exclude","paths":["$DATA_DIR/secrets/*.dpapi","**/secrets/*.dpapi"],"reason":"Encrypted secret blobs (connector/provider keys, OAuth credentials)."},
+    {"id":"X3","name":"license_login_token","classification":"exclude","paths":["$DATA_DIR/token","**/token.txt","**/session.json"],"reason":"Authentication bearer token."},
+    {"id":"X4","name":"license_cache_state","classification":"exclude","paths":["$DATA_DIR/license.json","**/userdata/**/license.json"],"reason":"Signed account/licence metadata; excluded by default unless owner allowlists."},
+    {"id":"X5","name":"hub_shared_secret","classification":"exclude","paths":["$DATA_DIR/run/hub.token","**/hub.token"],"reason":"Local hub auth bearer secret."},
+    {"id":"X6","name":"oauth_tokens_credentials","classification":"exclude","paths":["**/source-ansvar*.json","**/source-ansvar-client*.json"],"content_markers":["access_token","refresh_token","client_secret","token_endpoint"],"reason":"OAuth access/refresh/client credentials."},
+    {"id":"X7","name":"piste_connector_api_keys","classification":"exclude","paths":["**/source-piste*.json"],"content_markers":["api_key","client_secret","access_token"],"reason":"PISTE/connector API credentials / access tokens."},
+    {"id":"X8","name":"env_config_secret_sources","classification":"exclude","paths":["**/.env","**/.env.*"],"content_markers":["OPENLEX_KEY_"],"reason":"Env/config may contain provider keys/tokens."},
+    {"id":"X9","name":"keychain_service_exports","classification":"exclude","paths":["**/*.keychain","**/*.keychain-db","**/keychain-dump*"],"reason":"OS credential-store exports."},
+    {"id":"X10","name":"tls_private_keys","classification":"exclude","paths":["**/*.key","**/*.p12","**/certs/*.pem"],"content_markers":["-----BEGIN PRIVATE KEY-----","-----BEGIN RSA PRIVATE KEY-----"],"reason":"Private cryptographic material."}
+  ],
+  "deny_path_globs": [
+    "**/.env","**/.env.*","**/secrets/*.dpapi","**/*.dpapi","**/token","**/hub.token","**/token.txt","**/session.json","**/license.json","**/*.key","**/*.p12","**/certs/key.pem"
+  ],
+  "deny_content_markers": ["OPENLEX_KEY_","access_token","refresh_token","client_secret","-----BEGIN PRIVATE KEY-----"],
+  "explicit_denied_examples": [
+    "$DATA_DIR/token","$DATA_DIR/run/hub.token","$DATA_DIR/license.json","$DATA_DIR/secrets/source-ansvar.dpapi","$DATA_DIR/secrets/source-piste.dpapi",".env","OPENLEX_KEY_TEST=abc123","{\"access_token\":\"x\",\"refresh_token\":\"y\"}","{\"source\":\"source-ansvar-client\",\"client_secret\":\"x\"}"
+  ]
+}
