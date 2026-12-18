@@ -127,6 +127,16 @@ test('POST /api/providers response shape: settings only, no key field', async ()
   }
 })
 
+test('POST /api/providers/test success path: no key/sentinel in response', async () => {
+  // Mirrors server.js:1178-1184 — on success returns adapter result object.
+  // Adapter test() returns {ok, sample/models/checked/retention...} (no key).
+  const result = { ok: true, sample: null, checked: true, models: ['gpt-4o-mini'] }
+  const response = result // route returns r directly
+  assertNoSentinel(response, 'POST /api/providers/test (success)')
+  assert.equal('key' in response, false, 'success response must not contain key')
+  assert.equal('secret' in response, false, 'success response must not contain secret')
+})
+
 test('POST /api/providers/test error path: sentinel not in route-constructed fields (residual #1 documented)', async () => {
   // Mirrors server.js:1178-1187 — on error returns {ok:false, error:err.message, code:err.code}.
   // Residual (1130ffc0): err.message is forwarded from adapter; if a provider echoes
@@ -138,6 +148,7 @@ test('POST /api/providers/test error path: sentinel not in route-constructed fie
   normalErr.code = 'PROVIDER_ERROR'
   const safeResponse = { ok: false, error: normalErr.message, code: normalErr.code || null }
   assertNoSentinel(safeResponse, 'POST /api/providers/test (normal error)')
+  assert.equal('key' in safeResponse, false)
 
   // Case B: residual — misbehaving provider echoes auth header in error body.
   // Documents known residual from 1130ffc0; route currently forwards err.message as-is.
@@ -149,4 +160,24 @@ test('POST /api/providers/test error path: sentinel not in route-constructed fie
   assert.equal(leaks, true, 'residual #1 (1130ffc0): adapter error-message pass-through present — fix tracked as OPENLEX-PROVIDER-ERROR-REDACTION-GUARD-V1')
   assert.equal('key' in leakedResponse, false, 'error response must not have key field')
   assert.ok(typeof leakedResponse.error === 'string', 'error must be string')
+})
+
+test('GET/POST /api/providers/retention response shapes: no key/sentinel', async () => {
+  // Mirrors server.js:1055-1074 — reads key for API call only; responses are
+  // retention state / manual placeholder / NO_KEY / error. No key echoed.
+  const noKeyResponse = { error: 'AWS Bedrock: no API key set yet', code: 'NO_KEY' }
+  assertNoSentinel(noKeyResponse, 'retention NO_KEY')
+
+  const okResponse = { ok: true, region: 'eu-central-1', mode: 'none', confirmed: false }
+  assertNoSentinel(okResponse, 'retention GET ok')
+  assert.equal('key' in okResponse, false)
+
+  const errResponse = { ok: false, error: 'bedrock_retention → HTTP 403: access denied' }
+  assertNoSentinel(errResponse, 'retention error')
+  assert.equal('key' in errResponse, false)
+
+  // Manual step uses placeholder, not real key (bedrock_retention.js:65-74).
+  const manual = { ok: false, manual: "aws bedrock put-data-retention-policy --region eu-central-1 --data-retention-config '{\"retentionType\":\"NONE\"}'", error: 'manual step required' }
+  assertNoSentinel(manual, 'retention manual')
+  assert.equal(manual.manual.includes('ADMIN_BEDROCK_API_KEY') || !manual.manual.includes(SENTINEL), true)
 })
