@@ -325,3 +325,29 @@ test('helpers: language detection, risk levels, JSON object from chatty replies,
   assert.deepStrictEqual([loc.section, loc.page, loc.text], ['Article 9', 2, 'Article 9 · page 2'])
   assert.strictEqual(an.locate(text, 'not in the text at all'), null)
 })
+
+test('legacy records with null location do not crash renderers (location guard)', () => {
+  const legacy = {
+    id: 'an_0000000000000001',
+    createdAt: '2025-01-01T00:00:00.000Z',
+    document: { name: 'legacy.docx', language: 'en', pages: 1 },
+    summary: { type: 'contract', what: 'Legacy', parties: [], purpose: '', governingLaw: '', keyPoints: [] },
+    overall: { score: 10, level: 'low', explanation: 'ok' },
+    stats: { high: 0, medium: 0, low: 1, verified: 1, dropped: 0, lawSearches: 0, parts: 1, web: false, errors: [], strategy: { mode: 'full' } },
+    risks: [{ title: 'Risk', level: 'low', why: 'why', fix: 'fix', fixCheck: 'unchecked', quote: 'q', location: null, sources: [] }],
+    deadlines: [{ date: '', when: 'soon', what: 'do', importance: 'low', quote: 'q', location: null }],
+    obligations: [{ party: 'A', duty: 'do', quote: 'q', location: null }],
+    keyTerms: [{ term: 'T', value: 'V', quote: 'q', location: null }],
+    clauses: [{ title: 'C', kind: 'notable', category: 'general', importance: 'optional', note: 'n', quote: 'q', location: null }],
+    glossary: [],
+    readability: { avgSentenceWords: 10, longSentencesPct: 0, grade: 'easy' },
+  }
+  const md = an.toMarkdown(legacy)
+  assert.match(md, /Risk/)
+  assert.doesNotThrow(() => an.toDocx(legacy))
+  assert.doesNotThrow(() => an.toPdf(legacy))
+  const csv = an.toCsv(legacy)
+  assert.match(csv, /Risk/)
+  const brief = an.brief(legacy)
+  assert.match(brief, /Risk/)
+})
