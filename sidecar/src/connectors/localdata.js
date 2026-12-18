@@ -25,10 +25,75 @@
 
 const fs = require('fs')
 const path = require('path')
+const net = require('net')
 const { SourceError, UA } = require('./http')
 
 const root = () => path.join(require('../config').DATA_DIR, 'law-data')
 const dirOf = (id, part = null) => path.join(root(), id, ...(part ? [String(part).toLowerCase().replace(/[^a-z0-9_-]/g, '_')] : []))
+
+// Guard for raw download paths (item 232): revalidate every hop and cap bytes.
+// Same pattern as web/guard.js safeFetch (and the item-229 connectors/http
+// hardening in PR #291). Localhost/private literals are refused unless a test
+// relaxes the private-host check via _setAllowPrivateForTest.
+const DEFAULT_MAX_BYTES = 100 * 1024 * 1024 // no expected size known: modest bound
+// Callers that know the file size (rodata's release asset) pass expectedBytes:
+// the cap is that size plus slack, so the confirmed download cannot balloon.
+function capFor({ maxBytes, expectedBytes } = {}) {
+  if (typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes > 0) return maxBytes
+  if (typeof expectedBytes === 'number' && Number.isFinite(expectedBytes) && expectedBytes > 0) return expectedBytes + Math.max(10 * 1024 * 1024, Math.ceil(expectedBytes * 0.25))
+  return DEFAULT_MAX_BYTES
+}
+function cancelBody(res) { try { res?.body?.cancel?.().catch?.(() => {}) } catch { /* no body */ } }
+const MAX_REDIRECTS = 5
+let allowPrivateForTest = false
+function _setAllowPrivateForTest(on) { allowPrivateForTest = !!on }
+const LOOPBACK_ALIASES = new Set(['ip6-loopback', 'ip6-localhost', 'localhost.localdomain', 'broadcasthost'])
+function hasUserinfoRaw(raw) { const m = String(raw).match(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(.*)$/); return !!(m && m[1].split(/[\/?#]/)[0].includes('@')) }
+function isMetadataHost(host) { return host === 'metadata' || host === 'metadata.google.com' || host === 'instance-data' || host === 'instance-data-compute' || host.endsWith('.instance-data') }
+function urlProblem(raw) {
+  let u; try { u = new URL(String(raw)) } catch { return { plain: 'address is not a valid URL', detail: String(raw).slice(0, 80) } }
+  if (!['http:', 'https:'].includes(u.protocol)) return { plain: 'sent an address that is not secure (https)', detail: u.protocol }
+  if (u.username || u.password || hasUserinfoRaw(raw)) return { plain: 'sent an address with a user name or password in it', detail: 'userinfo' }
+  if (allowPrivateForTest) return null
+  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase()
+  if (!host) return { plain: 'sent an address without a host', detail: String(raw).slice(0, 80) }
+  if (host === 'localhost' || LOOPBACK_ALIASES.has(host) || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || isMetadataHost(host)) return { plain: 'sent an address inside this computer or network, which OpenLex will not use', detail: host }
+  if (net.isIP(host) && require('../web/guard').privateIp(host)) return { plain: 'sent an address inside this computer or network, which OpenLex will not use', detail: host }
+  return null
+}
+function assertUrl(raw, label = 'The source', viaRedirect = false) {
+  const p = urlProblem(raw)
+  if (!p) return
+  if (viaRedirect && p.plain.startsWith('sent an address')) throw new SourceError(`${label} sent a redirect OpenLex will not follow (${p.plain.slice(5)}${p.detail ? `; ${p.detail}` : ''})`, 'bad')
+  const plain = (p.plain === 'address is not a valid URL' || p.plain === 'sent an address without a host') ? (viaRedirect ? `${label} sent a redirect OpenLex cannot use` : `${label} ${p.plain}`) : `${label} ${p.plain}`
+  throw new SourceError(plain, 'bad', p.detail)
+}
+async function fetchGuarded(url, { method = 'GET', headers = {}, signal, label = 'The source' } = {}) {
+  let target = String(url)
+  let currentHeaders = { ...headers }
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    assertUrl(target, label, hop > 0)
+    let res
+    try { res = await fetch(target, { method, headers: { 'User-Agent': UA, ...currentHeaders }, redirect: 'manual', signal }) } catch (err) {
+      if (signal?.aborted) throw err
+      throw new SourceError(`${label} could not be reached (no internet connection, or the service is down)`, 'offline', String(err?.cause?.code || err.message))
+    }
+    const loc = [301,302,303,307,308].includes(res.status) ? res.headers.get('location') : null
+    if (!loc) return { res, target }
+    let next; try { next = new URL(loc, target) } catch { throw new SourceError(`${label} sent a redirect OpenLex cannot use`, 'bad', 'unparseable redirect') }
+    assertUrl(next.href, label, true)
+    cancelBody(res)
+    if (hop === MAX_REDIRECTS) throw new SourceError(`${label} sent too many redirects`, 'bad', `${MAX_REDIRECTS} redirects`)
+    // Credentials never follow a redirect to another origin.
+    if (next.origin !== new URL(target).origin) {
+      currentHeaders = Object.fromEntries(Object.entries(currentHeaders).filter(([k]) => !/authorization|cookie|api-key|x-api-key|apikey|access-key|x-auth-token|auth-token|mcp-session-id/i.test(k)))
+    }
+    target = next.href
+    // 303 -> GET (never for HEAD probes); this guard only sends GET/HEAD.
+    if (res.status === 303 && method !== 'GET' && method !== 'HEAD') method = 'GET'
+  }
+  throw new SourceError(`${label} sent too many redirects`, 'bad', `${MAX_REDIRECTS} redirects`)
+}
 
 /** "about 120 MB", "about 4 GB", "12 KB". */
 function sizeWords(bytes, estimate = false) {
@@ -118,13 +183,18 @@ async function remove(c, part) {
 }
 
 /** Download one file (streamed to disk, with bytes as they arrive). */
-async function downloadFile(url, dest, { label = 'The source', onBytes = () => {}, signal, headers = {} } = {}) {
-  let res
-  try { res = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal }) } catch (err) {
-    if (signal?.aborted) throw err
-    throw new SourceError(`${label} could not be reached (no internet connection, or the service is down)`, 'offline', String(err?.cause?.code || err.message))
+async function downloadFile(url, dest, { label = 'The source', onBytes = () => {}, signal, headers = {}, maxBytes, expectedBytes } = {}) {
+  const { res } = await fetchGuarded(url, { method: 'GET', headers, signal, label })
+  const cap = capFor({ maxBytes, expectedBytes })
+  if (!res.ok) {
+    cancelBody(res)
+    throw new SourceError(res.status === 404 ? `${label} has no such file` : `${label} is not answering right now; try again later`, res.status === 404 ? 'notfound' : 'down', `HTTP ${res.status}`)
   }
-  if (!res.ok) throw new SourceError(res.status === 404 ? `${label} has no such file` : `${label} is not answering right now; try again later`, res.status === 404 ? 'notfound' : 'down', `HTTP ${res.status}`)
+  const declared = Number(res.headers?.get?.('content-length'))
+  if (Number.isFinite(declared) && declared > cap) {
+    cancelBody(res)
+    throw new SourceError(`${label} sent an answer that is too large to read`, 'bad', `over ${cap} bytes`)
+  }
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   const tmp = `${dest}.part`
   const out = fs.createWriteStream(tmp)
@@ -132,13 +202,16 @@ async function downloadFile(url, dest, { label = 'The source', onBytes = () => {
   try {
     for await (const chunk of res.body) {
       n += chunk.length
+      if (n > cap) throw new SourceError(`${label} sent an answer that is too large to read`, 'bad', `over ${cap} bytes`)
       onBytes(chunk.length, n)
       if (!out.write(chunk)) await new Promise((ok) => out.once('drain', ok))
     }
     await new Promise((ok, fail) => out.end((err) => (err ? fail(err) : ok())))
     fs.renameSync(tmp, dest)
   } catch (err) {
+    cancelBody(res)
     out.destroy()
+    if (!out.closed) await new Promise((ok) => out.once('close', ok))
     try { fs.rmSync(tmp, { force: true }) } catch { /* none */ }
     throw err
   }
@@ -146,12 +219,12 @@ async function downloadFile(url, dest, { label = 'The source', onBytes = () => {
 }
 
 /** Size of a file at a URL without downloading it (HEAD; null when the server does not say). */
-async function remoteSize(url, { headers = {} } = {}) {
+async function remoteSize(url, { headers = {}, label = 'The source' } = {}) {
   try {
-    const res = await fetch(url, { method: 'HEAD', headers: { 'User-Agent': UA, ...headers }, redirect: 'follow', signal: AbortSignal.timeout(20000) })
+    const { res } = await fetchGuarded(url, { method: 'HEAD', headers, label, signal: AbortSignal.timeout(20000) })
     const n = Number(res.headers.get('content-length'))
     return res.ok && n > 0 ? n : null
   } catch { return null }
 }
 
-module.exports = { plan, start, status, allJobs, cancel, remove, dirOf, root, sizeWords, folderBytes, downloadFile, remoteSize, _reset: () => jobs.clear() }
+module.exports = { plan, start, status, allJobs, cancel, remove, dirOf, root, sizeWords, folderBytes, downloadFile, remoteSize, _reset: () => jobs.clear(), _setAllowPrivateForTest }

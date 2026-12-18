@@ -118,7 +118,7 @@ const local = {
     const r = await latestRelease()
     const file = path.join(into, FILE)
     progress({ total: r.bytes, done: 0, bytes: 0, message: `Downloading ${localdata.sizeWords(r.bytes)} from GitHub…` })
-    await localdata.downloadFile(r.url, file, { label: 'GitHub', signal, onBytes: (_, n) => progress({ done: n, bytes: n }) })
+    await localdata.downloadFile(r.url, file, { label: 'GitHub', signal, expectedBytes: r.bytes, onBytes: (_, n) => progress({ done: n, bytes: n }) })
     try { fs.rmSync(readyFile(), { force: true }) } catch { /* none */ }
     const rows = await buildIndex(file, { progress, signal })
     fs.writeFileSync(readyFile(), JSON.stringify({ tag: r.tag, published: r.published, rows, at: new Date().toISOString() }))

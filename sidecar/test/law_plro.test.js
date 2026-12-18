@@ -97,12 +97,15 @@ test.before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${fake.address().port}`
   Object.assign(process.env, { OPENLEX_SEJM_API: `${base}/sejm`, OPENLEX_SAOS_API: `${base}/saos`, OPENLEX_ROLEGIS_API: `${base}/rolegis/SOAP`, OPENLEX_RODATA_API: `${base}/gh` })
+  // The fake GitHub release/download URLs are loopback; localdata's download guard
+  // has a test-only literal-private seam (item 232).
+  require('../src/connectors/localdata')._setAllowPrivateForTest(true)
   require('../src/workspace').setBase(path.join(DATA, 'workspace'))
   ls = require('../src/connectors')
   policy = require('../src/policy')
   await ls._setStore({ get: async (n) => mem.get(n) ?? null, set: async (n, v) => { if (v == null || v === '') mem.delete(n); else mem.set(n, String(v)) } })
 })
-test.after(() => { fake.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(() => { require('../src/connectors/localdata')._setAllowPrivateForTest(false); fake.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 test.beforeEach(() => { down = new Set(); require('../src/connectors/rolegis')._reset(); require('../src/connectors/sejm')._clearCache() })
 
 test('the four sources have the one interface and say what they are', async () => {
