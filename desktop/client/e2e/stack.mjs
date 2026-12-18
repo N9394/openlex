@@ -33,6 +33,17 @@ function listen(srv, port) {
 }
 
 export async function startStack(opts = {}) {
+  // The ports are fixed: a predecessor stack's engine may still be shutting
+  // down and would answer the health poll below, so this start would talk to
+  // the OLD engine (with a dead model endpoint) while listening fails. Wait
+  // until nothing answers on the engine port first, bounded.
+  const net = await import('node:net')
+  const free = () => new Promise((resolve) => {
+    const s = net.connect(ENGINE_PORT, '127.0.0.1')
+    s.once('connect', () => { s.destroy(); resolve(false) })
+    s.once('error', () => resolve(true))
+  })
+  for (let i = 0; i < 100 && !(await free()); i++) await new Promise((r) => setTimeout(r, 100))
   const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-e2e-'))
   const seen = []
   const model = http.createServer((req, res) => {
