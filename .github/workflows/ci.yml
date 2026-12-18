@@ -304,7 +304,13 @@ jobs:
           # The minimal-document arm: the same window and server, one fixed HTML
           # page instead of the app - bisects renderer/runner startup vs bundle.
           E2E_DOC=minimal xvfb-run -a npx playwright test e2e/minimal-doc.spec.mjs --timeout=120000 --output=test-results-minimal; minimal=$?
-          echo "journey arms: default=$def gpu-off=$gpuoff minimal=$minimal"
+          # One-factor renderer-startup arms on the same minimal document (a
+          # one-off experiment: the stalled minimal arm is the baseline). Their
+          # exit codes are data, not a gate.
+          ELECTRON_ENABLE_LOGGING=1 E2E_DOC=minimal xvfb-run -a npx playwright test e2e/minimal-doc.spec.mjs --timeout=120000 --output=test-results-min-log; minlog=$?
+          E2E_DOC=minimal E2E_LAUNCH_FLAGS="--no-zygote" xvfb-run -a npx playwright test e2e/minimal-doc.spec.mjs --timeout=120000 --output=test-results-min-nozygote; minnoz=$?
+          E2E_DOC=minimal E2E_LAUNCH_FLAGS="--disable-dev-shm-usage" xvfb-run -a npx playwright test e2e/minimal-doc.spec.mjs --timeout=120000 --output=test-results-min-devshm; minshm=$?
+          echo "journey arms: default=$def gpu-off=$gpuoff minimal=$minimal min-log=$minlog min-nozygote=$minnoz min-devshm=$minshm"
           [ "$def" -eq 0 ] && [ "$gpuoff" -eq 0 ] && [ "$minimal" -eq 0 ]
       - name: Journey E2E arms (macOS, Windows)
         if: runner.os != 'Linux'
