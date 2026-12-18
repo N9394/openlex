@@ -340,7 +340,7 @@ function SpendDetails({ onLocal }: { onLocal: () => void }) {
             <button type="button" className="btn-secondary !py-1.5 text-sm" onClick={submitCap}>{t('modelPicker.capSave', 'Save the limit')}</button>
           </div>
         )}
-        <p className="text-xs text-antique">{t('modelPicker.capHelp', 'At 80 % you see a notice; at 100 % online AI stops until next month. The AI on this computer always works.')}</p>
+        <p className="text-xs text-antique">{t('modelPicker.capHelp', 'At 80 % you see a notice; at 100 % online AI stops until next month. The AI on this computer is not affected by this cap.')}</p>
       </div>
       {msg && <p className={msg.bad ? 'text-red-400' : 'text-forest'}>{msg.text}</p>}
       <p className="text-[11px] text-antique/80">* {t('modelPicker.estimates', 'Estimates from the providers\' published prices (dated, in the engine\'s price list), not a bill. Your invoice decides.')}</p>

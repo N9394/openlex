@@ -979,7 +979,7 @@
     "capLocked": "Your firm manages this limit.",
     "capNone": "no limit",
     "capSave": "Save the limit",
-    "capHelp": "At 80 % you see a notice; at 100 % online AI stops until next month. The AI on this computer always works.",
+    "capHelp": "At 80 % you see a notice; at 100 % online AI stops until next month. The AI on this computer is not affected by this cap.",
     "estimates": "Estimates from the providers' published prices (dated, in the engine's price list), not a bill. Your invoice decides.",
     "builtin": "OpenLex's own AI",
     "needsKey": "Needs a key first",
