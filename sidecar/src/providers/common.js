@@ -85,4 +85,15 @@ function timeoutSignal(ms, outer) {
   return AbortSignal.any(signals)
 }
 
-module.exports = { CACHE_MARK, stripCache, normalizeMessages, httpError, sseEvents, timeoutSignal }
+/** Replace exact secret values in a string (e.g. error messages) before audit/response. */
+function redactSecrets(text, secrets = []) {
+  let out = String(text ?? '')
+  for (const s of secrets) {
+    if (typeof s !== 'string' || s.length < 8) continue
+    // Exact match only; split/join avoids regex special-char issues and replaces all occurrences.
+    out = out.split(s).join('[REDACTED]')
+  }
+  return out
+}
+
+module.exports = { CACHE_MARK, stripCache, normalizeMessages, httpError, sseEvents, timeoutSignal, redactSecrets }
