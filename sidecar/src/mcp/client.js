@@ -207,8 +207,10 @@ async function callTool(qualified, args) {
     const out = text.length > MAX_RESULT_CHARS ? text.slice(0, MAX_RESULT_CHARS) + '\n…[truncated]' : text
     return { output: r.isError ? `MCP TOOL ERROR: ${out}` : out }
   } catch (err) {
-    policy.audit({ provider: descriptor.id, model: t.name, matter, call: 'mcp', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
-    return { output: `MCP ERROR (${t.server}): ${err.message}` }
+    // Do not expose raw err.message (may contain spawn paths, args, tokens).
+    const safeMsg = String(err.message).split('/').pop().split(' ').slice(0, 1)[0] || 'error'
+    policy.audit({ provider: descriptor.id, model: t.name, matter, call: 'mcp', decision: 'allowed', ok: false, ms: Date.now() - t0, error: safeMsg })
+    return { output: `MCP ERROR (${t.server}): ${safeMsg}` }
   }
 }
 
@@ -216,8 +218,12 @@ function status() {
   const servers = loadConfig()
   return Object.entries(servers).map(([name, cfg]) => {
     const c = connections.get(name)
+    // Redact command to basename only; args are replaced with a placeholder list
+    // to avoid exposing full paths or spawn tokens.
+    const cmdBase = cfg.command.split('/').pop()
+    const argsRedacted = cfg.args ? cfg.args.map((a) => (a.includes('/') || a.includes(' ')) ? '<<arg>>' : a) : []
     return {
-      name, command: cfg.command, args: cfg.args || [], enabled: cfg.enabled !== false, remote: !!cfg.remote,
+      name, command: cmdBase, args: argsRedacted, enabled: cfg.enabled !== false, remote: !!cfg.remote,
       connected: !!(c && !c.error), error: c?.error || null, tools: c && !c.error ? c.tools.map((t) => t.qualified) : [],
     }
   })
