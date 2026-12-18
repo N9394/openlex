@@ -177,16 +177,53 @@ function resolveModelPath() {
   return fs.existsSync(p) ? p : null
 }
 
-async function probe() {
+const PROBE_MAX_BYTES = 8 * 1024 * 1024
+
+async function readJsonBounded(res, maxBytes = PROBE_MAX_BYTES) {
+  const limit = maxBytes > 0 ? maxBytes : PROBE_MAX_BYTES
+  const cl = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null
+  if (cl !== null && cl !== undefined && String(cl).trim() !== '') {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > limit) throw new Error(`response too large (>${limit} bytes)`)
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader()
+    const chunks = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength || value.length || 0
+        if (total > limit) {
+          try { await reader.cancel() } catch {}
+          throw new Error(`response too large (>${limit} bytes)`)
+        }
+        chunks.push(Buffer.from(value))
+      }
+    } finally {
+      try { reader.releaseLock() } catch {}
+    }
+    return JSON.parse(Buffer.concat(chunks, total).toString('utf8'))
+  }
+  const buf = Buffer.from(await res.arrayBuffer())
+  if (buf.length > limit) throw new Error(`response too large (>${limit} bytes)`)
+  return JSON.parse(buf.toString('utf8'))
+}
+
+async function probe(base = LLM_BASE) {
   // 1. App LLM proxy — the full-version client's supervisor answers
   //    GET /healthz WITHOUT loading the model (its /api/v1/models would
   //    lazy-spawn 6 GB of weights just for our health check). Detect it
   //    first so the plugin reuses the App's llama-server and never runs
   //    a second one on the same port.
   try {
-    const res = await fetch(LLM_BASE + '/healthz', { signal: AbortSignal.timeout(2000) })
+    const res = await fetch(base + '/healthz', { signal: AbortSignal.timeout(2000) })
     if (res.ok) {
-      const hz = await res.json().catch(() => ({}))
+      const hz = await readJsonBounded(res, PROBE_MAX_BYTES).catch((e) => {
+        if (String(e && e.message).includes('response too large')) throw e
+        return {}
+      })
       return { ok: true, appProxy: true, llmRunning: !!hz.llmRunning, models: ['app-proxy'] }
     }
   } catch { /* not the App proxy */ }
@@ -198,9 +235,9 @@ async function probe() {
   //    passes through and lazy-spawns llama-server.
   for (const tagsPath of ['/api/tags', '/api/v1/models', '/api/models']) {
     try {
-      const res = await fetch(LLM_BASE + tagsPath, { signal: AbortSignal.timeout(3000) })
+      const res = await fetch(base + tagsPath, { signal: AbortSignal.timeout(3000) })
       if (res.ok) {
-        const tags = await res.json()
+        const tags = await readJsonBounded(res, PROBE_MAX_BYTES)
         return { ok: true, appProxy: false, models: (tags.models || []).map((m) => m.name || m.model || m.id) }
       }
     } catch { /* try next */ }
@@ -428,4 +465,4 @@ function stop() {
   }
 }
 
-module.exports = { ensureLlama, isOwned, stop, resolveModelPath, serverBuild, tierConfig, switchModel, safeJoin }
+module.exports = { ensureLlama, isOwned, stop, resolveModelPath, serverBuild, tierConfig, switchModel, safeJoin, _probe: probe }
