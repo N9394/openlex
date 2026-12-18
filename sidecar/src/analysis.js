@@ -728,7 +728,7 @@ function toMarkdown(a) {
   if (!a.clauses.length) md.push(L.none, '')
   for (const c of a.clauses) {
     if (c.kind === 'missing') md.push(`- **${L.missing}:** ${c.title}${c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}`)
-    else md.push(`- **${L.notable}:** ${c.title}${c.note ? ` — ${c.note}` : ''}${c.location.text ? ` (${c.location.text})` : ''}`, `  > ${oneLine(c.quote)}`)
+    else md.push(`- **${L.notable}:** ${c.title}${c.note ? ` — ${c.note}` : ''}${c.location?.text ? ` (${c.location.text})` : ''}`, `  > ${oneLine(c.quote)}`)
   }
   if (a.glossary?.length) {
     md.push('', `## ${L.glossary}`, '')
@@ -788,7 +788,7 @@ function toDocx(a) {
   b.push({ text: L.clauses, style: 'Heading1' })
   if (!a.clauses.length) b.push({ text: L.none })
   for (const c of a.clauses) {
-    b.push({ runs: [{ text: `${c.kind === 'missing' ? L.missing : L.notable}: `, bold: true }, { text: `${c.title}${c.kind === 'missing' && c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}${c.location.text ? ` (${c.location.text})` : ''}` }] })
+    b.push({ runs: [{ text: `${c.kind === 'missing' ? L.missing : L.notable}: `, bold: true }, { text: `${c.title}${c.kind === 'missing' && c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}${c.location?.text ? ` (${c.location.text})` : ''}` }] })
     if (c.quote) b.push({ runs: [{ text: `"${oneLine(c.quote)}"`, color: '595959' }] })
   }
   if (a.glossary?.length) {
@@ -858,7 +858,7 @@ function toPdf(a) {
   blocks.push({ title: L.deadlines, rows: a.deadlines.length ? a.deadlines.map((d) => [d.date || d.when, `${d.what} (${L.lv[d.importance]}${d.location.text ? ` · ${d.location.text}` : ''}) "${oneLine(d.quote).slice(0, 200)}"`]) : [['', L.noDates]] })
   blocks.push({ title: L.obligations, rows: a.obligations.length ? a.obligations.map((o) => [o.party, `${o.duty}${o.location.text ? ` (${o.location.text})` : ''}`]) : [['', L.none]] })
   blocks.push({ title: L.keyTerms, rows: a.keyTerms.length ? a.keyTerms.map((t) => [t.term, `${t.value || oneLine(t.quote)}${t.location.text ? ` (${t.location.text})` : ''}`]) : [['', L.none]] })
-  blocks.push({ title: L.clauses, rows: a.clauses.length ? a.clauses.map((c) => [c.kind === 'missing' ? L.missing.split(' (')[0] : L.notable, `${c.title}${c.kind === 'missing' && c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}${c.location.text ? ` (${c.location.text})` : ''}`]) : [['', L.none]] })
+  blocks.push({ title: L.clauses, rows: a.clauses.length ? a.clauses.map((c) => [c.kind === 'missing' ? L.missing.split(' (')[0] : L.notable, `${c.title}${c.kind === 'missing' && c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}${c.location?.text ? ` (${c.location.text})` : ''}`]) : [['', L.none]] })
   if (a.glossary?.length) blocks.push({ title: L.glossary, rows: a.glossary.map((g) => [g.term, g.explanation]) })
   blocks.push({ title: L.checks, rows: [...readLines(a, L), `${a.stats.verified} ${L.verified}; ${a.stats.dropped} ${L.dropped}.`, `${a.stats.lawSearches} ${L.lawCount}.`, ...(a.stats.web ? [] : [L.webOff])].map((x) => ['', x]) })
   return renderPdf(blocks)
