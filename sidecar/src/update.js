@@ -21,6 +21,7 @@ const os = require('os')
 const { spawn } = require('child_process')
 const { execFileSync } = require('child_process')
 const { LICENSE_URL, DATA_DIR } = require('./config')
+const { safeErrMessage } = require('./providers/common')
 const { loadToken } = require('./license')
 const { fetchJson, downloadFile } = require('./downloads')
 
@@ -187,10 +188,11 @@ class Updater {
       console.log(`[updater] update available: ${PLUGIN_VERSION} → ${remote}`)
       return { status: 'available', current: PLUGIN_VERSION, remote }
     } catch (err) {
-      this.state = { ...this.state, status: 'error', error: err.message }
-      console.warn(`[updater] check failed: ${err.message}`)
-      if (!silent) throw err
-      return { status: 'error', error: err.message }
+      const safe = safeErrMessage(err)
+      this.state = { ...this.state, status: 'error', error: safe }
+      console.warn(`[updater] check failed: ${safe}`)
+      if (!silent) { err.message = safe; throw err }
+      return { status: 'error', error: safe }
     } finally {
       this.checking = false
     }

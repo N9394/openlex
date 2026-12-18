@@ -11,6 +11,7 @@
 const http = require('http')
 const { LLM_BASE, LLM_MODEL, AGENT } = require('../config')
 const { effectiveAgent } = require('../agent-config')
+const { safeErrMessage } = require('./common')
 const activeCtx = () => effectiveAgent().CTX_BUDGET_TOKENS
 
 const url = new URL(LLM_BASE)
@@ -140,7 +141,7 @@ async function withFallback(body, opts = {}) {
     // whatever detectSurface() now believes is correct. Never guess a
     // hardcoded path: /v1/chat/completions does not exist on b10333 and
     // 404s the whole analyze run.
-    console.warn(`[llm] primary ${primary} failed (${err.message}) — re-probing surface`)
+    console.warn(`[llm] primary ${primary} failed (${safeErrMessage(err)}) — re-probing surface`)
     chatPath = null
     tagsPath = null
     await detectSurface()

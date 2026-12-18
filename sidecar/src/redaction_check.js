@@ -22,6 +22,7 @@
 
 const crypto = require('crypto')
 const detect = require('./pii_detect')
+const { safeErrMessage } = require('./providers/common')
 
 const TTL_MS = 6 * 3600 * 1000
 const MAX_TEXT = 1_000_000 // characters of one document the check window gets
@@ -134,7 +135,7 @@ async function prepare({ matterId = null, items = [], signal } = {}) {
       const r = await v2.findings(it.text, { terms: [...terms, ...extraTerms], keep, patterns, cache, signal })
       if (r.stats.partial) partial = true
       if (!r.stats.failed) return r.findings
-    } catch (err) { console.warn('[redaction] decision model failed:', err.message) }
+    } catch (err) { console.warn('[redaction] decision model failed:', safeErrMessage(err)) }
     console.warn('[redaction] decision model unavailable, basic detection used')
     gowaOn = false
     gowaFailed = true

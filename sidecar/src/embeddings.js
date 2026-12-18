@@ -17,6 +17,7 @@
 
 const http = require('http')
 const config = require('./config')
+const { safeErrMessage } = require('./providers/common')
 
 const APP_EMBEDDINGS_URL = process.env.LEXVAULT_EMBEDDINGS_URL || 'http://127.0.0.1:11435'
 const LLM_BASE = config.LLM_BASE
@@ -88,7 +89,7 @@ async function llamaEmbed(queries) {
       return items.map((it) => ({ dense: it.embedding || it.embed || [], sparse: { indices: [], values: [] }, backend: 'llama' }))
     } catch (err) {
       lastErr = err
-      console.warn(`[embeddings] llama endpoint ${pathname} failed: ${err.message}`)
+      console.warn(`[embeddings] llama endpoint ${pathname} failed: ${safeErrMessage(err)}`)
     }
   }
   throw lastErr || new Error('llama embedding endpoint unavailable')
@@ -116,7 +117,7 @@ async function embedQueries(queries) {
       return vectors
     } catch (err) {
       lastErr = err
-      console.warn(`[embeddings] backend ${backend} failed: ${err.message}`)
+      console.warn(`[embeddings] backend ${backend} failed: ${safeErrMessage(err)}`)
     }
   }
   throw lastErr || new Error('no embeddings backend available')
