@@ -97,11 +97,14 @@ function toXML(model) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<lexvault_export matter="${escXml(model.matter)}" generated="${escXml(model.generatedAt)}">\n<inventory>\n${rows}\n</inventory>\n<obligations>\n${ob}\n</obligations>\n</lexvault_export>\n`
 }
 
+function datEsc(s) { return String(s ?? '').replace(/[|\r\n]/g, ' ') }
+
 function toDAT(model) {
   // Relativity-style load file (pipe-delimited): DOCID|BEGBATES|ENDBATES|FILE|TITLE|TEXT
   const rows = model.inventory.map((c, i) => {
     const id = String(i + 1).padStart(6, '0')
-    return `${id}|LV${id}|LV${id}||${escXml(c.heading)}|${escXml(c.heading)} § ${c.section}`
+    const h = datEsc(c.heading)
+    return `${id}|LV${id}|LV${id}||${h}|${h} § ${c.section}`
   })
   return 'DOCID|BEGBATES|ENDBATES|FILE|TITLE|TEXT\n' + rows.join('\n') + '\n'
 }
