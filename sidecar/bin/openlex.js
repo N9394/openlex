@@ -355,7 +355,7 @@ async function main() {
       // Outlook or desktop app is attached (their idle rule), which is never
       // the case for a terminal or server install.
       process.env.LEXVAULT_KEEPALIVE = process.env.LEXVAULT_KEEPALIVE || '1'
-      require(path.join(__dirname, '..', 'src', 'server.js'))
+      require(path.join(__dirname, '..', 'src', 'server.js')).start()
       return
     case 'status': {
       const st = await request('GET', '/api/status')
