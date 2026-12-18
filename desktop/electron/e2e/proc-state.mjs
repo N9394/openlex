@@ -110,6 +110,112 @@ export function procReport({ metrics, mainPid, root = '/proc' }) {
 }
 
 /**
+ * Parse one /proc/<pid>/task/<tid>/stat line into tid, comm, state and CPU ticks.
+ * @param {string} line the raw thread stat line.
+ * @returns {{tid: number, comm: string, state: string, utime: number, stime: number}|null}
+ */
+export function parseThreadStat(line) {
+  const open = line.indexOf('(')
+  const close = line.lastIndexOf(')')
+  if (open < 0 || close < 0) return null
+  const rest = line.slice(close + 2).trim().split(/\s+/)
+  return { tid: Number(line.slice(0, open).trim()), comm: line.slice(open + 1, close), state: rest[0], utime: Number(rest[11]), stime: Number(rest[12]) }
+}
+
+/**
+ * Read every thread of one pid: name, state, wchan and cumulative CPU ticks.
+ * @param {number} pid process id.
+ * @param {string} [root] proc filesystem root (a temp dir in tests).
+ * @returns {{pid: number, threads: Array<{tid: number, comm: string|null, state: string|null,
+ *   wchan: string|null, utime: number|null, stime: number|null}>, errors: Record<string, string>}}
+ */
+export function readThreadSnapshot(pid, root = '/proc') {
+  const taskDir = path.join(root, String(pid), 'task')
+  const out = { pid, threads: [], errors: {} }
+  let tids = []
+  try { tids = fs.readdirSync(taskDir).filter((n) => /^\d+$/.test(n)).map(Number).sort((a, b) => a - b) } catch (e) {
+    out.errors.task = e.code || e.message
+    return out
+  }
+  for (const tid of tids) {
+    const base = path.join(taskDir, String(tid))
+    const row = { tid, comm: null, state: null, wchan: null, utime: null, stime: null }
+    try { row.comm = fs.readFileSync(path.join(base, 'comm'), 'utf8').trim() } catch (e) { out.errors[`${tid}.comm`] = e.code || e.message }
+    try {
+      const st = parseThreadStat(fs.readFileSync(path.join(base, 'stat'), 'utf8'))
+      if (st) { row.state = st.state; row.utime = st.utime; row.stime = st.stime }
+    } catch (e) { out.errors[`${tid}.stat`] = e.code || e.message }
+    try { row.wchan = fs.readFileSync(path.join(base, 'wchan'), 'utf8').trim() || 'running' } catch (e) { out.errors[`${tid}.wchan`] = e.code || e.message }
+    out.threads.push(row)
+  }
+  return out
+}
+
+/**
+ * Per-thread CPU between two snapshots, plus a wchan grouping of the last one.
+ * @param {{pid: number, threads: Array<object>}} before first snapshot.
+ * @param {{pid: number, threads: Array<object>}} after second snapshot.
+ * @param {number} elapsedMs wall time between the snapshots.
+ * @param {number} [clkTck] kernel USER_HZ (100 on the runners).
+ * @returns {{pid: number, elapsedMs: number, rows: Array<object>, groups: Array<{wchan: string, tids: number[]}>}}
+ */
+export function diffThreads(before, after, elapsedMs, clkTck = 100) {
+  const prev = new Map(before.threads.map((t) => [t.tid, t]))
+  const rows = after.threads.map((t) => {
+    const p = prev.get(t.tid)
+    const ticks = p && typeof p.utime === 'number' && typeof t.utime === 'number' ? (t.utime + t.stime) - (p.utime + p.stime) : null
+    const cpuPct = ticks === null || elapsedMs <= 0 ? null : Math.round((ticks / (clkTck * (elapsedMs / 1000))) * 1000) / 10
+    return { ...t, ticks, cpuPct }
+  })
+  const byWchan = new Map()
+  for (const r of rows) {
+    const key = r.wchan || '?'
+    if (!byWchan.has(key)) byWchan.set(key, [])
+    byWchan.get(key).push(r.tid)
+  }
+  const groups = [...byWchan.entries()].map(([wchan, tids]) => ({ wchan, tids })).sort((a, b) => b.tids.length - a.tids.length || a.wchan.localeCompare(b.wchan))
+  return { pid: after.pid, elapsedMs, rows, groups }
+}
+
+/**
+ * Sample the threads of one pid twice, half a second apart, and diff their CPU.
+ * @param {number} pid process id.
+ * @param {{root?: string, sampleMs?: number, clkTck?: number}} [opts]
+ * @returns {Promise<{pid: number, elapsedMs: number, rows: Array<object>,
+ *   groups: Array<{wchan: string, tids: number[]}>, errors: Record<string, string>}>}
+ */
+export async function threadReport(pid, { root = '/proc', sampleMs = 500, clkTck = 100 } = {}) {
+  const before = readThreadSnapshot(pid, root)
+  const t0 = Date.now()
+  await new Promise((resolve) => setTimeout(resolve, sampleMs))
+  const after = readThreadSnapshot(pid, root)
+  const diff = diffThreads(before, after, Date.now() - t0, clkTck)
+  return { ...diff, errors: { ...before.errors, ...after.errors } }
+}
+
+/**
+ * Human lines for a thread report: one line per thread, then one per shared wchan.
+ * @param {{pid: number, elapsedMs: number, rows: Array<object>, groups: Array<{wchan: string, tids: number[]}>,
+ *   errors?: Record<string, string>}} report
+ * @param {string} [host] process type the pid belongs to (Tab, Browser, ...).
+ * @returns {string[]}
+ */
+export function formatThreadReport(report, host = 'Tab') {
+  const lines = [`[harness-thread] host=${host} pid=${report.pid} threads=${report.rows.length} over ${report.elapsedMs} ms`]
+  for (const r of report.rows) {
+    const cpu = r.cpuPct === null ? '?' : `${r.cpuPct}%`
+    lines.push(`[harness-thread] host=${host} pid=${report.pid} tid=${r.tid} comm=${r.comm || '?'} state=${r.state || '?'} wchan=${r.wchan || '?'} cpu=${cpu} ticks=${r.ticks === null ? '?' : r.ticks}`)
+  }
+  for (const g of report.groups) {
+    if (g.tids.length < 2) continue
+    lines.push(`[harness-thread] host=${host} pid=${report.pid} shared wchan=${g.wchan} count=${g.tids.length} tids=${g.tids.join(',')}`)
+  }
+  const err = Object.entries(report.errors || {}).map(([k, v]) => `${k}=${v}`).join(' ')
+  if (err) lines.push(`[harness-thread] host=${host} pid=${report.pid} unreadable(${err})`)
+  return lines
+}
+
+/**
  * Human lines for a report; one line per metric row and per child.
  * @param {{procs: Array<object>, children: Array<object>}} report
  * @returns {string[]}

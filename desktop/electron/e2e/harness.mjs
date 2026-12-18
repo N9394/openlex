@@ -19,7 +19,7 @@ import { test as base, expect, _electron as electron } from '@playwright/test'
 import { startStack, ENGINE_PORT, WEB_PORT } from '../../client/e2e/stack.mjs'
 import { stage } from './stage.mjs'
 import { checkSseIntegrity, describeSseFailure } from './sse-integrity.mjs'
-import { procReport, formatProcReport } from './proc-state.mjs'
+import { procReport, formatProcReport, threadReport, formatThreadReport } from './proc-state.mjs'
 
 export { expect }
 
@@ -142,6 +142,13 @@ export const test = base.extend({
     const sseLines = []
     const collectSse = (line) => { for (const l of String(line).split('\n')) if (l.trim()) sseLines.push(l) }
     app.process().stderr?.on('data', (d) => collectSse(d))
+    // Both streams and the exit line from the moment of launch: a launch arm
+    // that dies before the first window otherwise leaves no stderr behind.
+    app.process().on('exit', (code, signal) => console.log(`[harness] app process exit code=${code} signal=${signal}`))
+    if (process.env.CI || process.env.E2E_VERBOSE) {
+      app.process().stdout?.on('data', (d) => process.stdout.write(`[app] ${d}`))
+      app.process().stderr?.on('data', (d) => process.stderr.write(`[electron] ${d}`))
+    }
     const page = await app.firstWindow()
     page.on('console', (m) => collectSse(m.text()))
     console.log('[harness] first window:', page.url())
@@ -166,17 +173,10 @@ export const test = base.extend({
     // separates "renderer exited" from "renderer alive but not answering CDP".
     let crashed = false
     page.on('crash', () => { crashed = true; console.log('[harness] page crashed') })
-    app.process().on('exit', (code, signal) => console.log(`[harness] app process exit code=${code} signal=${signal}`))
     page.on('requestfailed', (r) => console.log(`[harness] request failed: ${r.url()} ${r.failure()?.errorText || ''}`))
     page.on('response', (r) => { if (r.status() >= 400) console.log(`[harness] response ${r.status()}: ${r.url()}`) })
     page.on('pageerror', (e) => console.log(`[harness] page error: ${e.message}`))
     page.on('console', (m) => { if (m.type() === 'error') console.log(`[harness] console error: ${m.text()}`) })
-    if (process.env.CI || process.env.E2E_VERBOSE) {
-      // Both streams in CI: the renderer lifecycle lines in main.js are
-      // console.log (stdout); errors go to stderr.
-      app.process().stdout?.on('data', (d) => process.stdout.write(`[app] ${d}`))
-      app.process().stderr?.on('data', (d) => process.stderr.write(`[electron] ${d}`))
-    }
     if (process.env.E2E_VERBOSE) {
       // stdout/stderr are already piped above when E2E_VERBOSE is set; only the
       // renderer console needs the verbose listeners here (no double lines).
@@ -210,6 +210,16 @@ export const test = base.extend({
       ])
       if (Array.isArray(metrics)) {
         const report = procReport({ metrics, mainPid: app.process().pid })
+        // Thread enumeration at the timeout, before teardown: the Tab process's
+        // threads (or the Browser process when --single-process leaves no Tab)
+        // name what the renderer waits on. Two snapshots 500 ms apart give CPU.
+        const hosts = metrics.filter((m) => m.pid && (m.type === 'Tab' || m.type === 'Browser'))
+        report.threads = []
+        for (const m of hosts) {
+          const tr = await threadReport(m.pid)
+          report.threads.push({ host: m.type, ...tr })
+          for (const line of formatThreadReport(tr, m.type)) console.log(line)
+        }
         fs.writeFileSync(testInfo.outputPath('proc-state.json'), JSON.stringify(report, null, 2))
         for (const line of formatProcReport(report)) console.log(line)
       } else {
