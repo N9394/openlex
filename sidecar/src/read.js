@@ -206,7 +206,7 @@ async function readDocument(src = {}, opts = {}) {
   // The binary parsers throw their own raw errors (pdf.js, zlib, the zip
   // reader). The lawyer gets one coded, plain sentence instead; the original
   // error stays on `cause` for the logs. Already-coded errors pass through.
-  const binary = ext === '.docx' || ext === '.pdf' || ext === '.xlsx'
+  const binary = ext === '.docx' || ext === '.pdf' || ext === '.xlsx' || ext === '.eml'
   try {
     if (ext === '.docx') text = require('./docx_text').docxText(buf)
     else if (ext === '.pdf') text = await require('./pdf_text').pdfText(buf, { ocr: opts.ocr !== false })
@@ -223,9 +223,16 @@ async function readDocument(src = {}, opts = {}) {
       e.code = 'UNSUPPORTED'
       throw e
     }
+    // A malformed .eml can parse to nothing (no headers, no body, no attachments).
+    // That is not a usable document; surface it as coded UNREADABLE, not an empty result.
+    if (ext === '.eml' && !String(text || '').trim() && !(Array.isArray(attachments) && attachments.length)) {
+      const e = new Error(`${name}: the file could not be read. It may be damaged, or not a real email file.`)
+      e.code = 'UNREADABLE'
+      throw e
+    }
   } catch (err) {
     if (!binary || (err && err.code)) throw err
-    const what = { '.docx': 'Word', '.pdf': 'PDF', '.xlsx': 'Excel' }[ext]
+    const what = { '.docx': 'Word', '.pdf': 'PDF', '.xlsx': 'Excel', '.eml': 'email' }[ext]
     // OCR already speaks plainly about a scan with no text; keep that sentence.
     const message = /^no text layer/.test(String(err && err.message))
       ? `${name}: ${err.message}`
