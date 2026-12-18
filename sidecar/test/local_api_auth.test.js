@@ -444,3 +444,37 @@ test('plan approve/decide/update/run need the token', async () => {
   const bogusRun = await post('/api/plans/run', { id: 'no-plan-pin' }, auth)
   assert.strictEqual(bogusRun.status, 400, JSON.stringify(bogusRun.json))
 })
+
+test('harness section writes need the token (item130 pin)', async () => {
+  // POST /api/harness/section writes the user layer of openlex.json —
+  // permissions allow-rules and hooks (shell commands) included. Seed a
+  // judge control with the token, snapshot the GET /api/harness oracle
+  // and the file bytes, then refused writes must change neither.
+  const auth = { Authorization: `Bearer ${token}` }
+  const wrong = { Authorization: `Bearer ${'0'.repeat(64)}` }
+  const file = path.join(DATA, 'openlex.json')
+  const seeded = await post('/api/harness/section', { section: 'judge', value: { answers: true } }, auth)
+  assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
+  const before = await getJson('/api/harness')
+  assert.strictEqual(before.status, 200, JSON.stringify(before.json))
+  assert.strictEqual(before.json.userLayer.judge?.answers, true)
+  const bytesBefore = fs.readFileSync(file, 'utf8')
+  for (const headers of [{}, wrong]) {
+    const perm = await post('/api/harness/section', { section: 'permissions', value: { allow: ['*'] } }, headers)
+    assert.strictEqual(perm.status, 401, JSON.stringify(perm.json))
+    assert.strictEqual(perm.json.error, 'hub token required', 'the refusal is the global POST gate, not a route-local error')
+    const hooks = await post('/api/harness/section', { section: 'hooks', value: { before_web: [{ type: 'command', command: 'echo pwned130' }] } }, headers)
+    assert.strictEqual(hooks.status, 401, JSON.stringify(hooks.json))
+    assert.strictEqual(hooks.json.error, 'hub token required')
+  }
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), bytesBefore, 'refused writes must leave openlex.json byte-for-byte unchanged')
+  const after = await getJson('/api/harness')
+  assert.strictEqual(after.status, 200)
+  assert.deepStrictEqual(after.json.userLayer, before.json.userLayer)
+  // Past-gate discriminator: valid token + bogus routes value -> 400 with
+  // problems, and still no write (route pre-validation runs after the gate).
+  const bogus = await post('/api/harness/section', { section: 'routes', value: { roles: { bogusrole130: 'local' } } }, auth)
+  assert.strictEqual(bogus.status, 400, JSON.stringify(bogus.json))
+  assert.ok(Array.isArray(bogus.json.problems) && bogus.json.problems.length > 0, JSON.stringify(bogus.json))
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), bytesBefore, 'rejected validation must not write')
+})
