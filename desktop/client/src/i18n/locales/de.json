@@ -974,7 +974,7 @@
     "capLocked": "Dieses Limit wird von Ihrer Kanzlei verwaltet.",
     "capNone": "kein Limit",
     "capSave": "Limit speichern",
-    "capHelp": "Bei 80 % erhalten Sie einen Hinweis; bei 100 % wird Online-KI bis zum nächsten Monat angehalten. Die KI auf diesem Computer funktioniert immer.",
+    "capHelp": "Bei 80 % erhalten Sie einen Hinweis; bei 100 % wird Online-KI bis zum nächsten Monat angehalten. Die KI auf diesem Computer ist von dieser Grenze nicht betroffen.",
     "estimates": "Schätzung anhand der veröffentlichten Preise der Anbieter (mit Datum, in der Preisliste der Engine), keine Rechnung. Maßgeblich ist Ihre Rechnung.",
     "builtin": "Die KI von OpenLex",
     "needsKey": "Zuerst einen Schlüssel hinzufügen",
