@@ -202,7 +202,9 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
     // Only a call that was actually sent gets a failure outcome line; a
     // pre-send audit failure blocked the send, so there is no failed call
     // to record (and the audit log is the thing that just failed).
-    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: String(err.message).slice(0, 200) })
+    const safeMessage = redactSecrets(String(err && err.message || ''))
+    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: safeMessage.slice(0, 200) })
+    if (err && typeof err === 'object') err.message = safeMessage
     throw err
   }
   } finally {

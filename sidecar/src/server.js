@@ -340,8 +340,9 @@ async function runPanel(req, res) {
     const svc = (lane) => (r.usage[lane]?.services || [])
     rec.finish({ aborted: ac.signal.aborted, extra: { panel: { mode: r.mode, rounds: r.rounds, agents: r.members.map((m) => ({ name: m.name, title: m.title, ...(m.skipped ? { skipped: true } : {}), services: svc(m.lane) })), ...(r.moderator ? { moderator: { title: r.moderator.title, services: svc('moderator') } } : {}) } } })
   } catch (err) {
-    out({ type: 'error', message: err.message })
-    rec.finish({ error: err.message })
+    const safe = redactSecrets(String(err && err.message || 'error')).slice(0, 300)
+    out({ type: 'error', message: safe })
+    rec.finish({ error: safe })
   }
   return res.end()
 }
@@ -586,8 +587,9 @@ async function handle(req, res) {
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
         require('./hooks').run('after_workflow', { workflow: body.type, files: r.files, stats: r.stats, matterId }).catch(() => {})
       } catch (err) {
-        out({ type: 'error', message: err.message })
-        rec.finish({ error: err.message })
+        const safe = redactSecrets(String(err && err.message || 'error')).slice(0, 300)
+        out({ type: 'error', message: safe })
+        rec.finish({ error: safe })
       }
       return res.end()
     }
@@ -828,15 +830,17 @@ async function handle(req, res) {
             rec.finish({ aborted: ac.signal.aborted, files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])] })
             if (r.status === 'done' || r.status === 'failed') require('./hooks').run('after_workflow', { workflow: 'plan', files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])].filter(Boolean), stats: { status: r.status, steps: r.steps.length }, matterId: plan.matterId }).catch(() => {})
           } catch (err) {
-            out({ type: 'error', message: err.message })
-            rec.finish({ error: err.message })
+            const safe = redactSecrets(String(err && err.message || 'error')).slice(0, 300)
+            out({ type: 'error', message: safe })
+            rec.finish({ error: safe })
           }
           return res.end()
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        if (res.headersSent) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
-        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message })
+        const safe = redactSecrets(String(err && err.message || 'error')).slice(0, 300)
+        if (res.headersSent) { sendSse(res, { type: 'error', message: safe }); return res.end() }
+        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: safe })
       }
     }
 
