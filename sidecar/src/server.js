@@ -21,6 +21,7 @@ const { ping: llmPing, testProvider, activeProvider } = require('./llm')
 const providerSettings = require('./providers/settings')
 const { PROVIDERS, GROUPS: PROVIDER_GROUPS } = require('./providers/catalog')
 const describeProvider = require('./providers/describe')
+const { redactSecrets } = require('./providers/common')
 const cloudNotice = require('./cloud_notice')
 const localModels = require('./local_models')
 const secrets = require('./secrets')
@@ -1150,7 +1151,7 @@ async function handle(req, res) {
         const id = req.method === 'GET' ? (url.searchParams.get('provider') || 'bedrock') : ((await readBody(req)).provider || 'bedrock')
         if (id !== 'bedrock') return sendJson(res, 400, { error: 'zero retention can be set here only for AWS Bedrock' })
         const d = providerSettings.resolve('bedrock')
-        const key = await secrets.getKey('bedrock')
+        key = await secrets.getKey('bedrock')
         if (!key) return sendJson(res, 400, { error: 'AWS Bedrock: no API key set yet', code: 'NO_KEY' })
         if (req.method === 'GET' && !isRefresh) {
           // Read-only: return cached state only. No outbound network, no disk write.
@@ -1168,7 +1169,7 @@ async function handle(req, res) {
         }
         return sendJson(res, 405, { error: 'use GET or POST' })
       } catch (err) {
-        return sendJson(res, 200, { ok: false, error: err.message })
+        return sendJson(res, 200, { ok: false, error: redactSecrets(String(err && err.message || ''), [key]) })
       }
     }
 
