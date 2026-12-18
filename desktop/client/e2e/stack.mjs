@@ -117,6 +117,11 @@ export async function startStack(opts = {}) {
   // (dead/hung renderer), not that the server was unreachable.
   const webHits = []
   const webFinished = []
+  // The minimal-document arm (E2E_DOC=minimal): the same server and the same
+  // window, but every non-engine request gets this one fixed HTML page instead
+  // of the built app. It bisects "the renderer cannot load anything here" from
+  // "the app bundle stalls it" - exactly one variable changes.
+  const MINIMAL_DOC = '<!doctype html><html><head><title>OpenLex minimal</title></head><body><p id="minimal-doc">OpenLex minimal document</p></body></html>'
   const web = http.createServer((req, res) => {
     const started = Date.now()
     let bytes = 0
@@ -128,6 +133,12 @@ export async function startStack(opts = {}) {
       const upReq = http.request({ host: '127.0.0.1', port: ENGINE_PORT, path: req.url.slice('/__engine'.length), method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
       upReq.on('error', () => { try { res.writeHead(502); res.end('{}') } catch { /* closed */ } })
       req.pipe(upReq); res.on('close', () => upReq.destroy())
+      return
+    }
+    if (opts.minimalDoc) {
+      if (opts.logRequests) console.log(`[web] serving minimal document for ${req.method} ${req.url}`)
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      res.end(MINIMAL_DOC)
       return
     }
     let f = path.join(DIST, decodeURIComponent(req.url.split('?')[0]))
