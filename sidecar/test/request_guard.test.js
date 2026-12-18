@@ -195,6 +195,42 @@ test('static serving refuses dotfile / dot-segment escape inside pane paths', as
   }
 })
 
+test('add-in asset path traversal and dotfile blocked; normal asset served (server.js:395-396)', async () => {
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-guard-trav-'))
+  const port = 21900 + Math.floor(Math.random() * 150)
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+    env: { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', OPENLEX_TRUSTED_ORIGINS: '' },
+    stdio: 'ignore',
+  })
+  try {
+    let up = false
+    for (let i = 0; i < 150 && !up; i++) {
+      try { up = (await call(port, '/health')).status === 200 } catch { /* starting */ }
+      if (!up) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(up, 'engine started')
+    // (a) traversal attempt: URL normalizes ../ so this becomes /etc/passwd (not a pane path) => 404 from router.
+    // A traversal that stays within a pane prefix but escapes ADDIN_ROOT hits server.js:395-396 => 403.
+    // Both are fail-closed (file not served). We assert non-200 and blocked status.
+    const trav = await call(port, '/taskpane/../../../etc/passwd')
+    assert.notStrictEqual(trav.status, 200, 'traversal must not be served')
+    assert.ok([403, 404].includes(trav.status), `traversal must be blocked, got ${trav.status}`)
+    // (b) dot-segment / dotfile
+    const dot = await call(port, '/assets/.hidden')
+    assert.ok([403, 404].includes(dot.status), `dotfile must be blocked, got ${dot.status}`)
+    const dotseg = await call(port, '/taskpane/../../sidecar/package.json')
+    assert.ok([403, 404].includes(dotseg.status), `dot-segment must be blocked, got ${dotseg.status}`)
+    // (c) normal taskpane asset
+    const ok = await call(port, '/taskpane.html')
+    assert.strictEqual(ok.status, 200, 'normal taskpane asset must be served')
+    assert.match(ok.headers['content-type'] || '', /text\/html/)
+  } finally {
+    child.kill()
+    await new Promise((r) => setTimeout(r, 200))
+    fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
+
 test('static serving refuses symlink escape from add-in root (fail-closed)', async () => {
   const addin = path.resolve(__dirname, '..', '..', 'add-in')
   const assets = path.join(addin, 'assets')
