@@ -48,7 +48,7 @@ const fake = http.createServer((req, res) => {
   res.writeHead(404); res.end()
 })
 
-let eurlex, tools
+let eurlex, tools, policy
 test.before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${fake.address().port}`
@@ -56,6 +56,10 @@ test.before(async () => {
   process.env.OPENLEX_CELLAR_BASE = `${base}/celex`
   eurlex = require('../src/web/eurlex')
   tools = require('../src/tools')
+  policy = require('../src/policy')
+  // direct eurlex calls now enforce policy at the function level (defense-in-depth);
+  // offline tests use a local fake server but still go through the policy gate.
+  policy.setRule(null, { mode: 'allow-list', providers: ['web'] })
 })
 test.after(() => { fake.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 
@@ -88,6 +92,14 @@ test('text: consolidated version, entities decoded, one article cut out', async 
   assert.ok(!/Artikel 18|Berichtigung/.test(r.text), 'only the requested article')
   await assert.rejects(eurlex.text('32016R0679', { lang: 'de', article: '99' }), /Article 99 not found/)
   await assert.rejects(eurlex.text('x; rm -rf'), /not a CELEX/)
+})
+
+test('direct eurlex calls are blocked when policy denies web (MCP/monitor-style)', async () => {
+  policy.setRule(null, { mode: 'local-only' })
+  await assert.rejects(eurlex.search('GDPR', { lang: 'de' }), /BLOCKED by data policy/)
+  await assert.rejects(eurlex.text('32016R0679', { lang: 'de', article: '17' }), /BLOCKED by data policy/)
+  await assert.rejects(eurlex.sparql('SELECT * WHERE { ?s ?p ?o } LIMIT 1'), /BLOCKED by data policy/)
+  policy.setRule(null, { mode: 'allow-list', providers: ['web'] })
 })
 
 test('agent tools: blocked without web access, results with sources when allowed', async () => {

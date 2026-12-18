@@ -41,7 +41,14 @@ const ALIASES = {
   'mica': '32023R1114', 'tfeu': '12016E', 'aeuv': '12016E', 'teu': '12016M', 'euv': '12016M', 'charter': '12016P', 'grc': '12016P',
 }
 
+async function assertEurlexAllowed(call) {
+  const guard = require('./guard')
+  const blocked = guard.checkWeb('publications.europa.eu', call) || await guard.webHook('publications.europa.eu', call)
+  if (blocked) throw new Error(blocked)
+}
+
 async function sparql(query, timeoutMs = 60000) {
+  await assertEurlexAllowed('eurlex.sparql')
   const url = `${SPARQL()}?${new URLSearchParams({ query })}`
   const res = await fetch(url, { headers: { Accept: 'application/sparql-results+json', 'User-Agent': UA }, signal: AbortSignal.timeout(timeoutMs) })
   if (!res.ok) throw new Error(`EU Publications Office SPARQL → HTTP ${res.status}`)
@@ -174,6 +181,7 @@ async function text(celex, { lang = 'en', article = null, preferConsolidated = t
     try { target = (await describe([target], lang))[0]?.consolidated?.celex || target } catch { /* fall back to the OJ text */ }
   }
   const L3 = (LANG3[lang] || 'ENG').toLowerCase()
+  await assertEurlexAllowed('eurlex.text')
   const res = await fetch(`${CELLAR()}/${encodeURIComponent(target)}`, {
     headers: { Accept: 'application/xhtml+xml, text/html;q=0.9', 'Accept-Language': L3, 'User-Agent': UA },
     redirect: 'follow',
