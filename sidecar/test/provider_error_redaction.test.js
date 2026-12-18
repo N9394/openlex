@@ -132,7 +132,7 @@ test('server.js retention catch: redacts sentinel in error path (source+function
   assert.match(commonSrc, /redactSecrets\s*[,}]/, 'redactSecrets exported')
 
   // server.js wires redactSecrets in retention catch and key is in scope.
-  assert.match(serverSrc, /const \{ redactSecrets \} = require\('\.\/providers\/common'\)/, 'server.js imports redactSecrets')
+  assert.match(serverSrc, /const \{ redactSecrets, safeErrMessage \} = require\('\.\/providers\/common'\)/, 'server.js imports redactSecrets+safeErrMessage')
   assert.match(serverSrc, /let key = ''/, 'retention key hoisted for catch scope')
   assert.match(serverSrc, /key = await secrets\.getKey\('bedrock'\)/, 'retention reads bedrock key')
   assert.match(serverSrc, /redactSecrets\(String\(err && err\.message \|\| ''\), \[key\]\)/, 'retention catch redacts with key')

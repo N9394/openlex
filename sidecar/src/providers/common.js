@@ -110,4 +110,8 @@ function redactSecrets(text, secrets = []) {
   return out
 }
 
-module.exports = { CACHE_MARK, stripCache, normalizeMessages, httpError, sseEvents, timeoutSignal, redactSecrets }
+function safeErrMessage(err, secrets = []) {
+  return redactSecrets(String(err && err.message || 'error'), secrets).slice(0, 300)
+}
+
+module.exports = { CACHE_MARK, stripCache, normalizeMessages, httpError, sseEvents, timeoutSignal, redactSecrets, safeErrMessage }
