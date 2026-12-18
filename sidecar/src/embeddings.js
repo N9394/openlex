@@ -36,12 +36,26 @@ function httpJson(method, base, pathname, body, timeoutMs) {
         res.on('end', () => {
           const text = Buffer.concat(chunks).toString('utf8')
           if (res.statusCode >= 200 && res.statusCode < 300) {
-            try { resolve(JSON.parse(text)) } catch { reject(new Error('bad JSON from ' + base + pathname)) }
-          } else reject(new Error(`HTTP ${res.statusCode}: ${text.slice(0, 120)}`))
+            try { resolve(JSON.parse(text)) } catch {
+              const err = new Error('bad JSON from ' + base + pathname)
+              err.status = res.statusCode
+              err.body = text
+              reject(err)
+            }
+          } else {
+            const err = new Error(`HTTP ${res.statusCode}: ${text.slice(0, 120)}`)
+            err.status = res.statusCode
+            err.body = text
+            reject(err)
+          }
         })
       }
     )
-    req.on('timeout', () => req.destroy(new Error('timeout')))
+    req.on('timeout', () => {
+      const err = new Error('timeout')
+      err.code = 'ETIMEDOUT'
+      req.destroy(err)
+    })
     req.on('error', reject)
     if (payload) req.write(payload)
     req.end()
