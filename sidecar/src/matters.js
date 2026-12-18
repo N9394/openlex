@@ -200,4 +200,16 @@ function active(client) {
   return id ? get(id) : null
 }
 
-module.exports = { list, get, isPrivileged, create, update, learnRedaction, bindDoc, unbindDoc, forDoc, setActive, active, MATTERS_PATH, STATUSES }
+/** Delete one matter and its policy rule; active slots pointing at it are cleared. */
+function remove(id) {
+  const d = read()
+  const i = d.matters.findIndex((x) => x.id === id)
+  if (i < 0) throw new Error(`unknown matter: ${id}`)
+  const [m] = d.matters.splice(i, 1)
+  for (const [app, mid] of Object.entries(d.active || {})) if (mid === id) delete d.active[app]
+  write(d)
+  require('./policy').removeRule(id)
+  return m
+}
+
+module.exports = { list, get, isPrivileged, create, update, learnRedaction, bindDoc, unbindDoc, forDoc, setActive, active, MATTERS_PATH, STATUSES, remove }
