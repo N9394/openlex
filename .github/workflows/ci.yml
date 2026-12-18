@@ -242,8 +242,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One-off experiment (2026-12-19): one leg only; restored after the run.
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     defaults:
       run:
         working-directory: desktop/electron
@@ -300,12 +299,13 @@ jobs:
         shell: bash
         run: |
           set +e
-          # One-off experiment (2026-12-19): minimal-document baseline and the
-          # same document with --single-process; removed after the run.
+          xvfb-run -a npx playwright test --timeout=120000; def=$?
+          E2E_DISABLE_GPU=1 xvfb-run -a npx playwright test --timeout=120000 --output=test-results-gpuoff; gpuoff=$?
+          # The minimal-document arm: the same window and server, one fixed HTML
+          # page instead of the app - bisects renderer/runner startup vs bundle.
           E2E_DOC=minimal xvfb-run -a npx playwright test e2e/minimal-doc.spec.mjs --timeout=120000 --output=test-results-minimal; minimal=$?
-          E2E_DOC=minimal E2E_LAUNCH_FLAGS="--single-process" xvfb-run -a npx playwright test e2e/minimal-doc.spec.mjs --timeout=120000 --output=test-results-single; single=$?
-          echo "journey arms: minimal=$minimal minimal-single=$single"
-          [ "$minimal" -eq 0 ] && [ "$single" -eq 0 ]
+          echo "journey arms: default=$def gpu-off=$gpuoff minimal=$minimal"
+          [ "$def" -eq 0 ] && [ "$gpuoff" -eq 0 ] && [ "$minimal" -eq 0 ]
       - name: Journey E2E arms (macOS, Windows)
         if: runner.os != 'Linux'
         shell: bash
