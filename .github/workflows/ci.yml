@@ -97,6 +97,17 @@ jobs:
           second=$(cut -d' ' -f1 dist/*.tar.gz.sha256)
           echo "first $first"; echo "second $second"
           [ "$first" = "$second" ] || { echo "::error::the CLI tarball is not reproducible"; exit 1; }
+      - name: SBOM (CycloneDX, npm sbom)
+        run: |
+          VERSION=$(node -p "require('./sidecar/package.json').version")
+          (cd "dist/openlex-$VERSION/sidecar" && npm sbom --sbom-format cyclonedx --omit dev --omit optional --package-lock-only) > "dist/openlex-$VERSION.cdx.json"
+          node -e "const s=require('./dist/openlex-$VERSION.cdx.json'); if(!s.components||!s.components.length){console.error('::error::SBOM has no components'); process.exit(1)} console.log('SBOM: '+s.components.length+' components')"
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: openlex-sbom
+          path: dist/openlex-*.cdx.json
+          if-no-files-found: error
 
   # The desktop app's screens: TypeScript build, the client tests (answers
   # load nothing remote, the page's Content-Security-Policy), then a layout check in
