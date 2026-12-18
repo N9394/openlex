@@ -75,7 +75,7 @@ export async function startStack(opts = {}) {
   await listen(model, MODEL_PORT)
 
   const env = { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(ENGINE_PORT), OPENLEX_KEY_OPENAI: 'sk-test-fake', OPENLEX_MONITORS: '0',
-    ...(process.env.E2E_VERBOSE ? { OPENLEX_SSE_TRACE: '1' } : {}),
+    ...((process.env.E2E_VERBOSE || opts.sseTrace) ? { OPENLEX_SSE_TRACE: '1' } : {}),
     LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:2', OLLAMA_HOST: 'http://127.0.0.1:3', LEXVAULT_KEEPALIVE: '1',
     OPENLEX_TRUSTED_ORIGINS: `http://127.0.0.1:${WEB_PORT}` }
   const out = execFileSync(process.execPath, ['-e', `
@@ -93,7 +93,15 @@ export async function startStack(opts = {}) {
     console.log(JSON.stringify({ a: a.id }))
   `], { cwd: path.join(ROOT, 'sidecar'), env })
   const ids = JSON.parse(String(out).trim().split('\n').pop())
-  const engine = spawn(process.execPath, ['src/server.js'], { cwd: path.join(ROOT, 'sidecar'), env, stdio: ['ignore', 'ignore', process.env.E2E_VERBOSE ? 'inherit' : 'ignore'] })
+  // Engine stderr is always read (never an unread pipe): the SSE trace of the
+  // engine hop lands there, and the Electron harness asserts frame integrity
+  // across hops. Verbose mode still prints it.
+  const engineLogs = []
+  const engine = spawn(process.execPath, ['src/server.js'], { cwd: path.join(ROOT, 'sidecar'), env, stdio: ['ignore', 'ignore', 'pipe'] })
+  engine.stderr.on('data', (d) => {
+    engineLogs.push(...String(d).split('\n').filter(Boolean))
+    if (process.env.E2E_VERBOSE) process.stderr.write(d)
+  })
   let up = false
   for (let i = 0; i < 300 && !up; i++) { try { up = (await fetch(`http://127.0.0.1:${ENGINE_PORT}/health`)).ok } catch { /* starting */ } if (!up) await new Promise((r) => setTimeout(r, 100)) }
   if (!up) throw new Error('the engine did not start')
@@ -169,7 +177,7 @@ export async function startStack(opts = {}) {
     await Promise.allSettled([closeSrv(model), closeSrv(web)])
     try { fs.rmSync(DATA, { recursive: true, force: true }) } catch { /* busy */ }
   }
-  return { DATA, ids, stop, seen, webHits, webFinished }
+  return { DATA, ids, stop, seen, webHits, webFinished, engineLogs }
 }
 
 /** Stand-in for the Electron preload: the engine through the proxy, matters, a few no-ops. */
