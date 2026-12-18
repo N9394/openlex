@@ -81,6 +81,8 @@ jobs:
           bash scripts/package-cli.sh
       - name: Check the tarball
         run: bash scripts/check-cli-tarball.sh
+      - name: Smoke-test the tarball runtime (PDF text layer, DOCX, EML)
+        run: bash scripts/smoke-cli-tarball.sh
       - name: Rebuild and compare (reproducible build)
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct); export SOURCE_DATE_EPOCH
