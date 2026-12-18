@@ -21,6 +21,7 @@ const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
+const { icsOneLine } = require('./csv_safe')
 
 const LIST_DIR = path.join(DATA_DIR, 'lists')
 const STATUSES = ['open', 'done', 'blocked', 'n/a']
@@ -210,7 +211,7 @@ function sources(matterId) {
 }
 
 // ── export ───────────────────────────────────────────────────────────────
-const icsText = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n').slice(0, 200)
+const icsText = (s) => icsOneLine(s).replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => `\\${c}`).slice(0, 200)
 
 function toICS(list) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
