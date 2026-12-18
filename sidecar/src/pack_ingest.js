@@ -336,31 +336,64 @@ function readSparseVectors(buf, count) {
 // Pure-JS read via hyparquet (no Python, no native deps). Supports the ZSTD
 // compression that build_pack.py uses for chunks.parquet.
 
-async function readParquetRows(parquetPath) {
+// hyparquet's AsyncBuffer over an fd: each slice() reads only the requested
+// byte range, so a multi-GB chunks.parquet never sits in memory whole.
+function fileAsyncBuffer(p) {
+  const fd = fs.openSync(p, 'r')
+  const { size } = fs.fstatSync(fd)
+  return {
+    byteLength: size,
+    slice: async (start, end) => {
+      const len = Math.max(0, Math.min(end ?? size, size) - start)
+      const buf = Buffer.allocUnsafe(len)
+      let off = 0
+      while (off < len) {
+        const n = fs.readSync(fd, buf, off, len - off, start + off)
+        if (!n) break
+        off += n
+      }
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + off)
+    },
+    close: () => fs.closeSync(fd),
+  }
+}
+
+// One row group at a time: hyparquet reads only the pages a group needs, so
+// a multi-GB chunks.parquet never lands in memory whole. The count gate runs
+// before the first yield, so a mismatch aborts before any Qdrant upsert.
+async function* parquetRowGroups(parquetPath, expected) {
   // hyparquet ships ESM; load via dynamic import so this CommonJS module
   // can stay CommonJS (rest of supervisor + main expects require()).
-  const { parquetReadObjects } = await import('hyparquet')
+  const { parquetMetadataAsync, parquetReadObjects } = await import('hyparquet')
   const { compressors } = await import('hyparquet-compressors')
-  const buf = fs.readFileSync(parquetPath)
-  // hyparquet expects an AsyncBuffer-shaped object: { byteLength, slice(start, end) }
-  const file = {
-    byteLength: buf.byteLength,
-    slice: async (start, end) => buf.subarray(start, end ?? buf.byteLength).buffer.slice(
-      buf.subarray(start, end ?? buf.byteLength).byteOffset,
-      buf.subarray(start, end ?? buf.byteLength).byteOffset + buf.subarray(start, end ?? buf.byteLength).byteLength
-    ),
+  const file = fileAsyncBuffer(parquetPath)
+  try {
+    const metadata = await parquetMetadataAsync(file)
+    if (expected !== undefined && Number(metadata.num_rows) !== expected) {
+      throw new Error(`parquet rows ${metadata.num_rows} != manifest count ${expected}`)
+    }
+    let start = 0
+    for (const group of metadata.row_groups) {
+      const count = Number(group.num_rows)
+      if (count > 0) {
+        const rows = await parquetReadObjects({ file, metadata, compressors, rowStart: start, rowEnd: start + count })
+        // hyparquet returns int64 columns as BigInt. JSON.stringify cannot
+        // serialize BigInt, so an int64 chunk_id would crash the first Qdrant
+        // upsert — after ensureCollection() has already run. Normalise it to
+        // its decimal string at the read boundary: toQdrantId and the payload
+        // then see exactly what a string-id pack produces (safe integers →
+        // numeric point ids, anything else → md5-UUID fallback, payload
+        // keeps the decimal text).
+        for (const row of rows) {
+          if (typeof row.chunk_id === 'bigint') row.chunk_id = row.chunk_id.toString()
+        }
+        yield rows
+      }
+      start += count
+    }
+  } finally {
+    file.close()
   }
-  const rows = await parquetReadObjects({ file, compressors })
-  // hyparquet returns int64 columns as BigInt. JSON.stringify cannot serialize
-  // BigInt, so an int64 chunk_id would crash the first Qdrant upsert — after
-  // ensureCollection() has already run. Normalise chunk_id to its decimal
-  // string here, at the read boundary: toQdrantId and the payload then see
-  // exactly what a string-id pack produces (safe integers → numeric point
-  // ids, anything else → md5-UUID fallback, payload keeps the decimal text).
-  for (const row of rows) {
-    if (typeof row.chunk_id === 'bigint') row.chunk_id = row.chunk_id.toString()
-  }
-  return rows
 }
 
 // ── Main ingest ────────────────────────────────────────────────────────────
@@ -419,10 +452,8 @@ async function ingestPack(packPath, opts = {}) {
     } finally { fs.closeSync(fd) }
   }
 
-  const rows = await readParquetRows(path.join(workDir, 'chunks.parquet'))
-  if (rows.length !== expected) {
-    throw new Error(`parquet rows ${rows.length} != manifest count ${expected}`)
-  }
+  const parquetPath = path.join(workDir, 'chunks.parquet')
+  let rowIndex = 0
 
   // Smaller batches + per-batch yield. Two goals:
   //   1. Cap transient JS heap (Float32Array per chunk × 64 = ~256KB hot).
@@ -435,77 +466,82 @@ async function ingestPack(packPath, opts = {}) {
   const sleep = ms => new Promise(r => setTimeout(r, ms))
   let inserted = 0
   try {
-    for (let i = 0; i < expected; i += BATCH) {
-      const end = Math.min(i + BATCH, expected)
-      const n = end - i
+    for await (const rows of parquetRowGroups(parquetPath, expected)) {
+      for (let g = 0; g < rows.length; g += BATCH) {
+        const i = rowIndex + g
+        const n = Math.min(BATCH, rows.length - g)
+        const end = i + n
 
-      // Read this batch's dense slice (n × 128 bytes)
-      const denseSlice = Buffer.alloc(n * BINARY_BYTES)
-      fs.readSync(denseFd, denseSlice, 0, denseSlice.length, i * BINARY_BYTES)
+        // Read this batch's dense slice (n × 128 bytes)
+        const denseSlice = Buffer.alloc(n * BINARY_BYTES)
+        fs.readSync(denseFd, denseSlice, 0, denseSlice.length, i * BINARY_BYTES)
 
-      // Read this batch's sparse slice using the pre-scanned offset table
-      const sparseStart = sparseOffsets[i]
-      const sparseEnd = sparseOffsets[end]
-      const sparseLen = sparseEnd - sparseStart
-      const sparseSlice = Buffer.alloc(sparseLen)
-      if (sparseLen > 0) {
-        fs.readSync(sparseFd, sparseSlice, 0, sparseLen, sparseStart)
-      }
+        // Read this batch's sparse slice using the pre-scanned offset table
+        const sparseStart = sparseOffsets[i]
+        const sparseEnd = sparseOffsets[end]
+        const sparseLen = sparseEnd - sparseStart
+        const sparseSlice = Buffer.alloc(sparseLen)
+        if (sparseLen > 0) {
+          fs.readSync(sparseFd, sparseSlice, 0, sparseLen, sparseStart)
+        }
 
-      const points = new Array(n)
-      let sparseCursor = 0
-      for (let j = 0; j < n; j++) {
-        const row = rows[i + j]
-        const vec = new Float32Array(VECTOR_DIM)
-        for (let b = 0; b < BINARY_BYTES; b++) {
-          const byte = denseSlice[j * BINARY_BYTES + b]
-          for (let bit = 0; bit < 8; bit++) {
-            vec[b * 8 + bit] = ((byte >> (7 - bit)) & 1) ? 1.0 : -1.0
+        const points = new Array(n)
+        let sparseCursor = 0
+        for (let j = 0; j < n; j++) {
+          const row = rows[g + j]
+          const vec = new Float32Array(VECTOR_DIM)
+          for (let b = 0; b < BINARY_BYTES; b++) {
+            const byte = denseSlice[j * BINARY_BYTES + b]
+            for (let bit = 0; bit < 8; bit++) {
+              vec[b * 8 + bit] = ((byte >> (7 - bit)) & 1) ? 1.0 : -1.0
+            }
           }
+          const sparseN = sparseSlice.readUInt32LE(sparseCursor); sparseCursor += 4
+          const indices = new Array(sparseN)
+          const values = new Array(sparseN)
+          for (let k = 0; k < sparseN; k++) {
+            indices[k] = sparseSlice.readUInt32LE(sparseCursor); sparseCursor += 4
+            values[k] = sparseSlice.readFloatLE(sparseCursor); sparseCursor += 4
+          }
+          points[j] = {
+            id: toQdrantId(row.chunk_id),
+            vector: { dense: Array.from(vec), sparse: { indices, values } },
+            payload: {
+              chunk_id: row.chunk_id,
+              content: row.content,
+              source_name: row.source_name,
+              source_type: row.source_type,
+              jurisdiction: row.jurisdiction,
+              pack_version: manifest.pack_version,
+            },
+          }
+          rows[g + j] = null // drop row reference so GC can reclaim content string
         }
-        const sparseN = sparseSlice.readUInt32LE(sparseCursor); sparseCursor += 4
-        const indices = new Array(sparseN)
-        const values = new Array(sparseN)
-        for (let k = 0; k < sparseN; k++) {
-          indices[k] = sparseSlice.readUInt32LE(sparseCursor); sparseCursor += 4
-          values[k] = sparseSlice.readFloatLE(sparseCursor); sparseCursor += 4
+
+        await qdrant('PUT', `/collections/${COLLECTION}/points?wait=false`, { points })
+        inserted += n
+
+        // Yield 25ms after EVERY batch (not every 10th). Two effects: (a) the
+        // event loop runs so the renderer + heartbeat pings stay responsive,
+        // (b) Qdrant gets a brief breather between writes so the optimizer can
+        // flush segments to disk without queuing up multi-GB of dirty pages.
+        // Adds ~30s to a 1.3M-chunk ingest, removes the 100% disk pin entirely.
+        await sleep(25)
+
+        if (inserted % (BATCH * 20) === 0 || inserted === expected) {
+          console.log(`[pack_ingest]   upserted ${inserted}/${expected}`)
+          opts.emit?.({
+            kind: 'pack-ingest-progress',
+            code: manifest.jurisdiction,
+            version: manifest.pack_version,
+            inserted,
+            total: expected,
+          })
         }
-        points[j] = {
-          id: toQdrantId(row.chunk_id),
-          vector: { dense: Array.from(vec), sparse: { indices, values } },
-          payload: {
-            chunk_id: row.chunk_id,
-            content: row.content,
-            source_name: row.source_name,
-            source_type: row.source_type,
-            jurisdiction: row.jurisdiction,
-            pack_version: manifest.pack_version,
-          },
-        }
-        rows[i + j] = null // drop row reference so GC can reclaim content string
       }
-
-      await qdrant('PUT', `/collections/${COLLECTION}/points?wait=false`, { points })
-      inserted += n
-
-      // Yield 25ms after EVERY batch (not every 10th). Two effects: (a) the
-      // event loop runs so the renderer + heartbeat pings stay responsive,
-      // (b) Qdrant gets a brief breather between writes so the optimizer can
-      // flush segments to disk without queuing up multi-GB of dirty pages.
-      // Adds ~30s to a 1.3M-chunk ingest, removes the 100% disk pin entirely.
-      await sleep(25)
-
-      if (inserted % (BATCH * 20) === 0 || inserted === expected) {
-        console.log(`[pack_ingest]   upserted ${inserted}/${expected}`)
-        opts.emit?.({
-          kind: 'pack-ingest-progress',
-          code: manifest.jurisdiction,
-          version: manifest.pack_version,
-          inserted,
-          total: expected,
-        })
-      }
+      rowIndex += rows.length
     }
+    if (rowIndex !== expected) throw new Error(`parquet rows ${rowIndex} != manifest count ${expected}`)
   } finally {
     fs.closeSync(denseFd)
     fs.closeSync(sparseFd)
@@ -583,6 +619,8 @@ module.exports = {
   dropStaleVersions,
   // Exported for tests / audit of the trust-root contract.
   resolvePackSigningPublicKey,
+  parquetRowGroups,
+  fileAsyncBuffer,
   loadPinnedPublicKey,
   PINNED_PACK_SIGNING_PUBLIC_KEY_PEM,
 }
