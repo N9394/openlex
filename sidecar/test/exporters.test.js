@@ -22,6 +22,14 @@ for (const fmt of ['csv', 'xml', 'json', 'md', 'dat', 'ics']) {
   ok(!!out && out.ext === fmt, `${fmt} export produced (content ${typeof out.content})`)
 }
 
+// XML obligation section must be escaped (defense/consistency).
+{
+  const m = { matter: 'M', generatedAt: '2026-01-01T00:00:00Z', docId: 'd1', clauses: [], inventory: [], deadlines: [], obligations: [{ section: '1&<">2', subject: 'Acme', type: 'duty', clause: 'x' }] }
+  const xml = exportFile(m, 'xml').content
+  ok(xml.includes('<section>1&amp;&lt;&quot;&gt;2</section>'), 'xml obligation section is escaped')
+  ok(!xml.includes('<section>1&<">2</section>'), 'xml obligation section raw chars absent')
+}
+
 // PDF: buffer + magic + trailer + non-trivial size
 const pdf = exportFile(model, 'pdf')
 ok(Buffer.isBuffer(pdf && pdf.content), 'pdf content is a Buffer')
