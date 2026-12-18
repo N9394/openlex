@@ -456,7 +456,7 @@ async function createWindow() {
   mainWindow.webContents.on('dom-ready', () => console.log('[renderer] dom-ready'))
   mainWindow.webContents.on('did-stop-loading', () => console.log('[renderer] did-stop-loading'))
   mainWindow.webContents.on('preload-error', (_e, preloadPath, error) => console.error(`[renderer] preload-error ${preloadPath}: ${error?.message || error}`))
-  app.on('child-process-gone', (_e, details) => console.error('[renderer] child-process-gone:', details))
+  app.on('child-process-gone', (_e, details) => console.error('[child] child-process-gone:', details))
 
   // The load is the App's first real step; log its target and its outcome.
   // A rejection here used to surface only as an unhandled rejection on close.
