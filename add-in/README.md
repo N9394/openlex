@@ -2,7 +2,7 @@
 
 Office.js Word add-in: task pane (Chat / Document / Suggestions / Settings)
 + ribbon tab ("OpenLex Chat", "Analyze Document"). Thin UI — all agent work
-happens in the sidecar at `http://127.0.0.1:18001`.
+happens in the local sidecar (same origin the add-in is served from).
 
 ## Layout
 

@@ -16,7 +16,9 @@
         await context.sync()
         return context.document.body.text
       })
-      const res = await fetch('http://127.0.0.1:18001/api/document/analyze', {
+      // Same origin as the page (the sidecar serves the add-in). Relative URL
+      // follows whatever host/port serves this page, so no hardcoded port.
+      const res = await fetch('/api/document/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: body.slice(0, 200000) }),

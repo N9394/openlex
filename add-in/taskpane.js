@@ -17,8 +17,12 @@
   'use strict'
 
   const P = window.OpenLexPane
-  // Same origin as the page itself (the engine serves the add-in).
-  const SIDECAR = window.location.origin || 'http://127.0.0.1:18001'
+  // Same origin as the page (the engine serves the add-in). Falls back to a
+  // relative base (empty string) when the origin is unavailable, never to a
+  // hardcoded host/port, so the request follows the serving origin.
+  const SIDECAR = (window.location.origin && window.location.origin !== 'null')
+    ? window.location.origin
+    : ''
   let sidecarOk = false
   let lang = 'auto'
   let features = {} // openlex.json → features (firm switches)
