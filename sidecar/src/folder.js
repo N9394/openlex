@@ -47,13 +47,14 @@ const TEXT_EXT = new Set(['.txt', '.md', '.csv', '.tsv', '.json', '.xml', '.html
 const SKIP_DIRS = new Set(['node_modules', '__pycache__', '$RECYCLE.BIN', 'System Volume Information'])
 
 /** macOS and Windows compare file names without case. */
-const caseInsensitive = () => (process.env.OPENLEX_CASE_SENSITIVE === '1' ? false : process.platform === 'darwin' || process.platform === 'win32')
-const norm = (p) => (caseInsensitive() ? p.toLowerCase() : p)
-function within(p, root) {
-  const a = norm(p)
-  const r = norm(root)
+const caseInsensitive = (platform = process.platform) => (process.env.OPENLEX_CASE_SENSITIVE === '1' ? false : platform === 'darwin' || platform === 'win32')
+const norm = (p, platform) => (caseInsensitive(platform) ? p.toLowerCase() : p)
+function within(p, root, platform = process.platform) {
+  const a = norm(p, platform)
+  const r = norm(root, platform)
   if (a === r) return true
-  return a.startsWith(r.endsWith(path.sep) ? r : r + path.sep)
+  const sep = platform === 'win32' ? '\\' : path.sep
+  return a.startsWith(r.endsWith(sep) ? r : r + sep)
 }
 
 const home = () => os.homedir()
@@ -91,13 +92,13 @@ function dataDir() { try { return require('./config').DATA_DIR } catch { return 
 function wsBase() { return require('./workspace').base() }
 
 /** Folders of the operating system: never a working folder, never touched below one. */
-function systemDirs() {
-  if (process.platform === 'win32') {
+function systemDirs(platform = process.platform) {
+  if (platform === 'win32') {
     const sys = process.env.SystemRoot || 'C:\\Windows'
-    return [sys, process.env.ProgramFiles || 'C:\\Program Files', process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', process.env.ProgramData || 'C:\\ProgramData', path.join(home(), 'AppData')]
+    return [sys, process.env.ProgramFiles || 'C:\\Program Files', process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', process.env.ProgramData || 'C:\\ProgramData', path.win32.join(home(), 'AppData')]
   }
   const common = ['/bin', '/sbin', '/usr', '/etc', '/dev', '/opt', '/boot', '/proc', '/sys', '/lib', '/lib64', '/root', '/snap']
-  if (process.platform === 'darwin') return [...common, '/System', '/Library', '/private', '/var', '/cores', '/Applications', path.join(home(), 'Library')]
+  if (platform === 'darwin') return [...common, '/System', '/Library', '/private', '/var', '/cores', '/Applications', path.join(home(), 'Library')]
   return [...common, '/var', '/run', '/srv']
 }
 
@@ -339,5 +340,5 @@ function rename(from, to) {
 
 module.exports = {
   check, run, current, locate, tryLocate, read, list, search, documents, write, remove, rename, tilde, within, expandHome, realOf,
-  FolderError, LIST_MAX, VISIT_MAX, DOC_EXT,
+  FolderError, LIST_MAX, VISIT_MAX, DOC_EXT, systemDirs,
 }

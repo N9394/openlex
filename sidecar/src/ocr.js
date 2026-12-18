@@ -119,12 +119,15 @@ function which(bin) {
   return null
 }
 
+function backendName(platform = process.platform, env = process.env, has = which) {
+  if (env.OPENLEX_OCR === '0') return null
+  if (platform === 'darwin') return 'vision'
+  if (platform === 'win32') return 'windows'
+  return has('tesseract') && has('pdftoppm') ? 'tesseract' : null
+}
+
 function backend() {
-  if (process.env.OPENLEX_OCR === '0') return null
-  if (process.platform === 'darwin') return 'vision'
-  if (process.platform === 'win32') return 'windows'
-  if (which('tesseract') && which('pdftoppm')) return 'tesseract'
-  return null
+  return backendName()
 }
 
 const TESS = { 'de-DE': 'deu', 'en-US': 'eng', 'fr-FR': 'fra', 'it-IT': 'ita', 'es-ES': 'spa', 'pt-BR': 'por', 'cs-CZ': 'ces', 'sk-SK': 'slk', 'pl-PL': 'pol', 'ro-RO': 'ron', 'nl-NL': 'nld' }
@@ -210,4 +213,4 @@ async function ocrPdf(input, pages) {
   return Object.fromEntries(pages.map((n) => [n, cache[n] || '']))
 }
 
-module.exports = { ocrPdf, backend, latinize, CACHE_DIR, LANGS }
+module.exports = { ocrPdf, backend, backendName, latinize, CACHE_DIR, LANGS }
