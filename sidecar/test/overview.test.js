@@ -108,7 +108,9 @@ test.before(async () => {
   const g = grid.create({ matterId: m.id, title: 'Supply grid', columns: [{ label: 'Liability cap', prompt: 'Is liability capped?' }], documents: [path.join(DATA, 'supply.docx')] })
   grid.setCell(g.id, { document: 'supply.docx', column: g.columns[0].id, value: 'No cap' })
   matters.bindDoc(m.id, 'word-1', 'Supply.docx')
-  new (require('../src/memory').DocMemory)('word-1').addFact('Client', 'wants a liability cap of EUR 1m', '9')
+  const mem = new (require('../src/memory').DocMemory)('word-1')
+  mem.addFact('Client', 'wants a liability cap of EUR 1m', '9')
+  global.__overviewMem = mem
   new (require('../src/session').Session)('word-1').append('What does § 4 say about renewal?', 'It renews automatically for one year.')
   ws.writeFile(`${folder}/notes.md`, '# Notes\n\n- Call the client about the cap\n- Partner in charge: Dr. Berg\n')
   ws.writeFile(`${folder}/web/2026-10-26 MRG/provenance.json`, JSON.stringify({ url: 'https://www.ris.bka.gv.at/mrg', finalUrl: 'https://www.ris.bka.gv.at/mrg', title: 'MRG § 30', fetchedAt: '2026-10-26T08:00:00.000Z' }))
@@ -118,8 +120,11 @@ test.before(async () => {
   policy.audit({ provider: 'openai', model: 'gpt-test', matter: 'm_other', call: 'chat', decision: 'allowed' })
 })
 test.after(async () => {
-  fake.close(); engine?.close(); require('../src/analysis').setLawSources({})
+  fake.close()
+  if (engine?.close) await new Promise((r) => engine.close(r))
+  try { global.__overviewMem?.close() } catch {}
   try { require('../src/memory').closeAll() } catch {}
+  require('../src/analysis').setLawSources({})
   for (let i = 0; i < 5; i++) {
     try { fs.rmSync(DATA, { recursive: true, force: true }); break } catch (err) {
       if (i === 4) throw err
