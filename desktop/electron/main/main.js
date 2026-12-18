@@ -433,18 +433,12 @@ async function createWindow() {
   const appUrl = DEV_FRONTEND || require('url').pathToFileURL(indexPath).href
   require('./web-guard').install(mainWindow, { shell, appUrl: () => appUrl })
 
-  if (DEV_FRONTEND) {
-    await mainWindow.loadURL(DEV_FRONTEND + (backendUrl ? `?${require('./legacy').windowSearch(backendUrl)}` : ''))
-  } else {
-    await mainWindow.loadFile(indexPath, backendUrl ? { search: require('./legacy').windowSearch(backendUrl) } : {})
-  }
-
-  if (process.env.LEXVAULT_DEVTOOLS) mainWindow.webContents.openDevTools({ mode: 'right' })
-
-  // Surface any renderer load failure / runtime error in the main-process log
-  // (also tail-able from supervisor.getBackendErrTail in the failure dialog).
-  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
-    console.error(`[renderer] did-fail-load code=${code} url=${url}: ${desc}`)
+  // Attach the diagnostics BEFORE the first load: a listener registered after
+  // `await loadURL(...)` never sees the failure it is meant to report (the
+  // promise only rejects later, and on a hang it never settles until close).
+  mainWindow.webContents.on('did-finish-load', () => console.log('[renderer] did-finish-load'))
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    console.error(`[renderer] did-fail-load code=${code} main=${isMainFrame} url=${url}: ${desc}`)
   })
   mainWindow.webContents.on('console-message', (e, level, message, line, source) => {
     // Electron 35+ passes one event object (level is a word); older ones positional args.
@@ -455,6 +449,27 @@ async function createWindow() {
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
     console.error('[renderer] render-process-gone:', details)
   })
+
+  // The load is the App's first real step; log its target and its outcome.
+  // A rejection here used to surface only as an unhandled rejection on close.
+  if (DEV_FRONTEND) {
+    const target = DEV_FRONTEND + (backendUrl ? `?${require('./legacy').windowSearch(backendUrl)}` : '')
+    console.log(`[renderer] loading ${target}`)
+    try {
+      await mainWindow.loadURL(target)
+    } catch (e) {
+      console.error(`[renderer] loadURL rejected: ${e?.message || e}`)
+    }
+  } else {
+    console.log(`[renderer] loading ${indexPath}`)
+    try {
+      await mainWindow.loadFile(indexPath, backendUrl ? { search: require('./legacy').windowSearch(backendUrl) } : {})
+    } catch (e) {
+      console.error(`[renderer] loadFile rejected: ${e?.message || e}`)
+    }
+  }
+
+  if (process.env.LEXVAULT_DEVTOOLS) mainWindow.webContents.openDevTools({ mode: 'right' })
 }
 
 // --- IPC bridge for the renderer --------------------------------------------

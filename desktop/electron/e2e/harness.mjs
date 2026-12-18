@@ -17,6 +17,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test as base, expect, _electron as electron } from '@playwright/test'
 import { startStack, ENGINE_PORT, WEB_PORT } from '../../client/e2e/stack.mjs'
+import { stage } from './stage.mjs'
 
 export { expect }
 
@@ -92,6 +93,12 @@ export const test = base.extend({
     else env.APPDATA = path.join(userDataRoot, 'AppData', 'Roaming')
 
     console.log('[harness] launching Electron')
+    // The window loads the static server: prove both ports answer before
+    // Electron starts, so a runner where one is unreachable says so here
+    // instead of surfacing as ERR_FAILED only when the window is closed.
+    for (const [name, url] of [['preflight web', web], ['preflight engine', engine]]) {
+      await stage(name, fetch(url).then((r) => `HTTP ${r.status}`), 10_000)
+    }
     const app = await electron.launch({
       // Direct connections only: a runner's system proxy would otherwise
       // intercept the App's requests to its own 127.0.0.1 backend (the load
@@ -105,6 +112,10 @@ export const test = base.extend({
     console.log('[harness] Electron launched')
     const page = await app.firstWindow()
     console.log('[harness] first window:', page.url())
+    page.on('requestfailed', (r) => console.log(`[harness] request failed: ${r.url()} ${r.failure()?.errorText || ''}`))
+    page.on('response', (r) => { if (r.status() >= 400) console.log(`[harness] response ${r.status()}: ${r.url()}`) })
+    page.on('pageerror', (e) => console.log(`[harness] page error: ${e.message}`))
+    page.on('console', (m) => { if (m.type() === 'error') console.log(`[harness] console error: ${m.text()}`) })
     if (process.env.CI || process.env.E2E_VERBOSE) {
       app.process().stderr?.on('data', (d) => process.stderr.write(`[electron] ${d}`))
     }
@@ -114,17 +125,20 @@ export const test = base.extend({
       page.on('console', (m) => console.log(`[renderer:${m.type()}] ${m.text()}`))
       page.on('pageerror', (e) => console.log(`[renderer:error] ${e.message}`))
     }
-    // Bounded: a stage that hangs on a runner must be named, not swallow the
-    // whole 120 s test timeout.
-    const bounded = async (name, p, ms = 30000) => {
-      const r = await Promise.race([p, new Promise((resolve) => setTimeout(() => resolve(`hung > ${ms} ms`), ms).unref())])
-      console.log(`[harness] ${name}: ${r === 'hung' || String(r).startsWith('hung') ? r : 'ok'}`)
-      return r
-    }
     // A trace is kept on failure when the runner supports it; a hanging
     // tracing.start (seen on CI) must not hold the journey.
-    await bounded('page load', page.waitForLoadState('domcontentloaded').then(() => 'ok', (e) => e.message), 60000)
-    const trace = await bounded('tracing.start', app.context().tracing.start({ screenshots: true, snapshots: true }).then(() => 'ok'), 10000)
+    const load = await stage('page load', page.waitForLoadState('domcontentloaded', { timeout: 60_000 }).then(() => page.url()), 60_000)
+    if (load !== 'ok') {
+      // Capture the state while the window is still open: on timeout the
+      // teardown screenshot below fails with "target closed".
+      await page.screenshot({ path: testInfo.outputPath('load-failure.png') })
+        .then(() => console.log('[harness] load-failure.png written'))
+        .catch((e) => console.log('[harness] screenshot failed:', e.message.split('\n')[0]))
+      const html = await Promise.race([page.content(), new Promise((r) => setTimeout(() => r(''), 5000))])
+      fs.writeFileSync(testInfo.outputPath('load-failure.html'), html || '')
+      console.log('[harness] load-failure.html written, final url:', page.url())
+    }
+    const trace = await stage('tracing.start', app.context().tracing.start({ screenshots: true, snapshots: true }), 10_000)
     const tracing = trace === 'ok'
 
     await use({ app, page })
