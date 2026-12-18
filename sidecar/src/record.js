@@ -32,6 +32,7 @@ const path = require('path')
 const chain = require('./chain')
 const { DATA_DIR } = require('./config')
 const { serviceName, explainTool, duration, LAW_SOURCES } = require('./explain')
+const { safeErrMessage } = require('./providers/common')
 
 const AUDIT_PATH = () => require('./policy').AUDIT_PATH
 const ACTIVITY_DIR = () => require('./activity').DIR
@@ -494,7 +495,7 @@ function chainFiles() {
 /** Seal what was written before the chain existed (once) — at startup. */
 function sealAll() {
   for (const { file } of chainFiles()) {
-    try { chain.seal(file) } catch (err) { console.warn('[record] seal failed:', path.basename(file), err.message) }
+    try { chain.seal(file) } catch (err) { console.warn('[record] seal failed:', path.basename(file), safeErrMessage(err)) }
   }
 }
 
@@ -540,7 +541,7 @@ function applyRetention(now = new Date()) {
     try {
       const removed = chain.prune(file, cut.toISOString(), now)
       if (removed) out.push({ name, removed })
-    } catch (err) { out.push({ name, error: err.message }) }
+    } catch (err) { out.push({ name, error: safeErrMessage(err) }) }
   }
   return out
 }
@@ -687,7 +688,7 @@ async function handle(method, p, params, body = {}) {
     }
     return { status: 404, json: { error: 'not found' } }
   } catch (err) {
-    return { status: 400, json: { error: err.message } }
+    return { status: 400, json: { error: safeErrMessage(err) } }
   }
 }
 
