@@ -160,6 +160,17 @@ function fillDeep(v, vars) {
   return v
 }
 
+/** Label-only form of an adapter failure for the skipped/audit sinks: a validated HTTP status / short-token code / token name, never err.message — adapter messages can carry raw upstream output (mcp canned output, a JSON-parse excerpt), absolute paths, or filled URLs into model-facing tool text and the audit record (item122; bounds mirror turndump.js safeErrCode). */
+const errLabel = (err) => {
+  try {
+    if (err && Number.isFinite(err.status) && err.status >= 100 && err.status <= 599) return `HTTP ${Math.trunc(err.status)}`
+    for (const v of [err && err.code, err && err.name]) {
+      if (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(v.trim())) return v.trim()
+    }
+  } catch { /* odd throws fall through to the constant */ }
+  return 'Error'
+}
+
 // ── adapters ─────────────────────────────────────────────────────────────
 const adapters = {
   async http(name, s, vars) {
@@ -174,14 +185,18 @@ const adapters = {
     const init = { method: s.body ? 'POST' : 'GET', headers, signal: AbortSignal.timeout(TIMEOUT_MS) }
     if (s.body) { init.body = JSON.stringify(fillDeep(s.body, vars)); headers['Content-Type'] = 'application/json' }
     const res = await guard.safeFetch(url, init, { check: !isLocal(name, s) }) // every redirect hop re-checked
-    if (!res.ok) throw new Error(`${hostOf(s)} → HTTP ${res.status}`)
+    if (!res.ok) { const e = new Error(`${hostOf(s)} → HTTP ${res.status}`); e.status = res.status; throw e }
     return mapItems(await res.json(), s, name)
   },
   async mcp(name, s, vars) {
     const client = require('./mcp/client')
     const r = await client.callTool(s.tool, fillDeep(s.args || { query: '{query}' }, vars))
     const out = String(r.output || '')
-    if (/^(BLOCKED|MCP (TOOL )?ERROR)/.test(out)) throw new Error(out.slice(0, 200))
+    if (/^(BLOCKED|MCP (TOOL )?ERROR)/.test(out)) {
+      const e = new Error('mcp tool failed')
+      e.code = /^BLOCKED/.test(out) ? 'BLOCKED' : 'MCP_ERROR'
+      throw e
+    }
     try { return mapItems(JSON.parse(out), s, name) } catch { /* plain text */ }
     return out.trim() ? [{ source: name, kind: s.kind || 'other', id: `${name}-0`, title: s.title || name, text: out.slice(0, MAX_TEXT * 2), citation: null, url: null, date: null, jurisdiction: null }] : []
   },
@@ -189,7 +204,7 @@ const adapters = {
     const lib = require('./library')
     const dir = path.resolve(expandHome(s.path))
     if (!lib.status().folders.some((f) => path.resolve(f.path) === dir)) {
-      if (!fs.existsSync(dir)) throw new Error(`folder not found: ${dir}`)
+      if (!fs.existsSync(dir)) { const e = new Error('folder not found'); e.code = 'FOLDER_NOT_FOUND'; throw e }
       await lib.addFolder(dir, '')
     }
     const hits = await lib.search(vars.query, { limit: vars.limit * 3 })
@@ -234,8 +249,16 @@ async function search({ query, sources: only, kind, jurisdiction, lang, limit = 
       policy.audit({ provider: `source:${name}`, model: s.type, matter, call: 'source', decision: 'allowed', ok: true, ms: Date.now() - t0, results: items.length })
       return items
     } catch (err) {
-      policy.audit({ provider: `source:${name}`, model: s.type, matter, call: 'source', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
-      skipped.push({ source: name, reason: String(err.message).slice(0, 200) })
+      // Adapter messages can embed raw upstream text (mcp canned output, a
+      // JSON-parse body excerpt), absolute paths, or filled URLs — so the
+      // sinks (skipped → model-facing tool output; audit record) never carry
+      // err.message. The one curated exception is reconstructed from
+      // validated fields: an http status failure keeps `${host} → HTTP n`.
+      const label = s.type === 'http' && err && Number.isFinite(err.status) && err.status >= 100 && err.status <= 599
+        ? `${hostOf(s)} → HTTP ${Math.trunc(err.status)}`
+        : `${name} failed (${errLabel(err)})`
+      policy.audit({ provider: `source:${name}`, model: s.type, matter, call: 'source', decision: 'allowed', ok: false, ms: Date.now() - t0, error: label })
+      skipped.push({ source: name, reason: label })
       return []
     }
   }))
