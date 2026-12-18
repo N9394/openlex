@@ -25,6 +25,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -42,8 +43,8 @@ function load() {
   try { return JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch { return { monitors: [] } }
 }
 function store(db) {
-  fs.mkdirSync(path.dirname(STORE), { recursive: true })
-  fs.writeFileSync(STORE + '.tmp', JSON.stringify(db, null, 1))
+  pf.mkdirSync(path.dirname(STORE))
+  pf.writeFileSync(STORE + '.tmp', JSON.stringify(db, null, 1))
   fs.renameSync(STORE + '.tmp', STORE)
 }
 const publicView = ({ seen, pageHash, pageText, ...m }) => ({ ...m, seenCount: (seen || []).length })
@@ -215,8 +216,7 @@ async function summarize(items) {
 // ── check ────────────────────────────────────────────────────────────────
 function appendAlerts(alerts) {
   if (!alerts.length) return
-  fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
-  fs.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
+  pf.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
 }
 
 /** Check one monitor now. Returns { alerts, checked, error? }. */
@@ -286,8 +286,7 @@ function alerts({ matterId, unread = false, limit = 100 } = {}) {
 function markRead(ids) {
   const want = new Set(ids === 'all' ? readAlerts().map((a) => a.id) : ids || [])
   const all = readAlerts().map((a) => (want.has(a.id) ? { ...a, read: true } : a))
-  fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
-  fs.writeFileSync(ALERTS, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
+  pf.writeFileSync(ALERTS, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
   return all.filter((a) => !a.read).length
 }
 

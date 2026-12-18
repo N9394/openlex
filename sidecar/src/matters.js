@@ -17,6 +17,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -36,7 +37,7 @@ function read() {
 }
 
 function write(d) {
-  fs.mkdirSync(path.dirname(MATTERS_PATH), { recursive: true })
+  pf.mkdirSync(path.dirname(MATTERS_PATH))
   const tmp = `${MATTERS_PATH}.${process.pid}.${Date.now()}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(d, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, MATTERS_PATH)

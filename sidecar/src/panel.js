@@ -39,6 +39,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -477,7 +478,7 @@ function checkSummary(raw, result, evidence = []) {
 
 function save(result) {
   try {
-    fs.mkdirSync(DIR, { recursive: true })
+    pf.mkdirSync(DIR)
     fs.writeFileSync(path.join(DIR, `${result.id}.json`), JSON.stringify(result), { mode: 0o600 })
   } catch (err) { console.warn('[panel] not stored:', err.message) }
 }

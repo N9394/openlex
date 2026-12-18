@@ -15,6 +15,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR, QDRANT_BASE } = require('./config')
@@ -47,7 +48,7 @@ function readState() {
 }
 
 function writeState(s) {
-  fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true })
+  pf.mkdirSync(path.dirname(STATE_PATH))
   const tmp = `${STATE_PATH}.${process.pid}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(s, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, STATE_PATH)

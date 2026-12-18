@@ -28,7 +28,7 @@ const SRC = path.join(__dirname, '..', 'src')
 const DRIVER = path.join(__dirname, 'fixtures', 'file_modes_driver.js')
 const skipPosix = process.platform === 'win32' ? 'POSIX file modes only (Windows: user-profile ACLs)' : false
 
-const STORE_DIRS = ['attachments', 'sessions', 'memory', 'drafts', 'batches', 'investigations', 'diligence', 'analyses', 'lists', 'plans']
+const STORE_DIRS = ['attachments', 'sessions', 'memory', 'drafts', 'batches', 'investigations', 'diligence', 'analyses', 'lists', 'plans', 'chain', 'grids']
 // file-name patterns per sensitive class; every class must be exercised (>=1 file)
 const FILE_CLASSES = [
   ['providers.json', /^providers\.json$/],
@@ -44,6 +44,10 @@ const FILE_CLASSES = [
   ['analyses/*.json', /^analyses\/[^/]+\.json$/],
   ['lists/*.json', /^lists\/[^/]+\.json$/],
   ['plans/*.json', /^plans\/[^/]+\.json$/],
+  ['monitors.json', /^monitors\.json$/],
+  ['monitor-alerts.jsonl', /^monitor-alerts\.jsonl$/],
+  ['chain/*.jsonl', /^chain\/[^/]+\.jsonl$/],
+  ['grids/*.json', /^grids\/[^/]+\.json$/],
 ]
 
 function statTree(dir, base, out) {

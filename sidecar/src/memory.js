@@ -9,6 +9,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 
 let sqlite = null
@@ -16,7 +17,7 @@ try { sqlite = require('better-sqlite3') } catch { /* fall back to JSON */ }
 
 // <data dir>/memory (~/.lexvault/memory unless LEXVAULT_DATA_DIR says otherwise).
 const DATA_DIR = path.join(require('./config').DATA_DIR, 'memory')
-fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
+pf.mkdirSync(DATA_DIR)
 
 const safeId = (docId) => String(docId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')
 
@@ -104,7 +105,7 @@ class DocMemory {
   }
 
   _persistJson() {
-    fs.writeFileSync(this.sql.file, JSON.stringify(this.sql.state, null, 2), { mode: 0o600 })
+    pf.writeFileSync(this.sql.file, JSON.stringify(this.sql.state, null, 2))
   }
 
   close() {

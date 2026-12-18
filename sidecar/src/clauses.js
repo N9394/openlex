@@ -14,6 +14,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -60,7 +61,7 @@ function load() {
 }
 
 function save() {
-  fs.mkdirSync(path.dirname(STORE), { recursive: true })
+  pf.mkdirSync(path.dirname(STORE))
   const tmp = `${STORE}.${process.pid}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(cache), { mode: 0o600 })
   fs.renameSync(tmp, STORE)
