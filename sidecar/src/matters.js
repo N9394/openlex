@@ -26,19 +26,30 @@ const MATTERS_PATH = path.join(DATA_DIR, 'matters.json')
 const STATUSES = ['open', 'on-hold', 'closed']
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
+// Absent file (ENOENT) is a fresh install: empty registry, no flag. Any
+// other read/parse failure is unreadable: reads keep the empty fallback
+// (callers never crash), but every write refuses (see requireWritable) so
+// a corrupt matters.json is never silently overwritten with an empty one.
 function read() {
   try {
     const d = JSON.parse(fs.readFileSync(MATTERS_PATH, 'utf8'))
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('matters.json must be a JSON object')
     return { matters: Array.isArray(d.matters) ? d.matters : [], active: d.active && typeof d.active === 'object' ? d.active : {} }
-  } catch {
-    return { matters: [], active: {} }
+  } catch (err) {
+    if (err.code === 'ENOENT') return { matters: [], active: {} }
+    return { matters: [], active: {}, unreadable: true }
   }
 }
 
+function requireWritable(d) {
+  if (d.unreadable) throw new Error('matters.json cannot be read; fix it first (refusing to overwrite it)')
+}
+
 function write(d) {
+  requireWritable(d)
   fs.mkdirSync(path.dirname(MATTERS_PATH), { recursive: true })
   const tmp = `${MATTERS_PATH}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(d, null, 2), { mode: 0o600 })
+  fs.writeFileSync(tmp, JSON.stringify({ matters: d.matters, active: d.active }, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, MATTERS_PATH)
 }
 
@@ -77,6 +88,7 @@ function create({ title, client, number, privileged } = {}) {
   title = str(title, 200)
   if (!title) throw new Error('matter title is required')
   const d = read()
+  requireWritable(d)
   const now = new Date().toISOString()
   const m = {
     id: `m_${crypto.randomBytes(6).toString('hex')}`,
@@ -99,6 +111,7 @@ function create({ title, client, number, privileged } = {}) {
 
 function update(id, patch = {}) {
   const d = read()
+  requireWritable(d)
   const m = d.matters.find((x) => x.id === id)
   if (!m) throw new Error(`unknown matter: ${id}`)
   if (patch.title !== undefined) { const t = str(patch.title, 200); if (!t) throw new Error('matter title is required'); m.title = t }
@@ -136,6 +149,7 @@ function update(id, patch = {}) {
  */
 function learnRedaction(id, { hide = [], keep = [] } = {}) {
   const d = read()
+  requireWritable(d)
   const m = d.matters.find((x) => x.id === id)
   if (!m) throw new Error(`unknown matter: ${id}`)
   const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase()
@@ -164,6 +178,7 @@ function bindDoc(id, docId, title) {
   docId = str(docId, 200)
   if (!docId) throw new Error('docId is required')
   const d = read()
+  requireWritable(d)
   const target = d.matters.find((x) => x.id === id)
   if (!target) throw new Error(`unknown matter: ${id}`)
   for (const m of d.matters) m.docs = (m.docs || []).filter((x) => x.docId !== docId)
@@ -175,6 +190,7 @@ function bindDoc(id, docId, title) {
 
 function unbindDoc(docId) {
   const d = read()
+  requireWritable(d)
   for (const m of d.matters) m.docs = (m.docs || []).filter((x) => x.docId !== docId)
   write(d)
 }
@@ -189,6 +205,7 @@ function forDoc(docId) {
 function setActive(client, id) {
   if (!['app', 'word'].includes(client)) throw new Error(`unknown client: ${client}`)
   const d = read()
+  requireWritable(d)
   if (id && !d.matters.some((x) => x.id === id)) throw new Error(`unknown matter: ${id}`)
   if (id) d.active[client] = id
   else delete d.active[client]
