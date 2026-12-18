@@ -250,10 +250,12 @@ function auditLocal(kind, role, routeReason) {
   policy.audit({ provider: 'local', model: null, matter: policy.currentMatter(), call: kind, ...(role ? { role: routing.PHASE_ROLE[role] || role } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed' })
 }
 
-async function ping() {
+/** Ping the active provider. `localOnly` keeps an unauthenticated GET from
+ *  spawning the keychain helper (hasKeyLocal: env override or memory cache). */
+async function ping({ localOnly = false } = {}) {
   const p = active()
   if (p.kind === 'local') return local.ping()
-  const hasKey = p.needsKey ? await secrets.hasKey(p.id) : true
+  const hasKey = p.needsKey ? (localOnly ? secrets.hasKeyLocal(p.id) : await secrets.hasKey(p.id)) : true
   const decision = policy.check(p, policy.currentMatter())
   return {
     ok: hasKey && decision.allowed,
