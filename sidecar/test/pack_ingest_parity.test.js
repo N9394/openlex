@@ -44,15 +44,35 @@ let spawnCalls = []
 let tarBehaviour = 'ok'
 let tarCalls = 0
 
+function stagedEntries(dir, rel = '') {
+  const out = []
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name
+    if (e.isDirectory()) out.push({ name: r, dir: true, size: 0 }, ...stagedEntries(path.join(dir, e.name), r))
+    else out.push({ name: r, dir: false, size: fs.statSync(path.join(dir, e.name)).size })
+  }
+  return out
+}
+
 function fakeSpawnSync(cmd, args, opts) {
   spawnCalls.push({ cmd, args, opts })
   if (tarBehaviour === 'failAll') return { status: 1 }
-  if (tarBehaviour === 'fallbackOk') {
-    if (cmd === 'zstd') return { status: 0 }
-    if (cmd !== 'tar') return { status: 1 }
-    tarCalls++
-    if (tarCalls === 1) return { status: 1 }
-  } else if (cmd !== 'tar') return { status: 1 }
+  if (cmd !== 'tar') return tarBehaviour === 'fallbackOk' && cmd === 'zstd' ? { status: 0 } : { status: 1 }
+  // tar is faked, so it must answer every call untar makes: listing (-t/-tv),
+  // one member to stdout (-xO) and extraction (-x ... -C).
+  const entries = stagedDir ? stagedEntries(stagedDir) : []
+  if (args.includes('-tf') || args.includes('-tvf')) {
+    const verbose = args.includes('-tvf')
+    const text = entries.map((e) => (verbose ? `${e.dir ? 'd' : '-'}rw-r--r-- pod/pod ${e.size} 2026-12-17 00:00 ${e.name}` : e.name)).join('\n')
+    return { status: 0, stdout: Buffer.from(text) }
+  }
+  if (args.includes('-xOf')) {
+    const p = stagedDir && path.join(stagedDir, args[args.indexOf('-xOf') + 2])
+    if (!p || !fs.existsSync(p)) return { status: 2, stderr: Buffer.from('not found') }
+    return { status: 0, stdout: fs.readFileSync(p) }
+  }
+  tarCalls++
+  if (tarBehaviour === 'fallbackOk' && tarCalls === 1) return { status: 1 }
   const ci = args.indexOf('-C')
   // Fallback tar extracts from its cwd (destDir) with a relative archive operand.
   const dest = ci !== -1 ? args[ci + 1] : (args[0] === '-xf' && opts && opts.cwd) ? opts.cwd : null
@@ -273,7 +293,7 @@ for (const copy of COPIES) {
       /dense\.bin size mismatch \(got 3, expected 0\)/
     )
     assert.ok(spawnCalls.length >= 1, 'untar must invoke tar via spawnSync')
-    const first = spawnCalls[0]
+    const first = spawnCalls.find((c) => c.cmd === 'tar' && c.args.includes('-xf'))
     assert.equal(first.cmd, 'tar')
     assert.ok(Array.isArray(first.args), 'tar args must be an argv array')
     const relPack = './' + path.basename(s.packPath)
@@ -294,23 +314,22 @@ for (const copy of COPIES) {
       quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
       /dense\.bin size mismatch \(got 3, expected 0\)/
     )
-    assert.equal(spawnCalls.length, 3)
     for (const c of spawnCalls) {
       assert.ok(Array.isArray(c.args), `${c.cmd} args must be an argv array`)
       assert.ok(!c.opts || !c.opts.shell, `${c.cmd} must not be spawned through a shell`)
     }
     const relPack = './' + path.basename(s.packPath)
-    assert.equal(spawnCalls[0].cmd, 'tar')
-    assert.deepEqual(spawnCalls[0].args, ['--zstd', '-xf', relPack, '-C', s.workDir])
-    assert.equal(spawnCalls[0].opts.cwd, path.dirname(s.packPath))
-    assert.equal(spawnCalls[1].cmd, 'zstd')
-    assert.equal(spawnCalls[1].args[0], '-d')
-    assert.equal(spawnCalls[1].opts.cwd, path.dirname(s.packPath))
-    const dd = spawnCalls[1].args.indexOf('--')
-    const pi = spawnCalls[1].args.indexOf(relPack)
+    const extract1 = spawnCalls.find((c) => c.cmd === 'tar' && c.args.includes('-xf'))
+    assert.deepEqual(extract1.args, ['--zstd', '-xf', relPack, '-C', s.workDir])
+    assert.equal(extract1.opts.cwd, path.dirname(s.packPath))
+    const zstdCall = spawnCalls.find((c) => c.cmd === 'zstd')
+    assert.equal(zstdCall.args[0], '-d')
+    assert.equal(zstdCall.opts.cwd, path.dirname(s.packPath))
+    const dd = zstdCall.args.indexOf('--')
+    const pi = zstdCall.args.indexOf(relPack)
     assert.ok(dd !== -1 && pi !== -1 && dd < pi, 'zstd must get -- before the relative pack operand (end-of-options)')
-    assert.equal(spawnCalls[2].cmd, 'tar')
-    assert.deepEqual(spawnCalls[2].args, ['-xf', './.openlex-pack.tar'])
-    assert.equal(spawnCalls[2].opts.cwd, s.workDir, 'fallback tar extracts relative to destDir')
+    const extract2 = spawnCalls.filter((c) => c.cmd === 'tar' && c.args[0] === '-xf').pop()
+    assert.deepEqual(extract2.args, ['-xf', './.openlex-pack.tar'])
+    assert.equal(extract2.opts.cwd, s.workDir, 'fallback tar extracts relative to destDir')
   })
 }
