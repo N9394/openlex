@@ -26,3 +26,5 @@ models/gowa/third_party/corpora/
 
 # staged desktop pack_ingest copy (pack_ingest_desktop_bigint.test.js runtime scratch)
 sidecar/test/.tmp-desktop-pack-*/
+test-results/
+playwright-report/

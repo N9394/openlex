@@ -1,0 +1,12 @@
+SYNTHETIC TEST FIXTURE - no client data, not a real contract.
+
+SERVICE AGREEMENT
+
+between Alpha Beispiel GmbH (Customer) and Beta Test AG (Provider).
+
+1. Term: two years from signing.
+2. Governing law: Austria.
+3. Fees: EUR 1,000 per month, payable within 30 days.
+4. Either party may terminate for cause with 30 days' notice.
+
+Signed in Vienna.
