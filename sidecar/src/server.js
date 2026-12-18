@@ -21,7 +21,7 @@ const { ping: llmPing, testProvider, activeProvider } = require('./llm')
 const providerSettings = require('./providers/settings')
 const { PROVIDERS, GROUPS: PROVIDER_GROUPS } = require('./providers/catalog')
 const describeProvider = require('./providers/describe')
-const { redactSecrets } = require('./providers/common')
+const { redactSecrets, safeErrMessage } = require('./providers/common')
 const cloudNotice = require('./cloud_notice')
 const localModels = require('./local_models')
 const secrets = require('./secrets')
@@ -288,7 +288,7 @@ async function runPanel(req, res) {
   const panel = require('./panel')
   const matterId = body.matterId || null
   let folderDir
-  try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+  try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
   const question = String(body.question || '').trim()
   // The documents the panel works on: attached (read on this computer) or given as text.
   let docText = typeof body.text === 'string' ? body.text : ''
@@ -302,7 +302,7 @@ async function runPanel(req, res) {
   }
   const spec = { mode: body.mode, agents: body.agents, rounds: body.rounds, moderator: body.moderator || null, matterId, docChars: docText.length }
   let est
-  try { est = policy.withMatter(matterId, () => panel.estimate(spec)) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+  try { est = policy.withMatter(matterId, () => panel.estimate(spec)) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
   if (est.cloudCalls && est.capReached) { sendSse(res, { type: 'panel_estimate', estimate: est }); sendSse(res, { type: 'error', message: `This month's limit for online AI is reached (€${est.spending.total.toFixed(2)} of €${est.spending.cap.toFixed(2)}). Use agents on this computer, or raise the limit.` }); return res.end() }
   if (est.needsConfirm && body.confirmed !== true) { sendSse(res, { type: 'panel_estimate', estimate: est }); sendSse(res, { type: 'done', needsConfirm: true }); return res.end() }
   if (!question) { sendSse(res, { type: 'error', message: 'What should the panel answer? Type the question.' }); return res.end() }
@@ -340,7 +340,7 @@ async function runPanel(req, res) {
     const svc = (lane) => (r.usage[lane]?.services || [])
     rec.finish({ aborted: ac.signal.aborted, extra: { panel: { mode: r.mode, rounds: r.rounds, agents: r.members.map((m) => ({ name: m.name, title: m.title, ...(m.skipped ? { skipped: true } : {}), services: svc(m.lane) })), ...(r.moderator ? { moderator: { title: r.moderator.title, services: svc('moderator') } } : {}) } } })
   } catch (err) {
-    const safe = redactSecrets(String(err && err.message || 'error')).slice(0, 300)
+    const safe = safeErrMessage(err)
     out({ type: 'error', message: safe })
     rec.finish({ error: safe })
   }
@@ -566,7 +566,7 @@ async function handle(req, res) {
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       let folderDir
-      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
       const ready = await engineReady()
       if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
       const ac = new AbortController()
@@ -587,7 +587,7 @@ async function handle(req, res) {
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
         require('./hooks').run('after_workflow', { workflow: body.type, files: r.files, stats: r.stats, matterId }).catch(() => {})
       } catch (err) {
-        const safe = redactSecrets(String(err && err.message || 'error')).slice(0, 300)
+        const safe = safeErrMessage(err)
         out({ type: 'error', message: safe })
         rec.finish({ error: safe })
       }
@@ -817,7 +817,7 @@ async function handle(req, res) {
           const plan = planMod.get(body.id)
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
           let folderDir
-          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
           const ready = await engineReady()
           if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
           const ac = new AbortController()
@@ -830,7 +830,7 @@ async function handle(req, res) {
             rec.finish({ aborted: ac.signal.aborted, files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])] })
             if (r.status === 'done' || r.status === 'failed') require('./hooks').run('after_workflow', { workflow: 'plan', files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])].filter(Boolean), stats: { status: r.status, steps: r.steps.length }, matterId: plan.matterId }).catch(() => {})
           } catch (err) {
-            const safe = redactSecrets(String(err && err.message || 'error')).slice(0, 300)
+            const safe = safeErrMessage(err)
             out({ type: 'error', message: safe })
             rec.finish({ error: safe })
           }
@@ -838,7 +838,7 @@ async function handle(req, res) {
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        const safe = redactSecrets(String(err && err.message || 'error')).slice(0, 300)
+        const safe = safeErrMessage(err)
         if (res.headersSent) { sendSse(res, { type: 'error', message: safe }); return res.end() }
         return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: safe })
       }
