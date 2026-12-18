@@ -285,7 +285,7 @@ jobs:
       - name: Harness stage helper tests
         run: node --test e2e/stage.test.mjs
       # One experiment (2026-12-18): two arms in the same job. The default arm
-      # and the --no-sandbox diagnostic arm run back to back; each arm is
+      # and the --disable-gpu diagnostic arm run back to back; each arm is
       # bounded by the 120 s test timeout, and the job reports both exit codes
       # so a pass in one arm cannot hide a failure in the other.
       - name: Journey E2E arms (Linux, headless)
@@ -293,19 +293,19 @@ jobs:
         shell: bash
         run: |
           set +e
-          xvfb-run -a npx playwright test --timeout=120000; sandbox=$?
-          E2E_NO_SANDBOX=1 xvfb-run -a npx playwright test --timeout=120000 --output=test-results-nosandbox; nosandbox=$?
-          echo "journey arms: sandbox=$sandbox no-sandbox=$nosandbox"
-          [ "$sandbox" -eq 0 ] && [ "$nosandbox" -eq 0 ]
+          xvfb-run -a npx playwright test --timeout=120000; def=$?
+          E2E_DISABLE_GPU=1 xvfb-run -a npx playwright test --timeout=120000 --output=test-results-gpuoff; gpuoff=$?
+          echo "journey arms: default=$def gpu-off=$gpuoff"
+          [ "$def" -eq 0 ] && [ "$gpuoff" -eq 0 ]
       - name: Journey E2E arms (macOS, Windows)
         if: runner.os != 'Linux'
         shell: bash
         run: |
           set +e
-          npx playwright test --timeout=120000; sandbox=$?
-          E2E_NO_SANDBOX=1 npx playwright test --timeout=120000 --output=test-results-nosandbox; nosandbox=$?
-          echo "journey arms: sandbox=$sandbox no-sandbox=$nosandbox"
-          [ "$sandbox" -eq 0 ] && [ "$nosandbox" -eq 0 ]
+          npx playwright test --timeout=120000; def=$?
+          E2E_DISABLE_GPU=1 npx playwright test --timeout=120000 --output=test-results-gpuoff; gpuoff=$?
+          echo "journey arms: default=$def gpu-off=$gpuoff"
+          [ "$def" -eq 0 ] && [ "$gpuoff" -eq 0 ]
       - name: Upload failure artifacts (screenshot, video, trace)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

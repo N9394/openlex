@@ -102,16 +102,20 @@ export const test = base.extend({
     for (const [name, url] of [['preflight web', web], ['preflight engine', engine]]) {
       await stage(name, fetch(url).then((r) => `HTTP ${r.status}`), 10_000)
     }
-    // Diagnostic arm (E2E_NO_SANDBOX=1): run the same journey with the
-    // Chromium sandbox off. If the page commits/loads only in this arm, the
-    // block is sandbox/renderer startup, not the app bundle or the network.
-    const sandboxArgs = process.env.E2E_NO_SANDBOX ? ['--no-sandbox'] : []
-    console.log(`[harness] sandbox arm: ${process.env.E2E_NO_SANDBOX ? 'no-sandbox' : 'default'}`)
+    // Diagnostic arms: E2E_NO_SANDBOX=1 runs the same journey with the
+    // Chromium sandbox off; E2E_DISABLE_GPU=1 runs it with the GPU process
+    // off. If the page commits/loads only in one arm, that arm names the
+    // block (sandbox/renderer startup vs GPU), not the app bundle or network.
+    const armArgs = [
+      ...(process.env.E2E_NO_SANDBOX ? ['--no-sandbox'] : []),
+      ...(process.env.E2E_DISABLE_GPU ? ['--disable-gpu'] : []),
+    ]
+    console.log(`[harness] launch arm: ${armArgs.join(' ') || 'default'}`)
     const app = await electron.launch({
       // Direct connections only: a runner's system proxy would otherwise
       // intercept the App's requests to its own 127.0.0.1 backend (the load
       // never finished on macOS/Windows/Linux runners).
-      args: ['.', '--no-proxy-server', ...sandboxArgs],
+      args: ['.', '--no-proxy-server', ...armArgs],
       cwd: APP_ROOT,
       env,
       recordVideo: { dir: testInfo.outputPath('video') },
