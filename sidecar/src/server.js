@@ -1024,6 +1024,13 @@ async function handle(req, res) {
     }
 
     // ── Matters (shared with the desktop App via ~/.lexvault/matters.json) ─
+    // Auth gate: matters hold client data (names, folders, doc bindings,
+    // policy). Only the pane (same-origin) or a local process holding the
+    // hub token may read or mutate them.
+    if (p === '/api/matters' || p.startsWith('/api/matters/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+    }
     if (req.method === 'GET' && p === '/api/matters') {
       return sendJson(res, 200, {
         matters: matters.list({ includeClosed: url.searchParams.get('all') === '1' }),
