@@ -110,6 +110,8 @@ export async function startStack(opts = {}) {
   const webHits = []
   const webFinished = []
   const web = http.createServer((req, res) => {
+    const started = Date.now()
+    let bytes = 0
     webHits.push(`${req.method} ${req.url}`)
     res.on('finish', () => webFinished.push(`${req.method} ${req.url}`))
     if (req.url.startsWith('/__engine/')) {
@@ -123,7 +125,21 @@ export async function startStack(opts = {}) {
     let f = path.join(DIST, decodeURIComponent(req.url.split('?')[0]))
     if (!f.startsWith(DIST) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(DIST, 'index.html')
     const type = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }[path.extname(f)] || 'application/octet-stream'
-    res.writeHead(200, { 'Content-Type': type }); fs.createReadStream(f).pipe(res)
+    const stream = fs.createReadStream(f)
+    // Server-side completion of the document stream: `finished` means the whole
+    // body was handed to the socket, `closed-before-finish` means the client
+    // aborted it. Gated by opts.logRequests so the other suites using this
+    // stack see no new output and no behaviour change.
+    if (opts.logRequests) {
+      const rel = path.relative(DIST, f) || f
+      const size = fs.statSync(f).size
+      console.log(`[web] serving ${rel} size=${size} for ${req.method} ${req.url}`)
+      stream.on('data', (c) => { bytes += c.length })
+      stream.on('error', (e) => console.log(`[web] read error ${rel}: ${e.message}`))
+      res.on('finish', () => console.log(`[web] ${req.method} ${req.url} finished bytes=${bytes} size=${size} ms=${Date.now() - started}`))
+      res.on('close', () => { if (!res.writableFinished) console.log(`[web] ${req.method} ${req.url} closed-before-finish bytes=${bytes} size=${size} ms=${Date.now() - started}`) })
+    }
+    res.writeHead(200, { 'Content-Type': type }); stream.pipe(res)
   })
   await listen(web, WEB_PORT)
   // Awaitable and bounded: harnesses start a fresh stack per pass and must
