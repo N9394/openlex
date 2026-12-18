@@ -1263,4 +1263,4 @@ function extractToolCall(text) {
   return null
 }
 
-module.exports = { runAction, parseToolCall, extractToolCall }
+module.exports = { runAction, parseToolCall, extractToolCall, fullTextMaxChars }
