@@ -79,6 +79,29 @@ test('stable blocks lead, the document sits before the turn rules', () => {
   assert.ok(at('DOCUMENT MAP') < at('FOR THIS STEP') && at('FOR THIS STEP') < at('RANKING'))
 })
 
+test('unlocking a tool appends to the tool index: the cached document prefix is unchanged', () => {
+  const intents = new Set(['research'])
+  const before = prompts.stageTools({ intents })
+  const after = prompts.stageTools({ intents, unlocked: new Set(['write_file']) })
+  // Same tool set: the unlock only moves write_file from deferred to offered.
+  assert.ok(!before.offered.includes('write_file'))
+  assert.deepStrictEqual(new Set(after.offered), new Set([...before.offered, 'write_file']))
+  assert.deepStrictEqual(after.deferred, before.deferred.filter((n) => n !== 'write_file'))
+  const indexBefore = prompts.toolIndex(before)
+  const indexAfter = prompts.toolIndex(after)
+  // The offered list is append-only: unlocked tools never shift earlier lines.
+  assert.deepStrictEqual(after.offered.slice(0, before.offered.length), before.offered)
+  // The text before CACHE_MARK is the prefix a provider caches: it must not move.
+  const { CACHE_MARK } = require('../src/providers/common')
+  const context = `DOCUMENT MAP: …${CACHE_MARK}`
+  const base = { phase: 'analyzing', message: 'Is § 16 GmbHG still in force?', context, docFull: true }
+  const prefix = (toolIndex) => prompts.build({ ...base, toolIndex }).text.split(CACHE_MARK)[0]
+  assert.strictEqual(prefix(indexAfter), prefix(indexBefore))
+  // The tool index itself sits after the document (and after the cache mark).
+  const built = prompts.build({ ...base, toolIndex: indexBefore }).text
+  assert.ok(built.indexOf(context) < built.indexOf(indexBefore), 'the tool index must come after the document')
+})
+
 test('tools are staged by intent; loaded tools stay available; allow-lists still apply', () => {
   const base = prompts.stageTools({ intents: new Set() })
   assert.ok(base.offered.includes('search_law') && !base.offered.includes('search_ris') && base.deferred.includes('search_ris'))
