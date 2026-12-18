@@ -203,7 +203,12 @@ test('lexvault:engineStream streams an allowed path and forwards events to the s
   const r = await h(event, { path: '/api/workflows/run', body: { type: 'review' }, streamId: 's1' })
   assert.deepStrictEqual(r, { ok: true, stopped: false })
   assert.deepStrictEqual(hub.streamCalls, [['/api/workflows/run', { type: 'review' }]])
-  assert.deepStrictEqual(sent, [['lexvault:engine-stream', { streamId: 's1', ev: { type: 'token', text: 'hi' } }]])
+  // The terminal marker goes on the SAME channel after the last event: the
+  // renderer finishes on it, because the invoke reply can overtake the event.
+  assert.deepStrictEqual(sent, [
+    ['lexvault:engine-stream', { streamId: 's1', ev: { type: 'token', text: 'hi' } }],
+    ['lexvault:engine-stream', { streamId: 's1', done: true, stopped: false }],
+  ])
 })
 
 test('lexvault:engineStream refuses disallowed paths by name, with no hub call', async () => {
