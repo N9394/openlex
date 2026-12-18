@@ -14,6 +14,8 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { spawnSync } = require('child_process')
+let safeErrMessage
+try { ({ safeErrMessage } = require('./providers/common')) } catch { ({ safeErrMessage } = require('../../../sidecar/src/providers/common')) }
 
 const QDRANT_LOCAL_URL = process.env.LEXVAULT_LOCAL_QDRANT_URL || 'http://127.0.0.1:16333'
 const COLLECTION = process.env.LEXVAULT_LOCAL_COLLECTION || 'legal_chunks_local'
@@ -209,9 +211,9 @@ async function qdrant(method, urlPath, body = null) {
       clearTimeout(timer)
       lastErr = err
       // Retry only on transient network-like errors; 4xx/HTTP errors bubble.
-      if (/HTTP \d+/.test(err.message)) throw err
+      if (/HTTP \d+/.test(String(err.message || ''))) throw err
       const wait = 2000 * Math.pow(2, attempt)
-      console.warn(`[pack_ingest] qdrant ${method} ${urlPath} attempt ${attempt + 1}/3 failed (${err.message}); retrying in ${wait}ms`)
+      console.warn(`[pack_ingest] qdrant ${method} ${urlPath} attempt ${attempt + 1}/3 failed (${safeErrMessage(err)}); retrying in ${wait}ms`)
       await new Promise(r => setTimeout(r, wait))
     }
   }

@@ -42,6 +42,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
+const { safeErrMessage } = require('./providers/common')
 
 const DIR = path.join(DATA_DIR, 'panels')
 const MODES = ['parallel', 'debate', 'review']
@@ -479,7 +480,7 @@ function save(result) {
   try {
     fs.mkdirSync(DIR, { recursive: true })
     fs.writeFileSync(path.join(DIR, `${result.id}.json`), JSON.stringify(result), { mode: 0o600 })
-  } catch (err) { console.warn('[panel] not stored:', err.message) }
+  } catch (err) { console.warn('[panel] not stored:', safeErrMessage(err)) }
 }
 
 function get(id) {

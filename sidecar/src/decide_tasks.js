@@ -31,6 +31,7 @@
  */
 
 const decide = require('./decide')
+const { safeErrMessage } = require('./providers/common')
 
 const TASKS = {
   redaction: { type: 'choice', threshold: 0.9, localOnly: true, label: 'the redaction check' },
@@ -108,7 +109,7 @@ async function ask(task, items, { signal } = {}) {
   try {
     r = await decide.systemOne({ questions, task, use: b.use, signal })
   } catch (err) {
-    console.warn(`[decide] ${task} unavailable:`, err.message)
+    console.warn(`[decide] ${task} unavailable:`, safeErrMessage(err))
     return null
   }
   const s = decide.summarize(r.answers)

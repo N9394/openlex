@@ -11,6 +11,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { safeErrMessage } = require('./providers/common')
 
 // OPENLEX_WORKSPACE overrides the default (tests, portable installs); the
 // user's Settings choice still wins over both.
@@ -340,7 +341,7 @@ function runBash(command, maxChars = 8000, timeoutMs = 10000) {
   const feat = shellFeatures()
   if (feat.shell !== true) return 'ERROR: run_bash is turned off. Use read_file, list_directory, search_local_files and write_file instead. (A firm can enable it with "features": { "shell": true } in openlex.json.)'
   let checked
-  try { checked = checkCommand(command) } catch (err) { return `ERROR: ${err.message}` }
+  try { checked = checkCommand(command) } catch (err) { return `ERROR: ${safeErrMessage(err)}` }
   const root = realBase()
   const sb = sandboxFor(root)
   if (!sb && feat.shellWithoutSandbox !== true) return 'ERROR: no OS sandbox is available on this machine (macOS sandbox-exec or Linux bubblewrap), so run_bash stays off.'
@@ -355,7 +356,7 @@ function runBash(command, maxChars = 8000, timeoutMs = 10000) {
       env: { PATH: BIN_DIRS.join(':'), LANG: process.env.LANG || 'en_US.UTF-8', HOME: root, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
     }, (err, stdout, stderr) => {
       const out = ((stdout || '') + (stderr ? '\nSTDERR: ' + stderr : '')).trim()
-      if (!out) done(err ? `ERROR: ${err.message}` : '(no output)')
+      if (!out) done(err ? `ERROR: ${safeErrMessage(err)}` : '(no output)')
       else done(out.length > maxChars ? out.slice(0, maxChars) + '\n…(truncated)' : out)
     })
   })

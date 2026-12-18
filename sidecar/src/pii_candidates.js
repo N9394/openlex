@@ -22,6 +22,7 @@
  */
 
 const { isFirstName } = require('./pii_names')
+const { safeErrMessage } = require('./providers/common')
 
 const sources = new Map()
 
@@ -166,7 +167,7 @@ async function find(text, { signal, only = null, skip = [] } = {}) {
     try {
       for (const f of await s.find(text, { signal }) || []) if (f && f.end > f.start) found.push({ ...f, source: s.id })
       used.push(s.id)
-    } catch (err) { console.warn(`[redaction] candidate source ${s.id} failed:`, err.message) }
+    } catch (err) { console.warn(`[redaction] candidate source ${s.id} failed:`, safeErrMessage(err)) }
   }
   return { found, used }
 }

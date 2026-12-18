@@ -15,6 +15,7 @@ const os = require('os')
 const https = require('https')
 const crypto = require('crypto')
 const { LICENSE_URL, LICENSE_PUBLIC_KEY_PATH, LICENSE_CHECK_INTERVAL_MS, OFFLINE_GRACE_MS, USERDATA_DIRS, DATA_DIR } = require('./config')
+const { safeErrMessage } = require('./providers/common')
 const { tlsRejectUnauthorized } = require('./tls_policy')
 
 const LICENSE_PATH = path.join(DATA_DIR, 'license.json')
@@ -83,7 +84,7 @@ function verifySignature(signedLicense, publicKeyPem) {
     const key = crypto.createPublicKey(publicKeyPem)
     return crypto.verify(null, Buffer.from(JSON.stringify(signedLicense.payload)), key, Buffer.from(signedLicense.signature, 'base64'))
   } catch (err) {
-    console.error('[license] verify failed:', err.message)
+    console.error('[license] verify failed:', safeErrMessage(err))
     return false
   }
 }

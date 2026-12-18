@@ -28,6 +28,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
+const { safeErrMessage } = require('./providers/common')
 const policy = require('./policy')
 
 const STORE = path.join(DATA_DIR, 'monitors.json')
@@ -304,7 +305,7 @@ function fileAlert(id) {
 let timer = null
 function startScheduler(intervalMs = 15 * 60 * 1000) {
   if (timer) return
-  const tick = () => checkDue().catch((err) => console.warn('[monitors]', err.message))
+  const tick = () => checkDue().catch((err) => console.warn('[monitors]', safeErrMessage(err)))
   timer = setInterval(tick, intervalMs)
   timer.unref?.()
   setTimeout(tick, 60000).unref?.() // first pass a minute after start
