@@ -86,6 +86,7 @@ test('monthly limit: notice at 80 %, stop at 100 % before anything is sent', asy
   assert.doesNotThrow(() => spend.check({ id: 'local', local: true }), 'the AI on this computer is never stopped')
 
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   const policy = require('../src/policy')
   settings.update({ provider: 'scaleway', overrides: { baseUrl: `${base}/v1` } })
   settings.update({ active: 'scaleway' })

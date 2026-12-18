@@ -98,6 +98,7 @@ const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} ≈ 
 test.before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-x', nativeTools: false } })
   settings.update({ active: 'openai' })
   fs.mkdirSync(path.join(DATA, 'workspace'), { recursive: true })
@@ -216,6 +217,7 @@ test('llm exits release the reservation: run failure, abort, redaction-check thr
 
 test('routed retry: the first candidate\'s hold is released before the next candidate reserves', async () => {
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   process.env.OPENLEX_KEY_AZURE = 'sk-test'
   // Active provider points at a dead port; the fallback route serves the call.
   settings.update({ provider: 'openai', overrides: { baseUrl: 'http://127.0.0.1:1/v1', model: 'gpt-x', nativeTools: false } })

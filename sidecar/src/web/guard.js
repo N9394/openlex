@@ -66,8 +66,11 @@ function privateIp(ip) {
   if (zeros(8)) return true // ::
   if (zeros(7) && h[7] === 1) return true // ::1
   if (zeros(5) && (h[5] === 0xffff || h[5] === 0)) return privateV4(v4of(h[6], h[7])) // ::ffff:a.b.c.d, ::a.b.c.d
+  if (zeros(4) && h[4] === 0xffff && h[5] === 0) return privateV4(v4of(h[6], h[7])) // ::ffff:0:a.b.c.d (NAT64-translated)
+  if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 1) return true // 64:ff9b:1::/48 NAT64 local-use: never a public target
   if (h[0] === 0x64 && h[1] === 0xff9b) return privateV4(v4of(h[6], h[7])) // NAT64
   if (h[0] === 0x2002) return privateV4(v4of(h[1], h[2])) // 6to4
+  if (h[0] === 0x2001 && h[1] === 0) return true // Teredo tunnelling prefix
   if ((h[0] & 0xfe00) === 0xfc00) return true // fc00::/7 unique local
   if ((h[0] & 0xffc0) === 0xfe80 || (h[0] & 0xffc0) === 0xfec0) return true // link-local, site-local
   if ((h[0] & 0xff00) === 0xff00) return true // multicast
@@ -200,6 +203,64 @@ function checkHost(raw) {
   return u
 }
 
+/**
+ * True for link-local addresses (169.254.0.0/16, fe80::/10), including an
+ * IPv4 address hidden inside IPv6 forms (mapped, NAT64, 6to4). Link-local
+ * is never routed beyond the local segment, and the cloud metadata
+ * endpoints (169.254.169.254, 169.254.170.2) live there.
+ */
+function linkLocalIp(ip) {
+  if (net.isIPv4(ip)) {
+    const [a, b] = String(ip).split('.').map(Number)
+    return a === 169 && b === 254
+  }
+  const h = hextets(String(ip))
+  if (!h) return false
+  const zeros = (n) => h.slice(0, n).every((x) => x === 0)
+  if (zeros(5) && (h[5] === 0xffff || h[5] === 0)) return linkLocalIp(v4of(h[6], h[7]))
+  if (zeros(4) && h[4] === 0xffff && h[5] === 0) return linkLocalIp(v4of(h[6], h[7]))
+  if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 1) return linkLocalIp(v4of(h[3], h[4])) // NAT64 local-use embeds IPv4 here
+  if (h[0] === 0x64 && h[1] === 0xff9b) return linkLocalIp(v4of(h[6], h[7]))
+  if (h[0] === 0x2002) return linkLocalIp(v4of(h[1], h[2]))
+  return (h[0] & 0xffc0) === 0xfe80
+}
+
+/**
+ * Hostnames that name a cloud instance-metadata service wherever it
+ * resolves (AWS/GCP/Alibaba/OpenStack spellings) — never a provider
+ * base address. Bare host, already lowercased and dot-stripped.
+ */
+function isMetadataHost(host) {
+  return host === 'metadata' || host === 'metadata.google.com' || host === 'instance-data' || host === 'instance-data-compute' || host.endsWith('.instance-data')
+}
+
+/** True when the URL authority carries userinfo — even empty (`http://@host/`). */
+function hasUserinfo(raw) {
+  const m = String(raw).match(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(.*)$/)
+  if (!m) return false
+  return m[1].split(/[/?#]/)[0].includes('@')
+}
+
+/**
+ * Synchronous, DNS-free form of assertPublicUrl for settings that are
+ * validated before any request (provider baseUrls, item 166-G1): http(s)
+ * only, no userinfo, no local names, and no literal private/loopback/
+ * link-local/metadata address — including IPv4 hidden in IPv6, NAT64 and
+ * 6to4 forms (the URL parser normalises integer/hex IPv4 spellings to
+ * dotted form first). Hostnames are not resolved here; the async DNS
+ * check stays in assertPublicUrl for the fetch/browser surfaces.
+ */
+function assertPublicLiteralUrl(raw) {
+  let u
+  try { u = new URL(String(raw)) } catch { throw new Error(`invalid URL: ${raw}`) }
+  if (!['http:', 'https:'].includes(u.protocol)) throw new Error(`only http(s) URLs are allowed (got ${u.protocol})`)
+  if (u.username || u.password || hasUserinfo(raw)) throw new Error('URLs with userinfo are not allowed')
+  const host = bareHost(u.hostname).replace(/\.+$/, '').toLowerCase()
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || isMetadataHost(host)) throw new Error(`refusing local address ${host}`)
+  if (net.isIP(host) && privateIp(host)) throw new Error(`refusing private network address for ${host}`)
+  return u
+}
+
 /** Throws unless the URL is public http(s). Resolves DNS to catch names that point inside. */
 async function assertPublicUrl(raw) {
   const u = checkHost(raw)
@@ -264,7 +325,7 @@ async function safeFetch(url, init = {}, { check = true, maxRedirects = 5 } = {}
 }
 
 module.exports = {
-  assertPublicUrl, checkWeb, webHook, privateIp, siteRule, safeFetch,
+  assertPublicUrl, assertPublicLiteralUrl, linkLocalIp, isMetadataHost, hasUserinfo, checkWeb, webHook, privateIp, siteRule, safeFetch,
   // Test-only surface (see dns_pinning.test.js); not part of the public API.
   _resolveValidated: resolveValidated,
   _pinnedLookup: pinnedLookup,
