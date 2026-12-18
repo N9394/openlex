@@ -253,18 +253,20 @@ test('hooks decide path: event matterId wraps — ordinary reaches the decider, 
   }
 })
 
-test('skills.suggest unwrapped: explicit no-matter wrap reaches a non-local decider exactly once', async () => {
+test('skills.suggest unwrapped: remote-only decider is never consulted (PR314 residual b), falls back to keywords', async () => {
   const decide = require('../src/decide')
   const skills = require('../src/skills')
+  // Remote decider configured, no local backend — the typed query must not reach it
+  // (no matter context to redact against; owner decision 2026-12-16).
   decide.saveConfig({ url: 'https://decide.example.test', model: 'jev-latest' })
   policy.setRule(null, { mode: 'allow-list', providers: ['openai', 'decide'] })
   stubDecideFetch()
   try {
     const before = decideHits
     const r = await skills.suggest('zzqq unrelated words')
-    assert.strictEqual(fetchCalls, 1, 'the decider was consulted (wrap established the default-rule context)')
-    assert.ok(decideHits > before)
-    assert.strictEqual(r, null, 'decider answered "none" — trusted')
+    assert.strictEqual(fetchCalls, 0, 'remote decider must not receive the typed query (no local backend)')
+    assert.strictEqual(decideHits, before)
+    assert.strictEqual(r, null, 'no keyword match — falls back to no suggestion')
   } finally {
     unstubFetch()
     decide.saveConfig(null)
