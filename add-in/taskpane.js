@@ -787,7 +787,22 @@
         if (t.answer) { t.answer._inner.textContent = note; t.answer.classList.add('withheld') } else addNote(note, 'warn')
         break
       }
-      case 'error': if (!evt.recoverable) addError(evt.message, 'answer'); break
+      case 'status': if (evt.message) addNote(evt.message); break
+      case 'error':
+        if (!evt.recoverable) {
+          // A failed first answer must be actionable: put the question back and,
+          // when the engine says the failure is transient, offer one-click retry.
+          const restored = !t.answer && restoreInput()
+          const retry = evt.retryable && lastQuestion
+            ? [{ label: 'Retry', doing: 'answer', run: () => {
+                const ta = $('#input')
+                if (ta.value === lastSent) { ta.value = ''; store.set('openlex-draft', ''); syncHint() }
+                return ask(lastQuestion)
+              } }]
+            : []
+          addError(evt.message, 'answer', { restored, actions: retry })
+        }
+        break
     }
   }
 

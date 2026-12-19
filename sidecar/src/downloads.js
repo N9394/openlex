@@ -56,7 +56,14 @@ function isLoopbackHost(hostname) {
   return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
 }
 
-function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
+// Inactivity timeout for a model/pack download: a stalled transfer must fail
+// and be resumable, not hang for an hour. Progress keeps the socket active.
+const DOWNLOAD_TIMEOUT_MS = (() => {
+  const n = Number(process.env.OPENLEX_DOWNLOAD_TIMEOUT_MS || process.env.LEXVAULT_DOWNLOAD_TIMEOUT_MS)
+  return Number.isFinite(n) && n > 0 ? n : 300000
+})()
+
+function httpGet(urlStr, { token, range, onChunk, timeoutMs = DOWNLOAD_TIMEOUT_MS }) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr)
     if (token && u.protocol !== 'https:' && !isLoopbackHost(u.hostname)) {
@@ -294,4 +301,4 @@ async function installedModels() {
   return out
 }
 
-module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, fetchJson, modelInfo, licenseBase }
+module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, fetchJson, httpGet, modelInfo, licenseBase }

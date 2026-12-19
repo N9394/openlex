@@ -39,6 +39,26 @@ function safeJoin(base, name) {
 
 let proc = null
 let started = false
+let lastExit = null
+
+// Bounded readiness wait: a spawn that never answers must become an error,
+// never silence. Tests shrink these with the env vars.
+const envMs = (name, fallback) => {
+  const raw = process.env[`OPENLEX_${name}`] || process.env[`LEXVAULT_${name}`]
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : fallback
+}
+const READY_TIMEOUT_MS = envMs('LLAMA_READY_TIMEOUT_MS', 60000)
+const READY_POLL_MS = envMs('LLAMA_READY_POLL_MS', 500)
+const STDERR_TAIL_CHARS = 2000
+
+// Last lines of llama-server stderr for the failure reason (a Windows user
+// cannot see the sidecar console; a missing DLL must reach the error card).
+let stderrTail = ''
+function llamaDiagnostic() {
+  const tail = stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' | ')
+  return tail ? `: ${tail.slice(0, 400)}` : ''
+}
 
 /**
  * Effective spawn config (v3): platform tier from the shared registry +
@@ -310,12 +330,12 @@ async function ensureLlama() {
 
   const modelPath = resolveModelPath()
   if (!modelPath) {
-    return { ok: false, owned: false, reason: `model not installed — run setup to download ${LLM_MODEL} (Settings → Download model)` }
+    return { ok: false, owned: false, code: 'MODEL_MISSING', retryable: false, reason: `model not installed — run setup to download ${LLM_MODEL} (Settings → Download model)` }
   }
 
   const bin = findLlamaServer()
   if (!bin) {
-    return { ok: false, owned: false, reason: 'llama-server binary missing — reinstall the plugin' }
+    return { ok: false, owned: false, code: 'BINARY_MISSING', retryable: false, reason: 'llama-server binary missing — reinstall the plugin' }
   }
 
   // Tier-driven spawn from the shared registry (hardware-tiers.json), the
@@ -379,26 +399,48 @@ async function ensureLlama() {
   if (flashOk) flags.push('flash-attn', 'batch=16384')
   console.log(`[llama] spawn tier=${TIER} ctx=${ctxSize} ngl=${ngl} build=${build} [${flags.join(', ')}]`)
 
-  proc = spawn(bin, args, { stdio: 'ignore', env: llamaEnv(bin), windowsHide: true })
-  proc.on('error', (err) => {
+  stderrTail = ''
+  const child = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], env: llamaEnv(bin), windowsHide: true })
+  proc = child
+  child.stderr?.on('data', (chunk) => { stderrTail = (stderrTail + chunk.toString()).slice(-STDERR_TAIL_CHARS) })
+  child.on('error', (err) => {
     console.error('[llama] spawn failed:', err.message)
     proc = null
     started = false
   })
-  proc.on('exit', (code) => {
+  child.on('exit', (code) => {
     if (started) console.warn(`[llama] exited early with code ${code}`)
     started = false
     proc = null
+    lastExit = code
   })
   started = true
 
-  // Wait for readiness (model load on CPU can take 30s+).
-  for (let i = 0; i < 120; i++) {
+  // A spawn that fails (missing DLL, not executable, bad path) must not sit in
+  // the readiness loop pretending the model is loading: wait for the OS answer
+  // first, then report it.
+  const spawnOutcome = await new Promise((resolve) => {
+    child.once('spawn', () => resolve({ spawned: true }))
+    child.once('error', (err) => resolve({ spawned: false, err }))
+  })
+  if (!spawnOutcome.spawned) {
+    return {
+      ok: false, owned: true, code: 'SPAWN_FAILED', retryable: true,
+      reason: `llama-server could not start (${spawnOutcome.err.code || spawnOutcome.err.message})${llamaDiagnostic()}`,
+    }
+  }
+
+  // Wait for readiness (model load on CPU can take 30s+), bounded by wall clock.
+  const deadline = Date.now() + READY_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    if (!proc) {
+      return { ok: false, owned: true, code: 'EXITED_EARLY', retryable: true, reason: `llama-server exited before answering (exit ${lastExit})${llamaDiagnostic()}` }
+    }
     const r = await probe()
     if (r.ok) return { ok: true, owned: true, reason: 'spawned llama-server with ' + path.basename(modelPath) }
-    await new Promise((res) => setTimeout(res, 500))
+    await new Promise((res) => setTimeout(res, READY_POLL_MS))
   }
-  return { ok: false, owned: true, reason: 'llama-server started but model not ready within 60s' }
+  return { ok: false, owned: true, code: 'HEALTH_TIMEOUT', retryable: true, reason: `llama-server started but did not answer within ${Math.round(READY_TIMEOUT_MS / 1000)}s${llamaDiagnostic()}` }
 }
 
 /**
