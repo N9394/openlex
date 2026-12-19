@@ -1734,23 +1734,11 @@ async function handle(req, res) {
       // The working folder (folder.js): checked before anything runs.
       let folderDir
       try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
-      // Llama may have died since startup (crash, model reload, tunnel
-      // flap) — the chat path must recover instead of surfacing raw
-      // ECONNREFUSED. ensureLlama probes (fast when a server is up) and
-      // respawns the local one when nothing answers.
-      // The check can take up to a minute (model load): say so instead of
-      // leaving the pane silent until it answers.
-      sendSse(res, { type: 'status', phase: 'engine', message: 'Preparing the local AI…' })
-      const ready = await engineReady()
-      if (!ready?.ok) {
-        sendSse(res, {
-          type: 'error',
-          code: ready?.code || 'ENGINE_UNAVAILABLE',
-          retryable: ready?.retryable !== false,
-          message: `local engine unavailable: ${ready?.reason || 'unknown'} — Settings → Download model, then retry`,
-        })
-        return res.end()
-      }
+      // The local engine is brought up only when a local candidate is actually
+      // tried (llm.routed → opts.ensureLocal): a broken local must not block a
+      // cloud answer, and a broken cloud must not block the local model.
+      // Its typed failure and the "Preparing the local AI…" status (#546) are
+      // reported by ensureLocal below.
       // The conversation: the window's own (sessionId: the terminal app and
       // the desktop app, one per matter conversation), else this document's.
       const { Session } = require('./session')
@@ -1830,10 +1818,17 @@ async function handle(req, res) {
         const r = session.appendAssistant(text, { ...keepMeta, ...turn, stopped, ...extra })
         if (!r.ok) notSaved(r.error)
       }
+      // Called by llm.routed before a local candidate runs: recovers a dead
+      // llama-server and reports a typed failure the router can fall through.
+      const ensureLocal = async () => {
+        out({ type: 'status', phase: 'engine', message: 'Preparing the local AI…' })
+        const s = await engineReady()
+        if (!s?.ok) throw Object.assign(new Error(`local engine unavailable: ${s?.reason || 'unknown'}`), { code: s?.code || 'ENGINE_UNAVAILABLE' })
+      }
       try {
         // Permissions: an interactive front end answers "may OpenLex …?"
         // questions on this stream; anything else fails closed (deny).
-        const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterIdFor(body, entry), () => agentsMod.run(agent, () => runAction(context, body.message, out, { signal: ac.signal, skill, agent, sessionId: session.id }))))))))
+        const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterIdFor(body, entry), () => agentsMod.run(agent, () => runAction(context, body.message, out, { signal: ac.signal, skill, agent, sessionId: session.id, ensureLocal }))))))))
         // Conversation memory: the answer for the question saved above (the
         // model's streamed prose already went out token-by-token).
         keep(ac.signal.aborted ? shown : r.text, ac.signal.aborted || !!r.stopped)
