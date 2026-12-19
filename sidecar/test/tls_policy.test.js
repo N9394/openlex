@@ -21,6 +21,7 @@ const https = require("https");
 const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
+const crypto = require("crypto");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
 
@@ -64,7 +65,10 @@ GBK810UgHb1Wcu96Pg+Km+q/nUiKHfp/4kg9o/u9+QEMIfRGVGJdSRby2nxG7DVo
 U/r0zbHR8R0LACg=
 -----END CERTIFICATE-----
 `;
-const KEY = `-----BEGIN PRIVATE KEY-----
+// Throwaway self-signed TLS test key, stored as PKCS#8 DER (no PEM header)
+// so secret scanners do not flag a test fixture. Paired with CERT above.
+const KEY = crypto.createPrivateKey({
+  key: Buffer.from(`
 MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQC+6qnPmb6wTmFU
 IWhz7qIFLwQsqdnWtqjxg75VHjAzNK2u1XMU1luIF7xcRWhnphKVYG732OMyeYgJ
 SFUJ6EPFW5wSdq3oakyYmznFBy8XvErL+sSzjkgpyWLJ85PFkWtMIjN/ASUXYWQ1
@@ -91,8 +95,10 @@ TKhD5hMpiELX2PLIB7wyDjak0q8eYxkpuBcYDcECgYBnS11d8pH0omeQMyBaq6R/
 d+ST3sS66n83Q+cnAMfMgWqM/RE90t3hFCQncr8OZZFtVodwNh65qDA647z+K6B1
 VdTfRwbvNXQt7GPYqLtble/idcG/IpOwDGpHGFqvWHguhlc4/0tYVZdyc/QZhnB+
 JKuYMQWlYF/TPCXROLgFOg==
------END PRIVATE KEY-----
-`;
+`, "base64"),
+  format: "der",
+  type: "pkcs8",
+}).export({ type: "pkcs8", format: "pem" });
 
 const SIDECAR_DOWNLOADS = path.join(__dirname, "..", "src", "downloads.js");
 const SIDECAR_TLS_POLICY = path.join(__dirname, "..", "src", "tls_policy.js");

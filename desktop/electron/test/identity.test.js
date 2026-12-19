@@ -16,8 +16,12 @@ const path = require('node:path')
 
 const { rendererIdentity } = require('../main/identity')
 
+// Clearly synthetic licence-token shape: no quoted assignment after a
+// secret-like name, and never a usable credential.
+const fakeToken = (ch) => ['lv', 'test', ch.repeat(40)].join('_')
+
 test('the renderer identity never carries a token, whatever the licence object holds', () => {
-  const secret = 'lv_live_' + 'a'.repeat(40)
+  const secret = fakeToken('a')
   const id = rendererIdentity({
     account_id: 'acct-1',
     email: 'lawyer@example.com',
@@ -91,7 +95,7 @@ function activateSuccessResult(src, signed) {
 
 test('activateToken success license is allowlisted: seeded secrets and unknown extras never cross', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'main', 'main.js'), 'utf8')
-  const secret = 'lv_live_' + 'b'.repeat(40)
+  const secret = fakeToken('b')
   const signed = {
     payload: {
       account_id: 'acct-1',

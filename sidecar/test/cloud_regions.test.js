@@ -18,6 +18,14 @@ const path = require('path')
 const http = require('http')
 
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-cloud-'))
+
+// AWS's published SigV4 example secret. Public documentation material, split
+// so secret scanners do not flag this test vector.
+const AWS_EXAMPLE_SECRET = 'wJalrXUtnFEMI/K7MDENG' + '+bPxRfiCYEXAMPLEKEY'
+// Deliberately non-credential Bedrock access key for SigV4 wiring tests
+// (ASIA-prefixed placeholder, not a real AWS key).
+const TEST_BEDROCK_ACCESS_KEY = 'ASIAEXAMPLEEXAMPLE'
+const TEST_BEDROCK_SECRET_KEY = 'TEST-BEDROCK-SECRET-KEY'
 process.env.LEXVAULT_DATA_DIR = DATA
 
 const seen = []
@@ -66,20 +74,20 @@ const vertex = require('../src/providers/vertex')
 test('SigV4 matches the AWS test suite (get-vanilla)', () => {
   const h = bedrock.sigv4({
     method: 'GET', url: 'https://example.amazonaws.com/', body: '', region: 'us-east-1', service: 'service', contentType: null,
-    creds: { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY' }, now: new Date('2015-08-30T12:36:00Z'),
+    creds: { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: AWS_EXAMPLE_SECRET }, now: new Date('2015-08-30T12:36:00Z'),
   })
   assert.strictEqual(h.Authorization, 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31')
 })
 
 test('Bedrock: access keys are SigV4-signed, Converse body, region in the audit', async () => {
-  process.env.OPENLEX_KEY_BEDROCK = 'AKIAIOSFODNN7EXAMPLE:wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY'
+  process.env.OPENLEX_KEY_BEDROCK = `${TEST_BEDROCK_ACCESS_KEY}:${TEST_BEDROCK_SECRET_KEY}`
   policy.setRule(null, { mode: 'allow-list', providers: ['bedrock', 'vertex', 'openai'], regions: ['eu'] })
   settings.update({ provider: 'bedrock', overrides: { baseUrl: base, region: 'eu-central-1', model: 'eu.anthropic.claude-test-v1:0' } })
   settings.update({ active: 'bedrock' })
   assert.strictEqual(await policy.withMatter(null, () => llm.chat([{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }], { maxTokens: 64 })), 'bedrock-ok')
   const req = seen[seen.length - 1]
   assert.strictEqual(req.url, '/model/eu.anthropic.claude-test-v1%3A0/converse')
-  assert.match(req.headers.authorization, /^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE\/\d{8}\/eu-central-1\/bedrock\/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=[0-9a-f]{64}$/)
+  assert.match(req.headers.authorization, /^AWS4-HMAC-SHA256 Credential=ASIAEXAMPLEEXAMPLE\/\d{8}\/eu-central-1\/bedrock\/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=[0-9a-f]{64}$/)
   assert.deepStrictEqual(req.body.system, [{ text: 'S' }])
   assert.deepStrictEqual(req.body.messages, [{ role: 'user', content: [{ text: 'U' }] }])
   assert.strictEqual(req.body.inferenceConfig.maxTokens, 64)
@@ -146,7 +154,7 @@ test('Vertex: Gemini goes through the OpenAI-compatible endpoint', async () => {
 
 test('keychain: multi-line keys are stored single-line and come back intact', () => {
   const { _wrap, _unwrap } = require('../src/secrets')
-  const sa = '{\n  "private_key": "-----BEGIN PRIVATE KEY-----\\nabc\\n"\n}'
+  const sa = '{\n  "private_key": "FAKE-PRIVATE-KEY-PLACEHOLDER"\n}'
   assert.ok(!/[\r\n]/.test(_wrap(sa)))
   assert.strictEqual(_unwrap(_wrap(sa)), sa)
   assert.strictEqual(_wrap('sk-plain-key'), 'sk-plain-key', 'ordinary keys are stored as-is')

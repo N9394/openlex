@@ -268,8 +268,8 @@ test('Bedrock zero retention: read, switch on with PUT {"mode":"none"}, remember
     assert.strictEqual(retention.remembered('eu-central-1').confirmed, true)
     // Access keys are SigV4-signed for the bedrock service in eu-central-1.
     seen.length = 0
-    await retention.check(p, 'AKIAIOSFODNN7EXAMPLE:wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY')
-    assert.match(seen[0].headers.authorization, /^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE\/\d{8}\/eu-central-1\/bedrock\/aws4_request/)
+    await retention.check(p, 'ASIAEXAMPLEEXAMPLE:TEST-BEDROCK-SECRET-KEY')
+    assert.match(seen[0].headers.authorization, /^AWS4-HMAC-SHA256 Credential=ASIAEXAMPLEEXAMPLE\/\d{8}\/eu-central-1\/bedrock\/aws4_request/)
     allowPut = false
     mode = 'default'
     st = await retention.setNone(p, 'bedrock-api-key-test')
