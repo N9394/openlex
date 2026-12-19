@@ -185,6 +185,18 @@ const isPaneRequest = (req) => {
 // No other site may frame it (clickjacking the Allow buttons).
 const PANE_FRAME_ANCESTORS = "frame-ancestors 'self' https://*.office.com https://*.office365.com https://*.officeapps.live.com https://*.microsoft.com https://*.sharepoint.com https://*.cloud.microsoft https://*.live.com"
 
+/**
+ * A GET that does work (model probe, keychain read, registry fetch) rather
+ * than only reading: a pane (same-origin fetch metadata, as the hub GETs
+ * already do) or the hub token. Answers 401 itself when neither holds.
+ */
+const requireAuth = (req, res) => {
+  const pane = isPaneRequest(req) || (req.method === 'GET' && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin')
+  if (pane || hub.tokenOk(req)) return true
+  sendJson(res, 401, { error: 'hub token required' })
+  return false
+}
+
 // One library sync at a time; callers share the in-flight run.
 let librarySyncing = null
 function runLibrarySync() {
@@ -432,6 +444,8 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/api/status') {
+      // The model/qdrant/embeddings probes do work: pane or hub token only.
+      if (!requireAuth(req, res)) return
       const llm = await llmPing()
       // One health object for chip/chat/dialog/Diagnose (F-04/F-05/F-23):
       // selected model, size, port owner, reachability and reason.
@@ -1076,6 +1090,8 @@ async function handle(req, res) {
 
     // ── Model providers (bring your own model / key) ────────────────────
     if (req.method === 'GET' && p === '/api/providers') {
+      // Reading key presence spawns the keychain helper: pane or hub token only.
+      if (!requireAuth(req, res)) return
       const cur = providerSettings.load()
       const list = []
       for (const id of Object.keys(PROVIDERS)) {
@@ -1299,6 +1315,8 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/api/setup/status') {
+      // Reads the login token and may fetch the model registry: pane or hub token only.
+      if (!requireAuth(req, res)) return
       return sendJson(res, 200, {
         token: !!loadToken(),
         model: resolveModelPath() ? config.LLM_MODEL : null,
@@ -1381,6 +1399,8 @@ async function handle(req, res) {
 
     // Auto-update: state for the pane's Settings → Update section.
     if (req.method === 'GET' && p === '/api/update/status') {
+      // Update state (artifact path, versions) is for the pane or a token holder.
+      if (!requireAuth(req, res)) return
       return sendJson(res, 200, updater.getState())
     }
 
