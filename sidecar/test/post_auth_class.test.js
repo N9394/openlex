@@ -43,7 +43,8 @@ const pathTests = (text) => {
 
 test('class: every POST dispatch path is under /api/ and the token gate precedes routing', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8')
-  const lines = src.split('\n')
+  // CRLF checkouts (Windows CI) must not change the scan: split on any EOL.
+  const lines = src.split(/\r?\n/)
   const depths = []
   let depth = 0
   for (const line of lines) {
