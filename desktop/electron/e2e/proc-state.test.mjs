@@ -68,12 +68,15 @@ test('procReport joins metrics with /proc state and the child tree', () => {
 write('102/task/102/comm', 'electron\n')
 write('102/task/102/stat', '102 (electron) S 101 102 102 0 -1 0 0 0 0 0 10 5\n')
 write('102/task/102/wchan', 'futex_do_wait\n')
+write('102/task/102/syscall', '202 0x7f0000001000 0x80 0x1 0x0 0x0 0x0\n')
 write('102/task/1021/comm', 'Chrome_IOThread\n')
 write('102/task/1021/stat', '1021 (Chrome_IOThread) S 101 102 102 0 -1 0 0 0 0 0 4 2\n')
 write('102/task/1021/wchan', 'futex_do_wait\n')
+write('102/task/1021/syscall', '202 0x7f0000002000 0x80 0x1 0x0 0x0 0x0\n')
 write('102/task/1022/comm', 'Compositor\n')
 write('102/task/1022/stat', '1022 (Compositor) R 101 102 102 0 -1 0 0 0 0 0 7 4\n')
 write('102/task/1022/wchan', '0\n')
+write('102/task/1022/syscall', 'running\n')
 
 test('parseThreadStat keeps a comm with parentheses and the CPU ticks', () => {
   assert.deepEqual(parseThreadStat('9 (Thread (x)) S 1 9 9 0 -1 0 0 0 0 0 3 4'), { tid: 9, comm: 'Thread (x)', state: 'S', utime: 3, stime: 4 })
@@ -85,6 +88,8 @@ test('readThreadSnapshot lists every thread sorted by tid', () => {
   assert.deepEqual(s.threads.map((t) => t.tid), [102, 1021, 1022])
   assert.deepEqual(s.threads.map((t) => t.comm), ['electron', 'Chrome_IOThread', 'Compositor'])
   assert.equal(s.threads[1].wchan, 'futex_do_wait')
+  assert.match(s.threads[1].syscall, /^202 0x7f0000002000 0x80/)
+  assert.equal(s.threads[2].syscall, null)
   assert.deepEqual(s.errors, {})
 })
 
@@ -112,6 +117,7 @@ test('threadReport samples twice and formatThreadReport names the shared futex',
   assert.ok(lines.some((l) => /shared wchan=futex_do_wait count=2 tids=102,1021/.test(l)))
   assert.ok(!lines.some((l) => /shared wchan=0/.test(l)))
   assert.ok(lines.some((l) => /tid=1022 comm=Compositor state=R wchan=0/.test(l)))
+  assert.ok(lines.some((l) => /tid=102 comm=electron .*syscall=202 0x7f0000001000/.test(l)))
 })
 
 test('formatThreadReport keeps unreadable fields visible', async () => {
