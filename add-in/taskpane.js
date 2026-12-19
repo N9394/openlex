@@ -781,7 +781,7 @@
         if (features.skillSuggestions === false) break
         offerHint({ id: 'skill:' + evt.name, priority: 1, text: `Your firm has instructions for this: “${evt.title}”.`, actions: [{ label: 'Use them', run: () => { const ta = $('#input'); ta.value = `/${evt.name} ${lastQuestion || ''}`.trim(); ta.focus() } }] })
         break
-      case 'warning': addNote('Note from your firm\'s rules: ' + (evt.message || ''), 'warn'); break
+      case 'warning': addNote((evt.firm ? 'Note from your firm\'s rules: ' : '') + (evt.message || ''), 'warn'); break
       case 'withheld': {
         const note = 'Your firm\'s rules held this answer back: ' + (evt.message || '')
         if (t.answer) { t.answer._inner.textContent = note; t.answer.classList.add('withheld') } else addNote(note, 'warn')
