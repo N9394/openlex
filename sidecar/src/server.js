@@ -1807,12 +1807,23 @@ async function handle(req, res) {
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       // The turn in the conversation every window shows (stopped ones too).
-      const keep = (text, stopped) => session.append(body.message, text, { matterId: matterIdFor(body, entry), client: clientOf(req), agent: agent && agent.name !== 'associate' ? agent.name : null, ...turn, stopped })
+      const keepMeta = { matterId: matterIdFor(body, entry), client: clientOf(req), agent: agent && agent.name !== 'associate' ? agent.name : null }
+      const notSaved = (error) => out({ type: 'warning', message: `This conversation is not being saved (${error}). Copy the answer if you need it.` })
+      // Save the question BEFORE inference: a crash, a hang or a provider error
+      // must not lose the turn (owner-found: conversations disappeared).
+      const asked = session.appendUser(body.message, { ...keepMeta, ...turn })
+      if (!asked.ok) notSaved(asked.error)
+      let kept = false
+      const keep = (text, stopped, extra = {}) => {
+        kept = true
+        const r = session.appendAssistant(text, { ...keepMeta, ...turn, stopped, ...extra })
+        if (!r.ok) notSaved(r.error)
+      }
       try {
         // Permissions: an interactive front end answers "may OpenLex …?"
         // questions on this stream; anything else fails closed (deny).
         const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterIdFor(body, entry), () => agentsMod.run(agent, () => runAction(context, body.message, out, { signal: ac.signal, skill, agent, sessionId: session.id }))))))))
-        // Conversation memory: persist the exchange (best-effort; the
+        // Conversation memory: the answer for the question saved above (the
         // model's streamed prose already went out token-by-token).
         keep(ac.signal.aborted ? shown : r.text, ac.signal.aborted || !!r.stopped)
         // Firm hooks at the answer (hooks.js): warn → note; deny → withheld.
@@ -1825,12 +1836,12 @@ async function handle(req, res) {
           // streamed=true → the write phase already streamed the prose token
           // by token; skip the duplicate final event.
           if (!r.streamed) out({ type: 'text', text: r.text + '\n' })
-          for (const w of gate.warnings) out({ type: 'warning', message: w })
+          for (const w of gate.warnings) out({ type: 'warning', firm: true, message: w })
         }
         for (const sug of r.suggestions) {
           if (hooks.has('on_suggestion')) {
             const g = await rec.run(() => hooks.run('on_suggestion', { text: sug.proposed_text || '', summary: sug.summary || '', severity: sug.severity, matterId: mid }))
-            if (g.decision === 'deny') { out({ type: 'warning', message: `A suggestion was removed by a firm rule: ${g.reason}` }); continue }
+            if (g.decision === 'deny') { out({ type: 'warning', firm: true, message: `A suggestion was removed by a firm rule: ${g.reason}` }); continue }
             if (g.flags.length || g.warnings.length) sug.flags = [...g.flags, ...g.warnings]
           }
           out({ type: 'suggestion', suggestion: sug })
@@ -1838,8 +1849,15 @@ async function handle(req, res) {
         out({ type: 'done' })
         rec.finish({ aborted: ac.signal.aborted })
       } catch (err) {
-        if (ac.signal.aborted) keep(shown, true)
-        out({ type: 'error', message: err.message })
+        // The question is already on disk; record what happened so reopening the
+        // conversation does not show a question that silently lost its answer.
+        if (!kept) {
+          if (ac.signal.aborted) keep(shown, true)
+          else keep(`(no answer: ${err.message})`, false, { error: true })
+        }
+        let retryable = true
+        try { retryable = require('./llm').retryable(err.message) } catch { /* keep true */ }
+        out({ type: 'error', message: err.message, retryable })
         rec.finish({ error: err.message })
       }
       return res.end()
