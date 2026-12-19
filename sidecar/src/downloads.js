@@ -154,10 +154,14 @@ async function fetchRegistry(force = false) {
 }
 
 function modelInfo(variant) {
-  try {
-    const reg = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'))
-    return reg.models?.[variant] || null
-  } catch { return null }
+  const reg = cachedRegistry()
+  return reg?.models?.[variant] || null
+}
+
+/** The cached tier registry, or null: never fetches, never writes.
+ *  For unauthenticated reads - a plain local GET must not hit the network. */
+function cachedRegistry() {
+  try { return JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8')) } catch { return null }
 }
 
 // ── Downloads ──────────────────────────────────────────────────────────────
@@ -294,4 +298,4 @@ async function installedModels() {
   return out
 }
 
-module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, fetchJson, modelInfo, licenseBase }
+module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, cachedRegistry, fetchJson, modelInfo, licenseBase }
