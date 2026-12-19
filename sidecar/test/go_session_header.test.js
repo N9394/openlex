@@ -94,6 +94,17 @@ test('the header name is configurable, and empty disables it', async () => {
   provider = settings.resolve('custom')
 })
 
+test('the session header is scoped to the Go/custom endpoint', async () => {
+  const other = { id: 'openai', kind: 'openai', baseUrl: provider.baseUrl, model: 'glm-5.3', label: 'OpenAI' }
+  // The fake gateway refuses a request without the session header (like Go), which
+  // proves a non-custom OpenAI-compatible provider did not get one.
+  await assert.rejects(() => openai.complete(other, 'good-key', MESSAGES, { sessionId: 'conv-other', maxTokens: 8 }), /MissingSessionID/)
+  assert.equal(lastChat().headers['x-opencode-session'], undefined)
+  // An explicit header name opts any provider in, the same switch as H6.
+  await openai.complete({ ...other, sessionHeader: 'x-my-session' }, 'good-key', MESSAGES, { sessionId: 'conv-other', maxTokens: 8 })
+  assert.equal(lastChat().headers['x-my-session'], 'conv-other')
+})
+
 test('Test connection never reports a public model list as a validated key', async () => {
   const chatsBefore = seen.filter((r) => r.url.endsWith('/chat/completions')).length
   // No key: reachable, but the credential is explicitly not validated.

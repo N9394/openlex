@@ -20,10 +20,16 @@ function endpoint(p) {
   return `${p.baseUrl}/chat/completions`
 }
 
-// A stable id per conversation is what OpenCode Go uses to route a session;
-// the header name is an override (Settings → Model provider, `sessionHeader`),
-// empty disables it. Other OpenAI-compatible services ignore the header.
+// A stable id per conversation is what OpenCode Go uses to route a session.
+// Go is configured as the custom OpenAI-compatible endpoint; other
+// OpenAI-compatible services ignore the header, so they only get it when the
+// firm sets `sessionHeader` explicitly (Settings → Model provider, empty disables).
 const DEFAULT_SESSION_HEADER = 'x-opencode-session'
+
+function sessionHeaderFor(p) {
+  if (p.sessionHeader !== undefined) return p.sessionHeader
+  return p.id === 'custom' ? DEFAULT_SESSION_HEADER : ''
+}
 
 function headers(p, key, opts = {}) {
   const h = { 'Content-Type': 'application/json' }
@@ -35,7 +41,7 @@ function headers(p, key, opts = {}) {
     h['HTTP-Referer'] = 'https://openlex.dev'
     h['X-Title'] = 'OpenLex'
   }
-  const sessionHeader = p.sessionHeader === undefined ? DEFAULT_SESSION_HEADER : p.sessionHeader
+  const sessionHeader = sessionHeaderFor(p)
   const sessionId = opts.sessionId
   if (sessionHeader && sessionId) h[sessionHeader] = String(sessionId).slice(0, 128)
   return h
