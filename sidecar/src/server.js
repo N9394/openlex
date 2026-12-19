@@ -333,7 +333,8 @@ async function runPanel(req, res) {
     out({ type: 'text', text: md })
     if (body.sessionId) {
       const { Session } = require('./session')
-      new Session(String(body.sessionId)).append(asked, md, { matterId, client: clientOf(req), data: turn.data, sources: turn.sources, stopped: !!r.stopped, results: [{ kind: 'panel', id: r.id, name: question.slice(0, 200) }] })
+      const kept = new Session(String(body.sessionId)).append(asked, md, { matterId, client: clientOf(req), data: turn.data, sources: turn.sources, stopped: !!r.stopped, results: [{ kind: 'panel', id: r.id, name: question.slice(0, 200) }] })
+      if (!kept.ok) out({ type: 'warning', message: `This conversation is not being saved (${kept.error}). Copy the answer if you need it.` })
     }
     out({ type: 'done', stopped: !!r.stopped, panelId: r.id })
     const svc = (lane) => (r.usage[lane]?.services || [])
@@ -1660,7 +1661,8 @@ async function handle(req, res) {
         const text = r.analyses.map((a) => require('./analysis').brief(a)).join('\n\n')
         if (body.sessionId && r.analyses.length) {
           const { Session } = require('./session')
-          new Session(String(body.sessionId)).append(asked, text, { matterId, client: clientOf(req), data: turn.data, stopped: ac.signal.aborted, results: r.analyses.map((a) => ({ kind: 'analysis', id: a.id, name: a.document.name })) })
+          const kept = new Session(String(body.sessionId)).append(asked, text, { matterId, client: clientOf(req), data: turn.data, stopped: ac.signal.aborted, results: r.analyses.map((a) => ({ kind: 'analysis', id: a.id, name: a.document.name })) })
+          if (!kept.ok) out({ type: 'warning', message: `This conversation is not being saved (${kept.error}). Copy the answer if you need it.` })
         }
         out({ type: 'done', stopped: ac.signal.aborted, files: r.files, stats: r.stats })
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
