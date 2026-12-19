@@ -18,5 +18,10 @@ test('llm proxy listens on 127.0.0.1 only', () => {
 test('llm proxy buffers request bodies with a size limit (both chat paths)', () => {
   const limits = SRC.match(/body too large/g) || []
   assert.ok(limits.length >= 2, `expected >=2 body-limit guards, got ${limits.length}`)
-  assert.match(SRC, /20 \* 1024 \* 1024/)
+  assert.match(SRC, /5 \* 1024 \* 1024/)
+})
+
+test('llm proxy validates requests via requestGuard', () => {
+  assert.match(SRC, /requestGuard\.check\(req/)
+  assert.match(SRC, /require\('\.\/request_guard'\)/)
 })
