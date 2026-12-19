@@ -535,7 +535,12 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
     if (!r?.ok) return setMsg({ text: friendly(r?.error || 'the check did not work'), bad: true })
     if (Array.isArray(r.models) && r.models.length) setModels(r.models)
     if (r.retention) setRetention(r.retention)
-    setMsg({ text: r.models?.length ? t('modelPicker.testOkModels', 'Connected: the key works. {{n}} models are available.', { n: r.models.length }) : t('modelPicker.testOk', 'Connected: the key works.') })
+    if (r.credential_validated === false) {
+      // A public model list proves the URL, not the key: say exactly that.
+      setMsg({ text: r.models?.length ? t('modelPicker.testReachableModels', 'Endpoint reachable: {{n}} models are available, but the key was not checked.', { n: r.models.length }) : t('modelPicker.testReachable', 'Endpoint reachable, but the key was not checked.') })
+    } else {
+      setMsg({ text: r.models?.length ? t('modelPicker.testOkModels', 'Connected: the key works. {{n}} models are available.', { n: r.models.length }) : t('modelPicker.testOk', 'Connected: the key works.') })
+    }
   })
 
   const zdr = () => run(t('modelPicker.zdrSetting', 'Switching on zero retention…'), async () => {

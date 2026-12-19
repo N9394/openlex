@@ -62,7 +62,7 @@ function save(next) {
   return next
 }
 
-const OVERRIDE_FIELDS = ['baseUrl', 'model', 'ctx', 'local', 'apiVersion', 'nativeTools', 'region', 'project', 'plan', 'euProviders', 'controlUrl']
+const OVERRIDE_FIELDS = ['baseUrl', 'model', 'ctx', 'local', 'apiVersion', 'nativeTools', 'region', 'project', 'plan', 'euProviders', 'controlUrl', 'sessionHeader']
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 // EU member-state AWS regions (no London eu-west-2, no Zurich eu-central-2).
 const BEDROCK_EU = ['eu-central-1', 'eu-west-1', 'eu-west-3', 'eu-north-1', 'eu-south-1', 'eu-south-2']
@@ -86,6 +86,13 @@ function update({ active, provider, overrides } = {}) {
       clean.baseUrl = clean.baseUrl.replace(/\/+$/, '')
       // An AI program "on this computer" must really be on this computer.
       if (provider === 'local-server' && !LOOPBACK.has(u.hostname)) throw new Error('an AI program on this computer must use a 127.0.0.1 or localhost address')
+    }
+    // Session header name for OpenAI-compatible gateways (OpenCode Go needs
+    // x-opencode-session); empty disables it.
+    if (clean.sessionHeader !== undefined) {
+      if (clean.sessionHeader === null || clean.sessionHeader === '') clean.sessionHeader = ''
+      else if (!/^[A-Za-z0-9-]{1,64}$/.test(String(clean.sessionHeader))) throw new Error('sessionHeader must be a header name (letters, digits, dash) or empty')
+      else clean.sessionHeader = String(clean.sessionHeader)
     }
     // Bedrock: called from an EU member region only, so the "eu." profile
     // stays in EU regions (London or Zurich would add themselves).
