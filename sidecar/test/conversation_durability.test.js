@@ -10,9 +10,10 @@
 const test = require('node:test')
 const assert = require('node:assert')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 
-const TMP = fs.mkdtempSync(path.join('/tmp/opencode', 'conv-durability-'))
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-durability-'))
 process.env.HOME = TMP
 process.env.LEXVAULT_DATA_DIR = path.join(TMP, 'data')
 
