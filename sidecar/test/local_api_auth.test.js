@@ -162,15 +162,19 @@ test('the pane EventSource stream (GET, Sec-Fetch-Site but no Origin) is not tok
   assert.strictEqual(denied.status, 401, 'no pane metadata and no token stays refused')
 })
 
-test('reads (GET) stay open to local programs', async () => {
-  const res = await fetch(`${base}/api/status`)
-  assert.strictEqual(res.status, 200)
+test('reads (GET) stay open to local programs, except the privileged ones', async () => {
+  // Pure reads stay open; GETs that do work (model probe, keychain, registry,
+  // update state) need a pane or the hub token (F01, task 8d5b742f6782).
+  const open = await fetch(`${base}/api/decide/config`)
+  assert.strictEqual(open.status, 200)
+  const gated = await fetch(`${base}/api/status`)
+  assert.strictEqual(gated.status, 401)
 })
 
 // GET read-back helper for the settings oracles below (unauthenticated by
 // design; named getJson so this file section stands alone at EOF).
-async function getJson(p) {
-  const res = await fetch(`${base}${p}`)
+async function getJson(p, headers = {}) {
+  const res = await fetch(`${base}${p}`, { headers })
   return { status: res.status, json: await res.json().catch(() => null) }
 }
 
@@ -180,14 +184,14 @@ test('changing the active provider needs the token', async () => {
   const seeded = await post('/api/providers', { active: 'local-server' }, auth)
   assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
   assert.strictEqual(seeded.json.active, 'local-server')
-  const before = await getJson('/api/providers')
+  const before = await getJson('/api/providers', auth)
   assert.strictEqual(before.status, 200, JSON.stringify(before.json))
   assert.strictEqual(before.json.active, 'local-server')
   for (const headers of [{}, wrong]) {
     const refused = await post('/api/providers', { active: 'local' }, headers)
     assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
   }
-  const after = await getJson('/api/providers')
+  const after = await getJson('/api/providers', auth)
   assert.strictEqual(after.status, 200)
   assert.strictEqual(after.json.active, 'local-server', 'active provider unchanged after refused attempts')
 })
