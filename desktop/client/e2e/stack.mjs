@@ -33,9 +33,27 @@ function listen(srv, port) {
 }
 
 export async function startStack(opts = {}) {
+  // The ports are fixed: a predecessor stack's engine may still be shutting
+  // down and would answer the health poll below, so this start would talk to
+  // the OLD engine (with a dead model endpoint) while listening fails. Wait
+  // until nothing answers on the engine port first, bounded.
+  const net = await import('node:net')
+  const free = () => new Promise((resolve) => {
+    const s = net.connect(ENGINE_PORT, '127.0.0.1')
+    s.once('connect', () => { s.destroy(); resolve(false) })
+    s.once('error', () => resolve(true))
+  })
+  for (let i = 0; i < 100 && !(await free()); i++) await new Promise((r) => setTimeout(r, 100))
   const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-e2e-'))
   const seen = []
   const model = http.createServer((req, res) => {
+    // Ollama-style discovery: the App probes this to decide whether an AI
+    // program "on this computer" is ready (local_models.health). Without it
+    // a perfectly answering fake model reads as not installed.
+    if (req.method === 'GET' && (req.url === '/api/tags' || req.url === '/v1/models')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify({ models: [{ name: 'gpt-test', model: 'gpt-test', size: 1 }], data: [{ id: 'gpt-test' }] }))
+    }
     let raw = ''
     req.on('data', (c) => { raw += c })
     req.on('end', () => {
@@ -43,6 +61,7 @@ export async function startStack(opts = {}) {
       try { body = JSON.parse(raw || '{}') } catch { /* empty */ }
       const prompt = (body.messages || []).map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n')
       seen.push(prompt)
+      if (process.env.E2E_VERBOSE) console.error(`[fake] ${req.method} ${req.url} messages=${(body.messages || []).length} prompt=${prompt.length}`)
       const reply = opts.answer ? opts.answer(prompt, body) : ANSWER
       if (body.stream) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -56,6 +75,7 @@ export async function startStack(opts = {}) {
   await listen(model, MODEL_PORT)
 
   const env = { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(ENGINE_PORT), OPENLEX_KEY_OPENAI: 'sk-test-fake', OPENLEX_MONITORS: '0',
+    ...((process.env.E2E_VERBOSE || opts.sseTrace) ? { OPENLEX_SSE_TRACE: '1' } : {}),
     LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:2', OLLAMA_HOST: 'http://127.0.0.1:3', LEXVAULT_KEEPALIVE: '1',
     OPENLEX_TRUSTED_ORIGINS: `http://127.0.0.1:${WEB_PORT}` }
   const out = execFileSync(process.execPath, ['-e', `
@@ -73,7 +93,15 @@ export async function startStack(opts = {}) {
     console.log(JSON.stringify({ a: a.id }))
   `], { cwd: path.join(ROOT, 'sidecar'), env })
   const ids = JSON.parse(String(out).trim().split('\n').pop())
-  const engine = spawn(process.execPath, ['src/server.js'], { cwd: path.join(ROOT, 'sidecar'), env, stdio: ['ignore', 'ignore', process.env.E2E_VERBOSE ? 'inherit' : 'ignore'] })
+  // Engine stderr is always read (never an unread pipe): the SSE trace of the
+  // engine hop lands there, and the Electron harness asserts frame integrity
+  // across hops. Verbose mode still prints it.
+  const engineLogs = []
+  const engine = spawn(process.execPath, ['src/server.js'], { cwd: path.join(ROOT, 'sidecar'), env, stdio: ['ignore', 'ignore', 'pipe'] })
+  engine.stderr.on('data', (d) => {
+    engineLogs.push(...String(d).split('\n').filter(Boolean))
+    if (process.env.E2E_VERBOSE) process.stderr.write(d)
+  })
   let up = false
   for (let i = 0; i < 300 && !up; i++) { try { up = (await fetch(`http://127.0.0.1:${ENGINE_PORT}/health`)).ok } catch { /* starting */ } if (!up) await new Promise((r) => setTimeout(r, 100)) }
   if (!up) throw new Error('the engine did not start')
@@ -84,7 +112,21 @@ export async function startStack(opts = {}) {
   // it on every POST /api/… (sidecar/src/server.js). Read per request so a
   // token created/rotated after startup is picked up; never widen the gate.
   const hubToken = () => { try { return fs.readFileSync(path.join(DATA, 'run', 'hub.token'), 'utf8').trim() || null } catch { return null } }
+  // Every request the renderer makes to the test-process server lands here.
+  // Empty after a failed window load means the renderer never asked at all
+  // (dead/hung renderer), not that the server was unreachable.
+  const webHits = []
+  const webFinished = []
+  // The minimal-document arm (E2E_DOC=minimal): the same server and the same
+  // window, but every non-engine request gets this one fixed HTML page instead
+  // of the built app. It bisects "the renderer cannot load anything here" from
+  // "the app bundle stalls it" - exactly one variable changes.
+  const MINIMAL_DOC = '<!doctype html><html><head><title>OpenLex minimal</title></head><body><p id="minimal-doc">OpenLex minimal document</p></body></html>'
   const web = http.createServer((req, res) => {
+    const started = Date.now()
+    let bytes = 0
+    webHits.push(`${req.method} ${req.url}`)
+    res.on('finish', () => webFinished.push(`${req.method} ${req.url}`))
     if (req.url.startsWith('/__engine/')) {
       const token = hubToken()
       const headers = { 'content-type': req.headers['content-type'] || 'application/json', 'x-openlex-client': 'app', ...(token ? { authorization: `Bearer ${token}` } : {}) }
@@ -93,10 +135,30 @@ export async function startStack(opts = {}) {
       req.pipe(upReq); res.on('close', () => upReq.destroy())
       return
     }
+    if (opts.minimalDoc) {
+      if (opts.logRequests) console.log(`[web] serving minimal document for ${req.method} ${req.url}`)
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      res.end(MINIMAL_DOC)
+      return
+    }
     let f = path.join(DIST, decodeURIComponent(req.url.split('?')[0]))
     if (!f.startsWith(DIST) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(DIST, 'index.html')
     const type = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }[path.extname(f)] || 'application/octet-stream'
-    res.writeHead(200, { 'Content-Type': type }); fs.createReadStream(f).pipe(res)
+    const stream = fs.createReadStream(f)
+    // Server-side completion of the document stream: `finished` means the whole
+    // body was handed to the socket, `closed-before-finish` means the client
+    // aborted it. Gated by opts.logRequests so the other suites using this
+    // stack see no new output and no behaviour change.
+    if (opts.logRequests) {
+      const rel = path.relative(DIST, f) || f
+      const size = fs.statSync(f).size
+      console.log(`[web] serving ${rel} size=${size} for ${req.method} ${req.url}`)
+      stream.on('data', (c) => { bytes += c.length })
+      stream.on('error', (e) => console.log(`[web] read error ${rel}: ${e.message}`))
+      res.on('finish', () => console.log(`[web] ${req.method} ${req.url} finished bytes=${bytes} size=${size} ms=${Date.now() - started}`))
+      res.on('close', () => { if (!res.writableFinished) console.log(`[web] ${req.method} ${req.url} closed-before-finish bytes=${bytes} size=${size} ms=${Date.now() - started}`) })
+    }
+    res.writeHead(200, { 'Content-Type': type }); stream.pipe(res)
   })
   await listen(web, WEB_PORT)
   // Awaitable and bounded: harnesses start a fresh stack per pass and must
@@ -126,7 +188,7 @@ export async function startStack(opts = {}) {
     await Promise.allSettled([closeSrv(model), closeSrv(web)])
     try { fs.rmSync(DATA, { recursive: true, force: true }) } catch { /* busy */ }
   }
-  return { DATA, ids, stop, seen }
+  return { DATA, ids, stop, seen, webHits, webFinished, engineLogs }
 }
 
 /** Stand-in for the Electron preload: the engine through the proxy, matters, a few no-ops. */

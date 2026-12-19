@@ -9,6 +9,12 @@
  */
 const { contextBridge, ipcRenderer } = require('electron')
 
+// First line of preload startup, forwarded to the main process: a sandboxed
+// preload's console output is not visible in the CI log, and on the CI hang
+// this line distinguishes "preload never ran" from "preload ran and the
+// renderer blocked after it".
+ipcRenderer.send('lexvault:diag', `start pid=${process.pid} sandboxed=${process.sandboxed} contextIsolated=${process.contextIsolated} electron=${process.versions.electron}`)
+
 let cachedIdentity = null
 
 // Electron wraps a rejected invoke handler as
@@ -159,9 +165,25 @@ contextBridge.exposeInMainWorld('lexvault', {
     call: (method, path, body) => cleanInvoke(ipcRenderer.invoke('lexvault:engine', { method, path, body })),
     stream: (path, body, onEvent, id) => {
       const streamId = id ? String(id) : Math.random().toString(36).slice(2)
-      const listener = (_e, msg) => { if (msg.streamId === streamId) onEvent(msg.ev) }
+      let trace = false
+      try { trace = !!(process.env && process.env.OPENLEX_SSE_TRACE) } catch { /* sandboxed preload */ }
+      let got = 0
+      let finish
+      const finished = new Promise((resolve) => { finish = resolve })
+      const listener = (_e, msg) => {
+        if (msg.streamId !== streamId) return
+        if (msg.done) { finish({ ok: true, stopped: !!msg.stopped }); return }
+        got++
+        if (trace) console.log(`[sse-preload] #${got} ${msg.ev?.type || '?'}`)
+        try { onEvent(msg.ev) } catch (err) { console.error(`[sse-preload] onEvent threw at #${got}: ${err?.message || err}`) }
+      }
       ipcRenderer.on('lexvault:engine-stream', listener)
-      return cleanInvoke(ipcRenderer.invoke('lexvault:engineStream', { path, body, streamId }))
+      const reply = cleanInvoke(ipcRenderer.invoke('lexvault:engineStream', { path, body, streamId }))
+        .then((r) => { if (trace) console.log(`[sse-preload] invoke resolved after #${got}`); return r })
+      // Finish on the terminal marker (sent before the invoke reply), and use
+      // the reply only as a fallback after a turn, so an already-queued last
+      // event is not lost to the listener removal below.
+      return Promise.race([finished, reply.then((r) => new Promise((res) => setTimeout(() => res(r), 250)))])
         .finally(() => ipcRenderer.removeListener('lexvault:engine-stream', listener))
     },
     stop: (streamId) => cleanInvoke(ipcRenderer.invoke('lexvault:engineStop', { streamId: String(streamId) })),

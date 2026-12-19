@@ -19,6 +19,7 @@ const fakeElectron = {
   contextBridge: { exposeInMainWorld: (_name, exposed) => { api = exposed } },
   ipcRenderer: {
     invoke: (...args) => invokeImpl(...args),
+    send: () => {},
     on: () => {},
     removeListener: () => {},
   },

@@ -5,6 +5,8 @@
 #   - desktop client: build and layout check in headless Chromium
 #   - desktop client UI audit (quick) on macOS and Windows: 24 px targets,
 #     Escape/focus-visible, darwin/win32 platform branches, screenshots
+#   - journey E2E on Linux, macOS and Windows: real Electron, fake model,
+#     launch → choose AI → open a synthetic document → analyse → export
 #   - packaging smoke test: build the CLI tarball and check it (Linux)
 #   - desktop app: build the Linux AppImage (unsigned, not published) and
 #     start the packaged app under Xvfb: its engine and Qdrant must answer
@@ -190,6 +192,102 @@ jobs:
         with:
           name: ui-audit-${{ runner.os }}
           path: desktop/client/ui-audit-shots
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Real Electron end-to-end journey (2026-12-18, "PROVE IT WORKS"): the App
+  # is launched with Playwright's _electron, the AI is chosen, a synthetic
+  # document is opened through the native picker (stubbed), the full analysis
+  # runs through the engine over IPC, and the result is exported through the
+  # native save dialog (stubbed). The model is faked; main, preload, renderer
+  # and IPC are the real ones. Linux runs headless under Xvfb. On failure the
+  # screenshot, video and trace are uploaded.
+  journey-e2e:
+    name: journey E2E (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: desktop/electron
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/electron/package-lock.json
+            desktop/client/package-lock.json
+            sidecar/package-lock.json
+      - name: Install engine dependencies
+        working-directory: sidecar
+        run: npm ci --no-audit --no-fund
+      - name: Install client dependencies
+        working-directory: desktop/client
+        run: npm ci --no-audit --no-fund
+      - name: Build the client
+        working-directory: desktop/client
+        run: npm run build
+      # @playwright/test is the owner-mandated E2E runner (2026-12-18); the
+      # Electron binary is the browser, so no Playwright browser download.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ hashFiles('desktop/electron/package-lock.json') }}
+      - name: Install Electron and the test runner
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+        run: npm ci --no-audit --no-fund
+      # Explicit: the launch would otherwise download Electron inside the
+      # 120 s test timeout on a cold runner.
+      - name: Fetch the Electron binary
+        run: node node_modules/electron/install.js
+      # The stage helper must never read a rejection as ok; no Electron needed.
+      - name: Harness stage helper tests
+        run: node --test e2e/stage.test.mjs
+      # The SSE frame integrity check: every forwarded frame must be delivered.
+      - name: SSE frame integrity tests
+        run: node --test e2e/sse-integrity.test.mjs
+      # The proc-state probes used when the page load times out on a runner.
+      - name: Proc-state probe tests
+        run: node --test e2e/proc-state.test.mjs
+      # One experiment (2026-12-18): two arms in the same job. The default arm
+      # and the --disable-gpu diagnostic arm run back to back; each arm is
+      # bounded by the 120 s test timeout, and the job reports both exit codes
+      # so a pass in one arm cannot hide a failure in the other.
+      - name: Journey E2E arms (Linux, headless)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set +e
+          xvfb-run -a npx playwright test --timeout=120000; def=$?
+          E2E_DISABLE_GPU=1 xvfb-run -a npx playwright test --timeout=120000 --output=test-results-gpuoff; gpuoff=$?
+          # The minimal-document arm: the same window and server, one fixed HTML
+          # page instead of the app - bisects renderer/runner startup vs bundle.
+          E2E_DOC=minimal xvfb-run -a npx playwright test e2e/minimal-doc.spec.mjs --timeout=120000 --output=test-results-minimal; minimal=$?
+          echo "journey arms: default=$def gpu-off=$gpuoff minimal=$minimal"
+          [ "$def" -eq 0 ] && [ "$gpuoff" -eq 0 ] && [ "$minimal" -eq 0 ]
+      - name: Journey E2E arms (macOS, Windows)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          set +e
+          npx playwright test --timeout=120000; def=$?
+          E2E_DISABLE_GPU=1 npx playwright test --timeout=120000 --output=test-results-gpuoff; gpuoff=$?
+          echo "journey arms: default=$def gpu-off=$gpuoff"
+          [ "$def" -eq 0 ] && [ "$gpuoff" -eq 0 ]
+      - name: Upload failure artifacts (screenshot, video, trace)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: journey-e2e-${{ runner.os }}
+          path: desktop/electron/test-results*
           if-no-files-found: warn
           retention-days: 14
 

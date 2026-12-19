@@ -160,6 +160,8 @@ class HubClient {
     const opts = { rejectUnauthorized: tlsRejectUnauthorized(), method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Authorization: `Bearer ${ensureToken()}`, 'X-OpenLex-Client': 'app' } }
     if (u.protocol === 'https:' && sc.ca) { try { opts.ca = fs.readFileSync(sc.ca); opts.rejectUnauthorized = true } catch { /* system CAs */ } }
     return new Promise((resolve, reject) => {
+      const trace = !!process.env.OPENLEX_SSE_TRACE
+      let seq = 0
       const req = lib.request(u, opts, (res) => {
         res.setEncoding('utf8')
         let buf = ''
@@ -169,10 +171,20 @@ class HubClient {
           while ((i = buf.indexOf('\n\n')) >= 0) {
             const frame = buf.slice(0, i).replace(/^data:\s*/, '')
             buf = buf.slice(i + 2)
-            try { onEvent(JSON.parse(frame)) } catch { /* partial */ }
+            let ev
+            try { ev = JSON.parse(frame) } catch (e) {
+              if (trace) console.error(`[sse-hub] unparseable frame (${frame.length} bytes): ${e.message}`)
+              continue
+            }
+            seq++
+            if (trace) console.error(`[sse-hub] #${seq} ${ev?.type || '?'}`)
+            onEvent(ev)
           }
         })
-        res.on('end', resolve)
+        res.on('end', () => {
+          if (trace) console.error(`[sse-hub] end after #${seq}, leftover ${buf.length} bytes`)
+          resolve()
+        })
         res.on('close', resolve)
       })
       if (signal) {
