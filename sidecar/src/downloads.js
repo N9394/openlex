@@ -214,6 +214,9 @@ async function downloadModel(variant, opts = {}) {
   if (!token) throw new Error('no login token — paste it in Settings first')
   const info = modelInfo(variant) || (await fetchRegistry(true)).models?.[variant]
   if (!info) throw new Error(`unknown model variant: ${variant}`)
+  if (typeof info.sha256 !== 'string' || !info.sha256.trim()) {
+    throw new Error(`model registry entry missing sha256 for ${variant} — refusing to download without integrity verification`)
+  }
   const dest = safeJoin(MODELS_DIR, info.filename)
   if (fs.existsSync(dest)) {
     if (info.sha256 && (await streamSha256(dest)) === info.sha256) {
