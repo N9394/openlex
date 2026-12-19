@@ -205,7 +205,7 @@ function matterIdFor(body, entry) {
 /** Local engine only matters when the active provider is local. */
 async function engineReady() {
   if (!require('./routing').usesLocal()) return { ok: true, reason: `cloud provider ${activeProvider().id}` }
-  try { llamaState = await ensureLlama() } catch { llamaState = { ok: false, reason: 'llama-server failed to start' } }
+  try { llamaState = await ensureLlama() } catch (err) { llamaState = { ok: false, code: 'ENGINE_ERROR', retryable: true, reason: `llama-server failed to start: ${err.message}` } }
   return llamaState
 }
 
@@ -1326,7 +1326,10 @@ async function handle(req, res) {
         await downloads.downloadModel(variant, { onProgress: (e) => sendSse(res, e) })
         const s = await ensureLlama()
         llamaState = s
-        sendSse(res, { type: 'done', model: variant, llama: s })
+        // A downloaded model that does not start is not "done": the user would
+        // see success and then a silent chat.
+        if (!s.ok) sendSse(res, { type: 'error', code: s.code || 'ENGINE_UNAVAILABLE', retryable: s.retryable !== false, message: `model downloaded but the local AI did not start: ${s.reason}` })
+        else sendSse(res, { type: 'done', model: variant, llama: s })
       } catch (err) {
         sendSse(res, { type: 'error', message: err.message })
       }
@@ -1735,9 +1738,17 @@ async function handle(req, res) {
       // flap) — the chat path must recover instead of surfacing raw
       // ECONNREFUSED. ensureLlama probes (fast when a server is up) and
       // respawns the local one when nothing answers.
+      // The check can take up to a minute (model load): say so instead of
+      // leaving the pane silent until it answers.
+      sendSse(res, { type: 'status', phase: 'engine', message: 'Preparing the local AI…' })
       const ready = await engineReady()
       if (!ready?.ok) {
-        sendSse(res, { type: 'error', message: `local engine unavailable: ${ready.reason || 'unknown'} — Settings → Download model, then retry` })
+        sendSse(res, {
+          type: 'error',
+          code: ready?.code || 'ENGINE_UNAVAILABLE',
+          retryable: ready?.retryable !== false,
+          message: `local engine unavailable: ${ready?.reason || 'unknown'} — Settings → Download model, then retry`,
+        })
         return res.end()
       }
       // The conversation: the window's own (sessionId: the terminal app and
