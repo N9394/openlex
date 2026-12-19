@@ -110,5 +110,5 @@ test('wiring: /api/chat does not pre-gate on the local engine and passes ensureL
   const chat = src.slice(src.indexOf("p === '/api/chat'"), src.indexOf("// Sandboxed workspace", src.indexOf("p === '/api/chat'")))
   assert.ok(!/if \(!ready\?\.ok\)/.test(chat), 'no unconditional engine pre-gate in /api/chat')
   assert.match(chat, /const ensureLocal = async \(\) =>/)
-  assert.match(chat, /runAction\(context, body\.message, out, \{ signal: ac\.signal, skill, agent, ensureLocal \}\)/)
+  assert.match(chat, /runAction\(context, body\.message, out, \{ signal: ac\.signal, skill, agent, sessionId: session\.id, ensureLocal \}\)/)
 })
