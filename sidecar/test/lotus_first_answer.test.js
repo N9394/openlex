@@ -19,7 +19,7 @@ const net = require('node:net')
 const http = require('node:http')
 const path = require('node:path')
 
-const TMP = fs.mkdtempSync(path.join('/tmp/opencode', 'lotus-first-answer-'))
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lotus-first-answer-'))
 process.env.HOME = TMP
 process.env.LEXVAULT_DATA_DIR = path.join(TMP, 'data')
 process.env.LEXVAULT_LLM_MODEL = 'lotus-2'
