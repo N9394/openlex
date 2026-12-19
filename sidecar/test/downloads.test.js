@@ -37,6 +37,12 @@ const TIERS = {
     'test-model': {
       filename: 'test-model.gguf', size_bytes: PAYLOAD.length, sha256: PAYLOAD_SHA,
     },
+    'nohash-model': {
+      filename: 'nohash-model.gguf', size_bytes: PAYLOAD.length,
+    },
+    'emptyhash-model': {
+      filename: 'emptyhash-model.gguf', size_bytes: PAYLOAD.length, sha256: '',
+    },
   },
 }
 
@@ -190,6 +196,28 @@ async function test(name, fn) {
   await test('pack version lookup', async () => {
     const v = await downloads.currentPackVersion('AT')
     assert.strictEqual(v, '2026-05-11')
+  })
+
+  await test('missing sha256 in registry refuses before any download request', async () => {
+    const beforeAuths = seenAuths.length
+    const beforeRanges = seenRanges.length
+    await assert.rejects(
+      () => downloads.downloadModel('nohash-model'),
+      (e) => e.message.includes('missing sha256') && e.message.includes('nohash-model')
+    )
+    assert.strictEqual(seenAuths.length, beforeAuths, 'no model HTTP request made')
+    assert.strictEqual(seenRanges.length, beforeRanges, 'no model HTTP request made')
+  })
+
+  await test('empty sha256 in registry refuses before any download request', async () => {
+    const beforeAuths = seenAuths.length
+    const beforeRanges = seenRanges.length
+    await assert.rejects(
+      () => downloads.downloadModel('emptyhash-model'),
+      (e) => e.message.includes('missing sha256') && e.message.includes('emptyhash-model')
+    )
+    assert.strictEqual(seenAuths.length, beforeAuths, 'no model HTTP request made')
+    assert.strictEqual(seenRanges.length, beforeRanges, 'no model HTTP request made')
   })
 
   await test('unknown variant → clean error', async () => {
