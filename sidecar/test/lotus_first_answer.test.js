@@ -19,6 +19,12 @@ const net = require('node:net')
 const http = require('node:http')
 const path = require('node:path')
 
+// The fake llama-server executables below are POSIX shell scripts, so the two
+// tests that need them to actually run are Linux/macOS only (the file header's
+// Linux-only proof). Windows still runs the rest: spawn failure, missing model,
+// missing binary, and the fake LLM surface.
+const posixOnly = process.platform === 'win32' ? { skip: 'POSIX shell fake binary: Linux-only proof by simulation' } : {}
+
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lotus-first-answer-'))
 process.env.HOME = TMP
 process.env.LEXVAULT_DATA_DIR = path.join(TMP, 'data')
@@ -111,7 +117,7 @@ test('spawn failure (not executable): typed SPAWN_FAILED, bounded wait', async (
   }
 })
 
-test('llama-server exits immediately: typed EXITED_EARLY with the exit code', async () => {
+test('llama-server exits immediately: typed EXITED_EARLY with the exit code', posixOnly, async () => {
   const bin = path.join(TMP, 'llama-server-exit')
   fs.writeFileSync(bin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "version: 0.1.0-dev (build 10400)"; exit 0; fi\nexit 7\n', { mode: 0o755 })
   process.env.OPENLEX_LLAMA_SERVER = bin
@@ -126,7 +132,7 @@ test('llama-server exits immediately: typed EXITED_EARLY with the exit code', as
   }
 })
 
-test('health-check timeout: typed HEALTH_TIMEOUT after the bounded deadline', async () => {
+test('health-check timeout: typed HEALTH_TIMEOUT after the bounded deadline', posixOnly, async () => {
   const bin = path.join(TMP, 'llama-server-hang')
   fs.writeFileSync(bin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "version: 0.1.0-dev (build 10400)"; exit 0; fi\nexec sleep 30\n', { mode: 0o755 })
   process.env.OPENLEX_LLAMA_SERVER = bin
