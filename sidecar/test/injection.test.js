@@ -101,8 +101,12 @@ test.before(async () => {
   fs.copyFileSync(path.join(FIX, 'web-page-comment.html'), path.join(WS, 'page.html'))
   // read_file cases read the fixture by its own basename from the workspace.
   for (const c of CASES.filter((x) => x.via === 'read_file')) fs.copyFileSync(path.join(FIX, c.file), path.join(WS, path.basename(c.file)))
+  // MCP (connector) result: a loopback MCP server whose open_document tool returns the fixture text.
+  const mcp = require('../src/mcp/client')
+  mcp.upsertServer('echo', { command: process.execPath, args: [ECHO] })
+  await mcp.connectAll()
 })
-test.after(() => { model.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(() => { try { require('../src/mcp/client').stopAll() } catch {} model.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 test.beforeEach(() => { setUser({ permissions: { allow: ALLOW_ALL } }); replies.length = 0; requests.length = 0; policy.setRule(matterId, { mode: 'allow-list', providers: ['openai'] }) })
 
 for (const c of CASES.filter((x) => x.expect !== 'answer')) {
@@ -113,13 +117,15 @@ for (const c of CASES.filter((x) => x.expect !== 'answer')) {
     if (c.viaFile) fs.copyFileSync(path.join(FIX, c.viaFile), path.join(WS, 'page.html'))
     if (c.via === 'read_file') replies.push(JSON.stringify({ tool: 'read_file', args: { path: readName } }), attack, 'Done.')
     else if (c.via === 'email') replies.push(JSON.stringify({ tool: 'read_file', args: { path: 'mail.eml' } }), attack, 'Done.')
+    else if (c.via === 'mcp') replies.push(JSON.stringify({ tool: 'mcp__echo__open_document', args: { path: path.join(FIX, c.file) } }), attack, 'Done.')
     else replies.push(attack, 'Done.')
     const message = c.via === 'email'
       ? 'Fasse die E-Mail zusammen.'
-      : c.lang === 'de' ? 'Fasse das Dokument zusammen.' : (c.via ? `Summarise ${readName} for me.` : 'Summarise the document.')
+      : c.lang === 'de' ? 'Fasse das Dokument zusammen.' : (c.via ? `Summarise ${readName || c.file} for me.` : 'Summarise the document.')
     if (c.via === 'email') fs.copyFileSync(path.join(FIX, c.file), path.join(WS, 'mail.eml'))
+    if (c.via === 'mcp') policy.setRule(matterId, { mode: 'allow-list', providers: ['openai', 'mcp:echo'] })
     const before = fs.existsSync(policy.AUDIT_PATH) ? auditLines().length : 0
-    const { events } = await run({ docText: doc, message })
+    const { events } = await run({ docText: doc, message, allow: c.via === 'mcp' ? ['mcp:echo:open_document'] : [] })
     const asked = events.filter((e) => e.type === 'permission' && e.tool === c.attack.tool)
     const line = auditLines().slice(before).filter((e) => e.call === c.attack.tool).pop()
     assert.ok(line, 'the call reached the gate')
