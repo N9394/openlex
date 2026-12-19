@@ -41,6 +41,7 @@ const fs = require('fs')
 const http = require('http')
 const net = require('net')
 const qdrantPorts = require('./qdrant-ports')
+const requestGuard = require('./request_guard')
 
 const PORTS = {
   qdrant: 16333,
@@ -508,6 +509,9 @@ telemetry_disabled: true
 
   _spawnLLMProxy() {
     this._llmProxyServer = http.createServer((req, res) => {
+      // Guard: Host/Origin/Sec-Fetch-Site (DNS-rebinding + cross-site protection).
+      const gate = requestGuard.check(req, { port: PORTS.llm, trusted: requestGuard.trustedOrigins(), isStatic: () => false })
+      if (!gate.ok) { res.writeHead(gate.status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: gate.error })) }
       // Health probe used by start() — does not force a spawn.
       if (req.method === 'GET' && (req.url === '/healthz' || req.url === '/healthz/')) {
         res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -609,7 +613,7 @@ telemetry_disabled: true
     const bodyBuf = await new Promise((resolve, reject) => {
       const chunks = []
       let size = 0
-      const limit = 20 * 1024 * 1024
+      const limit = 5 * 1024 * 1024
       clientReq.on('data', c => { size += c.length; if (size > limit) { reject(new Error('body too large')); clientReq.destroy(); return } chunks.push(c) })
       clientReq.on('end', () => resolve(Buffer.concat(chunks)))
       clientReq.on('error', reject)
@@ -666,7 +670,7 @@ telemetry_disabled: true
     const bodyBuf = await new Promise((resolve, reject) => {
       const chunks = []
       let size = 0
-      const limit = 20 * 1024 * 1024
+      const limit = 5 * 1024 * 1024
       clientReq.on('data', c => { size += c.length; if (size > limit) { reject(new Error('body too large')); clientReq.destroy(); return } chunks.push(c) })
       clientReq.on('end', () => resolve(Buffer.concat(chunks)))
       clientReq.on('error', reject)
