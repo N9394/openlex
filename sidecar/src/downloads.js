@@ -85,7 +85,7 @@ function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
         let received = 0
         res.on('data', (c) => {
           received += c.length
-          onChunk?.(c, { received, total, offset: received })
+          onChunk?.(c, { received, total, status: res.statusCode })
         })
         res.on('end', () => resolve({ total, received, status: res.statusCode }))
       }
@@ -183,12 +183,25 @@ async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize,
     pct: total ? Math.round(((offset + received) / (offset + total)) * 100) : null,
   })
 
-  const out = fs.createWriteStream(partial, { flags: offset > 0 ? 'a' : 'w' })
+  let out = fs.createWriteStream(partial, { flags: offset > 0 ? 'a' : 'w' })
   try {
+    let restarted = false
     await httpGet(urlStr, {
       token,
       range: offset > 0 ? offset : null,
       onChunk: (c, t) => {
+        // A 200 to a Range request means the server ignored Range and is
+        // sending the full body. Appending it to the partial would corrupt
+        // the file (old bytes + full body). Restart cleanly from offset 0.
+        if (!restarted && offset > 0 && t.status === 200) {
+          out.removeAllListeners('error')
+          out.on('error', () => {})
+          out.destroy()
+          fs.rmSync(partial, { force: true })
+          out = fs.createWriteStream(partial, { flags: 'w' })
+          offset = 0
+          restarted = true
+        }
         out.write(c)
         emit(t.received, t.total)
       },
