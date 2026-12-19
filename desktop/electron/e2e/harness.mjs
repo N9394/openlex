@@ -220,6 +220,14 @@ export const test = base.extend({
           report.threads.push({ host: m.type, ...tr })
           for (const line of formatThreadReport(tr, m.type)) console.log(line)
         }
+        // Liveness probes after the dump (so the dump cannot be influenced by
+        // them): can the renderer main thread execute anything, and does a
+        // second navigation commit? Each probe is bounded by stage and logs
+        // exactly one outcome: ok <value> / failed: <first line> / hung.
+        report.probes = {
+          evaluate: await stage('renderer evaluate 1+1', page.evaluate(() => 1 + 1), 10_000),
+          goto: await stage(`second goto ${page.url() || web}`, page.goto(page.url() || web, { timeout: 19_000, waitUntil: 'domcontentloaded' }).then(() => page.url()), 20_000),
+        }
         fs.writeFileSync(testInfo.outputPath('proc-state.json'), JSON.stringify(report, null, 2))
         for (const line of formatProcReport(report)) console.log(line)
       } else {

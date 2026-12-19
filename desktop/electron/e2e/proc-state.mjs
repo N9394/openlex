@@ -127,7 +127,8 @@ export function parseThreadStat(line) {
  * @param {number} pid process id.
  * @param {string} [root] proc filesystem root (a temp dir in tests).
  * @returns {{pid: number, threads: Array<{tid: number, comm: string|null, state: string|null,
- *   wchan: string|null, utime: number|null, stime: number|null}>, errors: Record<string, string>}}
+ *   wchan: string|null, syscall: string|null, utime: number|null, stime: number|null}>,
+ *   errors: Record<string, string>}}
  */
 export function readThreadSnapshot(pid, root = '/proc') {
   const taskDir = path.join(root, String(pid), 'task')
@@ -139,13 +140,19 @@ export function readThreadSnapshot(pid, root = '/proc') {
   }
   for (const tid of tids) {
     const base = path.join(taskDir, String(tid))
-    const row = { tid, comm: null, state: null, wchan: null, utime: null, stime: null }
+    const row = { tid, comm: null, state: null, wchan: null, syscall: null, utime: null, stime: null }
     try { row.comm = fs.readFileSync(path.join(base, 'comm'), 'utf8').trim() } catch (e) { out.errors[`${tid}.comm`] = e.code || e.message }
     try {
       const st = parseThreadStat(fs.readFileSync(path.join(base, 'stat'), 'utf8'))
       if (st) { row.state = st.state; row.utime = st.utime; row.stime = st.stime }
     } catch (e) { out.errors[`${tid}.stat`] = e.code || e.message }
     try { row.wchan = fs.readFileSync(path.join(base, 'wchan'), 'utf8').trim() || 'running' } catch (e) { out.errors[`${tid}.wchan`] = e.code || e.message }
+    // The blocked syscall and its arguments: for a futex wait this carries the
+    // futex op and uaddr, which wchan alone cannot name.
+    try {
+      const sc = fs.readFileSync(path.join(base, 'syscall'), 'utf8').trim()
+      row.syscall = sc === 'running' ? null : sc
+    } catch (e) { out.errors[`${tid}.syscall`] = e.code || e.message }
     out.threads.push(row)
   }
   return out
@@ -204,7 +211,8 @@ export function formatThreadReport(report, host = 'Tab') {
   const lines = [`[harness-thread] host=${host} pid=${report.pid} threads=${report.rows.length} over ${report.elapsedMs} ms`]
   for (const r of report.rows) {
     const cpu = r.cpuPct === null ? '?' : `${r.cpuPct}%`
-    lines.push(`[harness-thread] host=${host} pid=${report.pid} tid=${r.tid} comm=${r.comm || '?'} state=${r.state || '?'} wchan=${r.wchan || '?'} cpu=${cpu} ticks=${r.ticks === null ? '?' : r.ticks}`)
+    const syscall = r.syscall ? ` syscall=${r.syscall}` : ''
+    lines.push(`[harness-thread] host=${host} pid=${report.pid} tid=${r.tid} comm=${r.comm || '?'} state=${r.state || '?'} wchan=${r.wchan || '?'} cpu=${cpu} ticks=${r.ticks === null ? '?' : r.ticks}${syscall}`)
   }
   for (const g of report.groups) {
     if (g.tids.length < 2) continue
