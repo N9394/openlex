@@ -38,12 +38,17 @@ function active() {
 const routing = require('./routing')
 const hooks = require('./hooks')
 
-/** Errors worth trying the next candidate for: network, timeouts, 429, 5xx, missing key. */
+// A local engine that cannot start is a reason to try the next provider, not
+// to fail the turn: local and cloud must not block each other.
+const ENGINE_CODES = new Set(['MODEL_MISSING', 'BINARY_MISSING', 'SPAWN_FAILED', 'EXITED_EARLY', 'HEALTH_TIMEOUT', 'FIRST_TOKEN_TIMEOUT', 'STREAM_IDLE_TIMEOUT', 'EMPTY_REPLY', 'ENGINE_UNAVAILABLE', 'ENGINE_ERROR', 'LLM_TIMEOUT'])
+
+/** Errors worth trying the next candidate for: network, timeouts, 429, 5xx, missing key, broken local engine, bad cloud auth/route. */
 function retryable(err) {
   if (!err) return false
+  if (ENGINE_CODES.has(err.code)) return true
   if (err.code === 'POLICY_BLOCKED' || err.code === 'NO_KEY' || err.code === 'HOOK_BLOCKED' || err.code === 'SPEND_CAP' || err.code === 'MODEL_BLOCKED') return true
   const m = String(err.message || err)
-  return /ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|timed? ?out|aborted due to timeout|HTTP (429|5\d\d)|\b(429|50[0-4])\b|overloaded|rate limit|returned no content/i.test(m) && !/AbortError|cancel/i.test(m)
+  return /ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|timed? ?out|aborted due to timeout|did not (start answering|answer)|stopped answering|HTTP (401|403|404|429|5\d\d)|\b(429|50[0-4])\b|overloaded|rate limit|returned no content/i.test(m) && !/AbortError|cancel/i.test(m)
 }
 
 /**
@@ -65,6 +70,9 @@ async function routed(kind, messages, opts, runLocal, runCloud) {
         if (h.decision === 'deny') { const e = new Error(`Blocked by firm rule: ${h.reason}`); e.code = 'HOOK_BLOCKED'; throw e }
       }
       if (c.provider.kind === 'local') {
+        // Bring the local engine up only when a local candidate is actually
+        // tried; its failure falls through to the next candidate like any other.
+        if (opts.ensureLocal) await opts.ensureLocal()
         auditLocal(kind, opts.role || opts.phase, c.reason)
         reportModel({ provider: 'local', label: c.provider.label || 'this computer', model: c.provider.model || null, local: true, region: null, redacted: false }, opts)
         return await runLocal(optsOut)
@@ -307,4 +315,4 @@ function providerFor(role) {
   return routing.primary({ role, matterId: policy.currentMatter() })
 }
 
-module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable }
+module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable, routed }
