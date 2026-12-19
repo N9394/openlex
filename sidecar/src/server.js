@@ -605,11 +605,15 @@ async function handle(req, res) {
     }
     // The chat commands, one list for the terminal app, Word and the desktop app (commands.js).
     if (p === '/api/commands') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const r = require('./commands').handle(req.method, p, url.searchParams)
       return sendJson(res, r.status, r.json)
     }
     // Agent profiles: the list, and making one in the app (agents.js).
     if (p === '/api/agents' || p.startsWith('/api/agents/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./agents').handle(req.method, p, url.searchParams, body)
