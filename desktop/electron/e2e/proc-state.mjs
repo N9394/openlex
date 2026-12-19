@@ -132,7 +132,13 @@ export function parseThreadStat(line) {
  */
 export function readThreadSnapshot(pid, root = '/proc') {
   const taskDir = path.join(root, String(pid), 'task')
-  const out = { pid, threads: [], errors: {} }
+  const out = { pid, threads: [], maps: null, errors: {} }
+  // Memory maps of the process: used to correlate a futex uaddr with its mapping
+  // (stack/heap/anonymous). Best-effort; EACCES is a recorded failure.
+  try {
+    const maps = fs.readFileSync(path.join(root, String(pid), 'maps'), 'utf8')
+    out.maps = maps.trim().split('\n')
+  } catch (e) { out.errors.maps = e.code || e.message }
   let tids = []
   try { tids = fs.readdirSync(taskDir).filter((n) => /^\d+$/.test(n)).map(Number).sort((a, b) => a - b) } catch (e) {
     out.errors.task = e.code || e.message
@@ -140,7 +146,7 @@ export function readThreadSnapshot(pid, root = '/proc') {
   }
   for (const tid of tids) {
     const base = path.join(taskDir, String(tid))
-    const row = { tid, comm: null, state: null, wchan: null, syscall: null, utime: null, stime: null }
+    const row = { tid, comm: null, state: null, wchan: null, syscall: null, utime: null, stime: null, samples: [] }
     try { row.comm = fs.readFileSync(path.join(base, 'comm'), 'utf8').trim() } catch (e) { out.errors[`${tid}.comm`] = e.code || e.message }
     try {
       const st = parseThreadStat(fs.readFileSync(path.join(base, 'stat'), 'utf8'))
@@ -191,13 +197,92 @@ export function diffThreads(before, after, elapsedMs, clkTck = 100) {
  * @returns {Promise<{pid: number, elapsedMs: number, rows: Array<object>,
  *   groups: Array<{wchan: string, tids: number[]}>, errors: Record<string, string>}>}
  */
-export async function threadReport(pid, { root = '/proc', sampleMs = 500, clkTck = 100 } = {}) {
-  const before = readThreadSnapshot(pid, root)
-  const t0 = Date.now()
-  await new Promise((resolve) => setTimeout(resolve, sampleMs))
-  const after = readThreadSnapshot(pid, root)
-  const diff = diffThreads(before, after, Date.now() - t0, clkTck)
-  return { ...diff, errors: { ...before.errors, ...after.errors } }
+function parseSyscallFields(syscall) {
+  if (!syscall || syscall === 'running') return null
+  const parts = String(syscall).trim().split(/\s+/)
+  if (parts.length < 2) return { nr: parts[0], args: [] }
+  return { nr: parts[0], args: parts.slice(1) }
+}
+
+function lookupMap(maps, addrHex) {
+  if (!Array.isArray(maps) || !addrHex || !/^0x[0-9a-f]+$/i.test(addrHex)) return null
+  const addr = parseInt(addrHex, 16)
+  if (!Number.isFinite(addr)) return null
+  for (const line of maps) {
+    const parts = line.split(/\s+/)
+    if (parts.length < 2) continue
+    const [range] = parts
+    const [loS, hiS] = range.split('-')
+    const lo = parseInt(loS, 16)
+    const hi = parseInt(hiS, 16)
+    if (Number.isFinite(lo) && Number.isFinite(hi) && addr >= lo && addr < hi) return line
+  }
+  return 'none'
+}
+
+function readMemU64(root, pid, addrHex) {
+  if (!addrHex || !/^0x[0-9a-f]+$/i.test(addrHex)) return { value: null, error: 'bad-addr' }
+  const addr = parseInt(addrHex, 16)
+  if (!Number.isFinite(addr)) return { value: null, error: 'bad-addr' }
+  const memPath = path.join(root, String(pid), 'mem')
+  let fd
+  try {
+    fd = fs.openSync(memPath, 'r')
+    const buf = Buffer.alloc(8)
+    fs.readSync(fd, buf, 0, 8, addr)
+    return { value: '0x' + buf.readBigUInt64LE().toString(16), error: null }
+  } catch (e) {
+    return { value: null, error: e.code || e.message }
+  } finally {
+    try { if (fd !== undefined) fs.closeSync(fd) } catch {}
+  }
+}
+
+export async function threadReport(pid, { root = '/proc', sampleMs = 500, clkTck = 100, samples = 1 } = {}) {
+  const snaps = []
+  let t0 = Date.now()
+  for (let i = 0; i < samples; i++) {
+    snaps.push({ snap: readThreadSnapshot(pid, root), clockMs: Date.now() })
+    if (i < samples - 1) await new Promise((resolve) => setTimeout(resolve, sampleMs))
+  }
+  const elapsedMs = Date.now() - t0
+  const before = snaps[0].snap
+  const after = snaps[snaps.length - 1].snap
+  const diff = diffThreads(before, after, elapsedMs, clkTck)
+  // Per-sample syscall/uaddr so a loop with fresh deadlines is distinguishable
+  // from one wait object reused across samples. Clock reference is Date.now()
+  // (ms since epoch) captured per sample for cross-sample correlation.
+  diff.samples = snaps.map((entry, i) => {
+    const sn = entry.snap
+    return {
+      index: i,
+      at: i * sampleMs,
+      clockMs: entry.clockMs,
+      threads: sn.threads.map((t) => {
+        const f = parseSyscallFields(t.syscall)
+        const uaddr = f && f.args[0] ? f.args[0] : null
+        const op = f && f.args[1] ? f.args[1] : null
+        const val = f && f.args[2] ? f.args[2] : null
+        const timeoutPtr = f && f.args[3] ? f.args[3] : null
+        const uaddr2 = f && f.args[4] ? f.args[4] : null
+        const val3 = f && f.args[5] ? f.args[5] : null
+        const mapping = lookupMap(sn.maps, uaddr)
+        // Best-effort: read the futex word at uaddr via /proc/<tid>/mem.
+        // Unreadable is a recorded failure, not a blocker.
+        const mem = uaddr ? readMemU64(root, t.tid, uaddr) : { value: null, error: null }
+        return { tid: t.tid, comm: t.comm, syscall: t.syscall, wchan: t.wchan, uaddr, op, val, timeoutPtr, uaddr2, val3, mapping, mem }
+      }),
+    }
+  })
+  diff.maps = after.maps || before.maps || null
+  diff.errors = { ...before.errors, ...after.errors }
+  // Collect per-sample mem/map errors without throwing.
+  for (const smp of diff.samples) {
+    for (const t of smp.threads) {
+      if (t.mem && t.mem.error) diff.errors[`${t.tid}.mem.sample${smp.index}`] = t.mem.error
+    }
+  }
+  return diff
 }
 
 /**
@@ -213,6 +298,30 @@ export function formatThreadReport(report, host = 'Tab') {
     const cpu = r.cpuPct === null ? '?' : `${r.cpuPct}%`
     const syscall = r.syscall ? ` syscall=${r.syscall}` : ''
     lines.push(`[harness-thread] host=${host} pid=${report.pid} tid=${r.tid} comm=${r.comm || '?'} state=${r.state || '?'} wchan=${r.wchan || '?'} cpu=${cpu} ticks=${r.ticks === null ? '?' : r.ticks}${syscall}`)
+  }
+  // Repeated syscall samples: one wait object vs a loop with fresh deadlines.
+  if (Array.isArray(report.samples) && report.samples.length > 1) {
+    for (const smp of report.samples) {
+      for (const t of smp.threads) {
+        if (!t.syscall) continue
+        const f = [`syscall=${t.syscall}`]
+        if (t.timeoutPtr) f.push(`timeout=${t.timeoutPtr}`)
+        if (t.uaddr2) f.push(`uaddr2=${t.uaddr2}`)
+        if (t.val3) f.push(`val3=${t.val3}`)
+        if (t.mapping) f.push(`mapping=${t.mapping === 'none' ? 'none' : t.mapping.split(/\s+/).slice(0, 6).join(' ')}`)
+        if (t.mem) f.push(`mem=${t.mem.error ? `unreadable(${t.mem.error})` : t.mem.value}`)
+        lines.push(`[harness-thread-sample] host=${host} pid=${report.pid} sample=${smp.index} at=${smp.at}ms clockMs=${smp.clockMs} tid=${t.tid} comm=${t.comm || '?'} ${f.join(' ')}`)
+      }
+    }
+  }
+  // Maps correlation for the main-thread futex uaddr (best-effort).
+  if (Array.isArray(report.maps)) {
+    const main = report.rows.find((r) => r.tid === report.pid) || report.rows[0]
+    const m = main && main.syscall ? main.syscall.split(/\s+/)[1] : null
+    if (m && /^0x[0-9a-f]+$/i.test(m)) {
+      const hit = lookupMap(report.maps, m)
+      lines.push(`[harness-maps] host=${host} pid=${report.pid} uaddr=${m} mapping=${hit || 'none'}`)
+    }
   }
   for (const g of report.groups) {
     if (g.tids.length < 2) continue

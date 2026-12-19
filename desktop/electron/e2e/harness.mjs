@@ -225,7 +225,9 @@ export const test = base.extend({
         const hosts = metrics.filter((m) => m.pid && (m.type === 'Tab' || m.type === 'Browser'))
         report.threads = []
         for (const m of hosts) {
-          const tr = await threadReport(m.pid)
+          // 5 samples × 200 ms: distinguishes one blocking futex wait from a
+          // loop that re-arms with fresh deadlines (uaddr/timeout pointer change).
+          const tr = await threadReport(m.pid, { sampleMs: 200, samples: 5 })
           report.threads.push({ host: m.type, ...tr })
           for (const line of formatThreadReport(tr, m.type)) console.log(line)
         }

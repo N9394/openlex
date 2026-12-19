@@ -90,7 +90,7 @@ test('readThreadSnapshot lists every thread sorted by tid', () => {
   assert.equal(s.threads[1].wchan, 'futex_do_wait')
   assert.match(s.threads[1].syscall, /^202 0x7f0000002000 0x80/)
   assert.equal(s.threads[2].syscall, null)
-  assert.deepEqual(s.errors, {})
+  assert.deepEqual(s.errors, { maps: "ENOENT" })
 })
 
 test('a pid without a task dir is an error row, never a throw', () => {
@@ -124,7 +124,7 @@ test('formatThreadReport keeps unreadable fields visible', async () => {
   const r = await threadReport(999, { root, sampleMs: 1 })
   const lines = formatThreadReport(r, 'Browser')
   assert.match(lines[0], /host=Browser pid=999 threads=0/)
-  assert.ok(lines.some((l) => /unreadable\(task=ENOENT\)/.test(l)))
+  assert.ok(lines.some((l) => /unreadable\(/.test(l) && /task=ENOENT/.test(l)))
 })
 
 test('an unreadable /proc root still reports the metric rows', () => {
@@ -133,4 +133,26 @@ test('an unreadable /proc root still reports the metric rows', () => {
   assert.equal(r.procs[0].verdict, 'unknown')
   assert.equal(r.procs[0].errors.status, 'ENOENT')
   assert.deepEqual(r.children, [])
+})
+
+// maps + repeated syscall samples
+write('200/task/200/comm', 'electron\n')
+write('200/task/200/stat', '200 (electron) S 1 200 200 0 -1 0 0 0 0 0 1 2\n')
+write('200/task/200/wchan', 'futex_do_wait\n')
+write('200/task/200/syscall', '202 0x7fff00001000 0x89 0x0 0x7fff00000fe0 0x0 0xffffffff 0x7fff00000f00 0x7f0000000000\n')
+write('200/maps', '7fff00000000-7fff00002000 rw-p 00000000 00:00 0 [stack]\n')
+
+test('threadReport repeated samples record syscall per sample', async () => {
+  const r = await threadReport(200, { root, sampleMs: 10, samples: 2 })
+  assert.equal(r.samples.length, 2)
+  assert.ok(r.samples[0].threads.some((t) => /202 0x7fff00001000/.test(t.syscall)))
+  const lines = formatThreadReport(r, 'Tab')
+  assert.ok(lines.some((l) => /harness-thread-sample/.test(l) && /sample=0/.test(l)))
+  assert.ok(lines.some((l) => /harness-maps/.test(l) && /mapping=.*\[stack\]/.test(l)))
+})
+
+test('threadReport records maps read errors without throwing', async () => {
+  const r = await threadReport(999, { root, sampleMs: 1, samples: 1 })
+  assert.equal(r.maps, null)
+  assert.equal(r.errors.maps, 'ENOENT')
 })
