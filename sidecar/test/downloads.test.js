@@ -65,6 +65,15 @@ function mockServer(certOpts) {
       }
       const range = req.headers.range || null
       seenRanges.push(range)
+      // Simulate a server that ignores Range and returns the full body (200).
+      // downloadFile() must restart cleanly instead of appending full body to partial.
+      if (u.pathname.endsWith('/norange-model')) {
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': PAYLOAD.length,
+        })
+        return res.end(PAYLOAD)
+      }
       const start = range ? parseInt(range.replace('bytes=', '').split('-')[0], 10) : 0
       if (start >= PAYLOAD.length) { res.writeHead(416); return res.end() }
       res.writeHead(range ? 206 : 200, {
@@ -177,6 +186,25 @@ async function test(name, fn) {
     assert.ok(!fs.existsSync(partial), '.partial renamed away')
     const pct = seen.map((e) => e.pct)
     assert.ok(pct[0] < 100, `progress starts under 100 (${pct[0]})`)
+  })
+
+  await test('200 on Range resume restarts cleanly (no corrupt append)', async () => {
+    const dest = path.join(tmp, 'models', 'norange-model.gguf')
+    const partial = dest + '.partial'
+    fs.writeFileSync(partial, PAYLOAD.subarray(0, 500000)) // stale partial
+    const seen = []
+    const out = await downloads.downloadFile('https://127.0.0.1:' + port + '/api/app/model/norange-model', dest, {
+      token: GOOD_TOKEN,
+      expectedSha256: PAYLOAD_SHA,
+      onProgress: (e) => seen.push(e),
+    })
+    assert.strictEqual(out, dest)
+    const range = seenRanges[seenRanges.length - 1]
+    assert.strictEqual(range, 'bytes=500000-', `Range header was sent: ${range}`)
+    const got = fs.readFileSync(dest)
+    assert.strictEqual(got.length, PAYLOAD.length, 'final size must equal full payload (not partial+full)')
+    assert.strictEqual(crypto.createHash('sha256').update(got).digest('hex'), PAYLOAD_SHA, 'sha256 must match full payload')
+    assert.ok(!fs.existsSync(partial), '.partial renamed away')
   })
 
   await test('sha256 mismatch on fresh download → error, no rename', async () => {
