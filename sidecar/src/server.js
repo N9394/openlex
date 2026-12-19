@@ -1822,7 +1822,7 @@ async function handle(req, res) {
       try {
         // Permissions: an interactive front end answers "may OpenLex …?"
         // questions on this stream; anything else fails closed (deny).
-        const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterIdFor(body, entry), () => agentsMod.run(agent, () => runAction(context, body.message, out, { signal: ac.signal, skill, agent }))))))))
+        const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterIdFor(body, entry), () => agentsMod.run(agent, () => runAction(context, body.message, out, { signal: ac.signal, skill, agent, sessionId: session.id }))))))))
         // Conversation memory: the answer for the question saved above (the
         // model's streamed prose already went out token-by-token).
         keep(ac.signal.aborted ? shown : r.text, ac.signal.aborted || !!r.stopped)
