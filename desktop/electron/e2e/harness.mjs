@@ -12,6 +12,7 @@
 // into a temporary root) and a fresh engine data folder (startStack). On
 // failure the screenshot, video and trace stay in the test's output folder.
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -230,6 +231,24 @@ export const test = base.extend({
           const tr = await threadReport(m.pid, { sampleMs: 200, samples: 5 })
           report.threads.push({ host: m.type, ...tr })
           for (const line of formatThreadReport(tr, m.type)) console.log(line)
+        }
+        // gdb backtrace of the stalled renderer main thread at the timeout.
+        // Names the calling function that issued the blocking futex wait.
+        // Best-effort: gdb may be absent or ptrace restricted; recorded either way.
+        for (const m of hosts) {
+          const btLines = []
+          try {
+            const out = execFileSync('gdb', ['-batch', '-ex', 'set pagination off', '-ex', 'thread apply all bt', '-p', String(m.pid)], { timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+            btLines.push(...out.split('\n'))
+          } catch (e) {
+            const msg = (e.stderr || e.message || String(e)).split('\n')[0]
+            btLines.push(`[gdb-error] ${msg}`)
+          }
+          report.gdbBacktrace = report.gdbBacktrace || {}
+          report.gdbBacktrace[m.type] = btLines
+          fs.writeFileSync(testInfo.outputPath(`gdb-backtrace-${m.type.toLowerCase()}.txt`), btLines.join('\n'))
+          console.log(`[harness-gdb] host=${m.type} pid=${m.pid} lines=${btLines.length}`)
+          for (const l of btLines.slice(0, 40)) console.log(`[harness-gdb] ${l}`)
         }
         // Liveness probes after the dump (so the dump cannot be influenced by
         // them): can the renderer main thread execute anything, and does a
