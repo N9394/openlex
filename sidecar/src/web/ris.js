@@ -25,6 +25,7 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
+const { assertPublicUrl } = require('./guard')
 
 const API = () => process.env.OPENLEX_RIS_API || 'https://data.bka.gv.at/ris/api/v2.6'
 const PAGE_SIZES = { 10: 'Ten', 20: 'Twenty', 50: 'Fifty', 100: 'OneHundred' }
@@ -92,6 +93,7 @@ class RisClosed extends Error {
 /** fetch() for RIS: inside the window, one at a time, two seconds apart. */
 async function risFetch(url, { accept = 'application/json' } = {}) {
   if (!liveAllowed()) throw new RisClosed(`${WINDOW_TEXT} (Vienna time; also on Austrian public holidays)`)
+  await assertPublicUrl(url)
   return serial(async () => {
     const res = await fetch(url, { headers: { Accept: accept, 'User-Agent': UA }, signal: AbortSignal.timeout(30000) })
     if (!res.ok) throw new Error(`RIS → HTTP ${res.status}`)

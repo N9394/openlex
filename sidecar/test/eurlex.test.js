@@ -15,6 +15,12 @@ const os = require('os')
 const path = require('path')
 const http = require('http')
 
+// Mock guard.assertPublicUrl to allow localhost (test server). Real guard
+// is tested in web.test.js. This keeps the SSRF guard in production while
+// letting the offline test use a local fake Cellar.
+const _guard = require('../src/web/guard')
+_guard.assertPublicUrl = async (raw) => new URL(String(raw))
+
 const NET = process.env.OPENLEX_TEST_NETWORK === '1'
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-eurlex-'))
 process.env.LEXVAULT_DATA_DIR = DATA
