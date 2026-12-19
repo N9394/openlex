@@ -123,6 +123,7 @@ export const test = base.extend({
       ...(process.env.E2E_NO_SANDBOX ? ['--no-sandbox'] : []),
       ...(process.env.E2E_DISABLE_GPU ? ['--disable-gpu'] : []),
       ...(process.env.E2E_LAUNCH_FLAGS ? process.env.E2E_LAUNCH_FLAGS.split(/\s+/).filter(Boolean) : []),
+      ...(process.env.E2E_ENABLE_VERBOSE_LOG ? ['--enable-logging=stderr', '--v=1'] : []),
     ]
     console.log(`[harness] launch arm: ${armArgs.join(' ') || 'default'}`)
     const app = await electron.launch({
@@ -141,6 +142,8 @@ export const test = base.extend({
     // renderer console, engine to stack.engineLogs. Checked at teardown.
     const sseLines = []
     const collectSse = (line) => { for (const l of String(line).split('\n')) if (l.trim()) sseLines.push(l) }
+    const verboseLines = []
+    const collectVerbose = (d) => { for (const l of String(d).split('\n')) if (l.trim()) verboseLines.push(l) }
     app.process().stderr?.on('data', (d) => collectSse(d))
     // Both streams and the exit line from the moment of launch: a launch arm
     // that dies before the first window otherwise leaves no stderr behind.
@@ -148,6 +151,12 @@ export const test = base.extend({
     if (process.env.CI || process.env.E2E_VERBOSE) {
       app.process().stdout?.on('data', (d) => process.stdout.write(`[app] ${d}`))
       app.process().stderr?.on('data', (d) => process.stderr.write(`[electron] ${d}`))
+    }
+    // Verbose Chromium capture for E2E_ENABLE_VERBOSE_LOG runs: keep the tail
+    // so the last Chromium lines before the stall survive the stdout race.
+    if (process.env.E2E_ENABLE_VERBOSE_LOG) {
+      app.process().stdout?.on('data', collectVerbose)
+      app.process().stderr?.on('data', collectVerbose)
     }
     const page = await app.firstWindow()
     page.on('console', (m) => collectSse(m.text()))
@@ -227,6 +236,15 @@ export const test = base.extend({
         report.probes = {
           evaluate: await stage('renderer evaluate 1+1', page.evaluate(() => 1 + 1), 10_000),
           goto: await stage(`second goto ${page.url() || web}`, page.goto(page.url() || web, { timeout: 19_000, waitUntil: 'domcontentloaded' }).then(() => page.url()), 20_000),
+        }
+        // Verbose Chromium log tail at the timeout (not after teardown), so the
+        // last renderer lines before the park are captured while the process lives.
+        if (process.env.E2E_ENABLE_VERBOSE_LOG) {
+          const tail = verboseLines.slice(-40)
+          report.verboseLogTail = tail
+          fs.writeFileSync(testInfo.outputPath('verbose-log-tail.json'), JSON.stringify(tail, null, 2))
+          console.log(`[harness-verbose] tail lines=${tail.length}`)
+          for (const l of tail) console.log(`[harness-verbose] ${l}`)
         }
         fs.writeFileSync(testInfo.outputPath('proc-state.json'), JSON.stringify(report, null, 2))
         for (const line of formatProcReport(report)) console.log(line)
