@@ -9,6 +9,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 - **Tasks behind switches, all off by default:** the redaction check v2 (candidates from patterns, lists, heuristics, first names, capitalised words and GLiNER; GOWA classifies each one in context, and the lawyer reviews), a prompt-injection flag in the permission prompt (it never blocks), clause types on analysis cards, law-search reranking, request routing, and claim-support hints for the judge. Each task call adds one line to the AI record with counts and confidences, never content.
 - **Rule checks for the judge, on now:** numbers, dates and § / Art. references in a claim that do not appear in the cited source are handed to the judge agent as "possible mismatches". The judge always runs and decides. If the judge is unavailable, the lawyer sees these pointers as "possible mismatch (automatic check, please verify)".
 
+### Security
+- **Red-team corpus (English and German) extended to the MCP-result and e-mail surfaces.** The obeying fake model now also sees an e-mail read via the e-mail reader and a connector (MCP) tool result; six new cases (two e-mails, two MCP results, one German web page, one German law result). All cases are still blocked (asked with a warning, or refused without asking), so no gate bypass was found.
+
 ## [0.3.4] - 2026-10-31
 
 (0.3.1–0.3.3 were built but not published; their changes, listed below, ship with this release.)
