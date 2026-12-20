@@ -1,18 +1,19 @@
 # NSIS install flake rate: N independent silent-install attempts per launch
 # route against the pinned v0.3.4 windows-x64 installer (sha256 d30171e8…).
 #
-# Why: the NSIS stub crashed 0xC0000005 once in 4 windows-latest Start-Process
+# Why: the NSIS stub crashed 0xC0000005 in windows-latest Start-Process
 # attempts (faulting module System.dll) and the smoke harness retried it away.
-# This job measures the rate with raw counts instead of hiding it, and compares
-# the supported Start-Process route with a direct Node spawn.
+# v1 measured 6/24 crashes on windows-latest, FLAKY, route-independent. v2
+# replicates the same design on windows-2022 (image dependence) and enables WER
+# local dumps so a crash leaves a dump + .wer report, not only an event line.
 #
 # It says nothing about the GUI, Word or Lotus: no window is inspected and no
-# model runs. The JSON report is uploaded as an artifact.
+# model runs. The JSON report and the WER evidence are uploaded as artifacts.
 name: Windows NSIS flake rate
 
 on:
   push:
-    branches: [pod/nsis-install-flake-rate-v1]
+    branches: [pod/nsis-install-flake-rate-v1, pod/nsis-flake-windows2022-wer-v1]
   workflow_dispatch:
 
 permissions:
@@ -20,13 +21,17 @@ permissions:
   actions: read # download the pinned installer artifact from the Release run
 
 concurrency:
-  group: windows-nsis-flake-rate-${{ github.ref }}
+  group: windows-nsis-flake-rate-${{ github.ref }}-${{ matrix.os }}
   cancel-in-progress: true
 
 jobs:
   flake-rate:
-    name: 6 attempts per route, crash rate + faulting module (windows-latest)
-    runs-on: windows-latest
+    name: 6 attempts per route, crash rate + faulting module (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,6 +40,21 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - name: Enable WER local dumps for the installer stub
+        shell: pwsh
+        run: |
+          # A crash is an unhandled access violation, so WER handles it. LocalDumps
+          # keyed on the stub's exe name writes a minidump per crash; the .wer report
+          # in ReportArchive/ReportQueue carries the signature. Mini dump (type 1)
+          # keeps the artifact small; the module list is what identifies the fault.
+          $exe = 'OpenLex-0.3.4-windows-x64-setup.exe'
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\$exe"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -Value 'C:\wer-dumps' -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -Value 16 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
+          New-Item -ItemType Directory -Force -Path 'C:\wer-dumps' | Out-Null
+          Get-ItemProperty $key
       - name: Download the pinned v0.3.4 windows-x64 installer
         shell: pwsh
         env:
@@ -46,10 +66,25 @@ jobs:
         shell: pwsh
         run: |
           node desktop/electron/scripts/nsis-flake-rate.js --installer=installer/OpenLex-0.3.4-windows-x64-setup.exe --sha256=d30171e87a85b4c7edb1a2f79a44822dce83637382db88ff2942adb5b9c63f24 --attempts=6 --routes=start-process,node-spawn --out=flake-out
+      - name: Collect WER evidence
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path wer-evidence | Out-Null
+          Copy-Item 'C:\wer-dumps\*' wer-evidence -ErrorAction SilentlyContinue
+          $dirs = @("$env:LOCALAPPDATA\Microsoft\Windows\WER\ReportArchive", "$env:LOCALAPPDATA\Microsoft\Windows\WER\ReportQueue")
+          foreach ($d in $dirs) {
+            Get-ChildItem $d -Directory -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -match 'OpenLex|setup|lexvault' } |
+              ForEach-Object { Copy-Item $_.FullName (Join-Path wer-evidence ("wer-" + $_.Name)) -Recurse -ErrorAction SilentlyContinue }
+          }
+          Get-ChildItem wer-evidence -Recurse -File | Select-Object FullName, Length
       - name: Upload the flake evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-nsis-flake-rate
-          path: flake-out/
+          name: windows-nsis-flake-rate-${{ matrix.os }}
+          path: |
+            flake-out/
+            wer-evidence/
           if-no-files-found: warn
