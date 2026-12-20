@@ -114,3 +114,47 @@ test('server.js: chat keeps the turn in the window\'s conversation; the routes a
   assert.match(server, /keep\(ac\.signal\.aborted \? shown : r\.text/, 'a stopped answer keeps only what the window showed')
   assert.match(server, /p === '\/api\/sessions'[\s\S]{0,300}require\('\.\/session'\)\.handle/, 'the routes are served')
 })
+
+test('new session files/dirs are owner-only on posix (0600/0700)', () => {
+  const s = new Session('mode-check-1')
+  s.append('secret question', 'secret answer', { matterId: 'm1', client: 'test' })
+  const dirMode = fs.statSync(path.dirname(s.path)).mode & 0o777
+  const fileMode = fs.statSync(s.path).mode & 0o777
+  if (process.platform !== 'win32') {
+    assert.strictEqual(dirMode, 0o700, `session dir mode should be 0700, got ${dirMode.toString(8)}`)
+    assert.strictEqual(fileMode, 0o600, `session file mode should be 0600, got ${fileMode.toString(8)}`)
+  }
+  // behavior unchanged: content readable and round-trips
+  const h = s.history()
+  assert.strictEqual(h.length, 2)
+  assert.strictEqual(h[0].content, 'secret question')
+  assert.strictEqual(h[1].content, 'secret answer')
+
+  // trim rewrite also keeps/tightens to 0600
+  for (let i = 0; i < 5; i++) s.append(`q${i}`, `a${i}`)
+  const fileModeAfter = fs.statSync(s.path).mode & 0o777
+  if (process.platform !== 'win32') {
+    assert.strictEqual(fileModeAfter, 0o600, `session file mode after trim should be 0600, got ${fileModeAfter.toString(8)}`)
+  }
+  assert.ok(s.history().length >= 2)
+  s.clear()
+})
+
+test('existing session file remains readable after mode hardening', () => {
+  // Simulate a pre-existing session file with lax mode (as created before this fix).
+  const dir = path.join(DATA, 'sessions')
+  fs.mkdirSync(dir, { recursive: true })
+  const p = path.join(dir, 'legacy.jsonl')
+  const line = JSON.stringify({ role: 'user', content: 'old', at: new Date().toISOString() }) + '\n'
+  fs.writeFileSync(p, line, { encoding: 'utf8', mode: 0o644 })
+  const s = new Session('legacy')
+  const h = s.history()
+  assert.strictEqual(h.length, 1)
+  assert.strictEqual(h[0].content, 'old')
+  // Appending should still work and keep content readable.
+  s.append('new', 'answer')
+  const h2 = s.history()
+  assert.strictEqual(h2.length, 3)
+  assert.strictEqual(h2[0].content, 'old')
+  s.clear()
+})
