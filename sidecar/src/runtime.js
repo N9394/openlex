@@ -463,11 +463,43 @@ async function switchModel() {
 
 function isOwned() { return started }
 
+// A stop must not outlive itself. SIGTERM can be ignored by a wedged engine,
+// and a survivor keeps the model in RAM/VRAM and the port bound, so the next
+// spawn collides or the runtime "attaches" to the process it meant to replace.
+// Escalate once after a bounded grace; the timer stays referenced until the
+// child exits so a sidecar that quits right after stop() still delivers it.
+const REAP_GRACE_MS = (() => {
+  const n = Number(process.env.OPENLEX_ENGINE_REAP_GRACE_MS)
+  return Number.isFinite(n) && n > 0 ? n : 1000
+})()
+
 function stop() {
-  if (proc) {
-    started = false // intentional stop — don't warn on exit
-    try { proc.kill('SIGTERM') } catch {}
-  }
+  if (!proc) return
+  const child = proc
+  started = false // intentional stop — don't warn on exit
+  try { child.kill('SIGTERM') } catch {}
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const t = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) { try { child.kill('SIGKILL') } catch {} }
+  }, REAP_GRACE_MS)
+  child.once('exit', () => clearTimeout(t))
 }
 
-module.exports = { ensureLlama, isOwned, stop, resolveModelPath, serverBuild, tierConfig, switchModel, safeJoin }
+/**
+ * A request timeout means the engine stopped answering: reap the child this
+ * process owns (never an attached server) so the next request spawns fresh.
+ * Resolves when the child exits; SIGKILL bounds the wait to REAP_GRACE_MS.
+ */
+function reap(reason) {
+  if (!started || !proc) return Promise.resolve(false)
+  const child = proc
+  console.warn(`[llama] ${reason}: reaping the owned engine (pid ${child.pid})`)
+  const gone = new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve()
+    child.once('exit', resolve)
+  })
+  stop()
+  return gone.then(() => true)
+}
+
+module.exports = { ensureLlama, isOwned, stop, reap, resolveModelPath, serverBuild, tierConfig, switchModel, safeJoin }

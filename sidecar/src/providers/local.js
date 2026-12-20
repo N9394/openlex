@@ -38,7 +38,14 @@ function armStreamTimeout(req, state) {
       const message = state.sawData
         ? `the model stopped answering for ${Math.round(idle / 1000)}s`
         : `the model did not start answering within ${Math.round(idle / 1000)}s`
+      // Remember why: once the response is flowing, destroying the request
+      // surfaces as a response-stream error (ECONNRESET), not this typed one.
+      state.timedOut = { code, message }
       req.destroy(Object.assign(new Error(message), { code }))
+      // A request that timed out is not a child that was reaped: the engine
+      // may be wedged holding the model. Reap the one we own; the next request
+      // respawns it lazily. Attached servers are left alone by runtime.reap().
+      try { require('../runtime').reap(code) } catch { /* no runtime (unit stub) */ }
     })
   }
   arm(FIRST_TOKEN_TIMEOUT_MS)
@@ -256,6 +263,7 @@ async function chatWithReasoning(messages, opts = {}) {
   const payload = JSON.stringify(body)
 
   let markFirstData = null
+  const timeoutState = { sawData: false }
   const stream = await new Promise((resolve, reject) => {
     const req = http.request(
       { host: url.hostname, port: url.port, method: 'POST', path: chatPath,
@@ -271,7 +279,7 @@ async function chatWithReasoning(messages, opts = {}) {
       }
     )
     req.on('error', reject)
-    markFirstData = armStreamTimeout(req, { sawData: false })
+    markFirstData = armStreamTimeout(req, timeoutState)
     if (opts.signal) opts.signal.addEventListener('abort', () => req.destroy(new Error('aborted')), { once: true })
     req.write(payload)
     req.end()
@@ -283,45 +291,55 @@ async function chatWithReasoning(messages, opts = {}) {
   let reasoningChars = 0
   let buffer = ''
 
-  for await (const chunk of stream) {
-    markFirstData?.()
-    buffer += chunk.toString('utf8')
-    let idx
-    while ((idx = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, idx).trim()
-      buffer = buffer.slice(idx + 1)
-      if (!line.startsWith('data:')) continue
-      const data = line.slice(5).trim()
-      if (data === '[DONE]') continue
-      let delta = null
-      try {
-        delta = JSON.parse(data).choices?.[0]?.delta || {}
-      } catch { continue } // partial frames — skip, never swallow the guard
-      if (delta.reasoning_content) {
-        reasoningChars += String(delta.reasoning_content).length
-        reasoning += delta.reasoning_content
-        opts.onReasoning?.(delta.reasoning_content)
-        // Hard client-side thinking cap. The server-side --reasoning-budget
-        // flag is the primary bound, but servers WITHOUT it (old builds,
-        // manually started llama-server) monologue unbounded and starve
-        // the JSON that follows — the 21-98s "thinking" stalls in the
-        // field. Budget ≈ chars/4. The model often emits stray whitespace
-        // as early content, so "no content" means <50 substantive chars,
-        // not literally empty. Abort with a distinctive error so the
-        // agent can retry the call with thinking disabled. MUST throw
-        // outside any try/catch (a swallow-catch here made an earlier
-        // guard dead code — 2026-08-15 incident).
-        if (reasoningChars / 4 > (budget * 2) && String(content).trim().length < 50) {
-          const err = new Error('THINK_OVERFLOW: thinking exceeded the budget with no content')
-          err.code = 'THINK_OVERFLOW'
-          throw err
+  try {
+    for await (const chunk of stream) {
+      markFirstData?.()
+      buffer += chunk.toString('utf8')
+      let idx
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).trim()
+        buffer = buffer.slice(idx + 1)
+        if (!line.startsWith('data:')) continue
+        const data = line.slice(5).trim()
+        if (data === '[DONE]') continue
+        let delta = null
+        try {
+          delta = JSON.parse(data).choices?.[0]?.delta || {}
+        } catch { continue } // partial frames — skip, never swallow the guard
+        if (delta.reasoning_content) {
+          reasoningChars += String(delta.reasoning_content).length
+          reasoning += delta.reasoning_content
+          opts.onReasoning?.(delta.reasoning_content)
+          // Hard client-side thinking cap. The server-side --reasoning-budget
+          // flag is the primary bound, but servers WITHOUT it (old builds,
+          // manually started llama-server) monologue unbounded and starve
+          // the JSON that follows — the 21-98s "thinking" stalls in the
+          // field. Budget ≈ chars/4. The model often emits stray whitespace
+          // as early content, so "no content" means <50 substantive chars,
+          // not literally empty. Abort with a distinctive error so the
+          // agent can retry the call with thinking disabled. MUST throw
+          // outside any try/catch (a swallow-catch here made an earlier
+          // guard dead code — 2026-08-15 incident).
+          if (reasoningChars / 4 > (budget * 2) && String(content).trim().length < 50) {
+            const err = new Error('THINK_OVERFLOW: thinking exceeded the budget with no content')
+            err.code = 'THINK_OVERFLOW'
+            throw err
+          }
+        }
+        if (delta.content) {
+          content += delta.content
+          opts.onContent?.(delta.content) // token streaming for the pane
         }
       }
-      if (delta.content) {
-        content += delta.content
-        opts.onContent?.(delta.content) // token streaming for the pane
-      }
     }
+  } catch (err) {
+    // The idle timeout destroys the request, but once the response flows the
+    // reader sees a response-stream error (ECONNRESET "aborted"), not the
+    // typed code. Map it back so callers can retry on a named condition.
+    if (timeoutState.timedOut && !String(err.code || '').endsWith('_TIMEOUT')) {
+      throw Object.assign(new Error(timeoutState.timedOut.message), { code: timeoutState.timedOut.code, cause: err })
+    }
+    throw err
   }
   // A reply with nothing in it is a silent no-response downstream (the agent
   // would fail on a JSON parse of ""): make it a typed, retryable error.
