@@ -131,7 +131,6 @@ if (process.env.LEXVAULT_LOCAL_MODE === '1') {
 app.use((req, res) => {
     res.status(404).json({
         error: 'Not Found',
-        message: `Cannot ${req.method} ${req.path}`,
     });
 });
 app.use(errorHandler_1.errorHandler);
