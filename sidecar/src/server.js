@@ -1168,18 +1168,23 @@ async function handle(req, res) {
     }
 
     // Spending meter + monthly limit for online AI (spend.js).
-    if (req.method === 'GET' && p === '/api/spend') {
-      return sendJson(res, 200, require('./spend').status())
-    }
-    if (req.method === 'POST' && p === '/api/spend/cap') {
-      const body = await readBody(req)
-      try {
-        const st = require('./spend').setCap(body.cap === null || body.cap === '' || body.cap === undefined ? null : Number(body.cap))
-        hub.publish('provider-changed', {}, clientOf(req))
-        return sendJson(res, 200, st)
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+    if (p === '/api/spend' || p === '/api/spend/cap') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+      if (req.method === 'GET' && p === '/api/spend') {
+        return sendJson(res, 200, require('./spend').status())
       }
+      if (req.method === 'POST' && p === '/api/spend/cap') {
+        const body = await readBody(req)
+        try {
+          const st = require('./spend').setCap(body.cap === null || body.cap === '' || body.cap === undefined ? null : Number(body.cap))
+          hub.publish('provider-changed', {}, clientOf(req))
+          return sendJson(res, 200, st)
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message })
+        }
+      }
+      return sendJson(res, 405, { error: 'method not allowed' })
     }
 
     // "Download a local model": Ollama / llama.cpp on this computer (local_models.js).
@@ -1596,6 +1601,8 @@ async function handle(req, res) {
 
     // What OpenLex did per request (activity.js): asked, looked at, where data went, result.
     if (req.method === 'GET' && p === '/api/activity') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       return sendJson(res, 200, { activity: require('./activity').list(url.searchParams.get('matterId') || null, +(url.searchParams.get('limit') || 20)) })
     }
     // ── documents: attach (read on this computer), analyse, export ──────────
