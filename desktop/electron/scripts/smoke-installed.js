@@ -409,12 +409,10 @@ async function installerMode() {
     return { file: path.basename(installer), bytes: fs.statSync(installer).size, sha256: got }
   })
 
-  await step('2 install', async () => {
-    const t0 = Date.now()
+  const runInstallerOnce = () => {
     // Run it through PowerShell Start-Process, the invocation scripts/install.ps1
-    // uses. A direct Node spawn of the NSIS exe exited 0xC0000005 on
-    // windows-latest and windows-2022 before writing a file; the same exe
-    // started by Start-Process installs normally. /S is NSIS silent mode,
+    // uses. A direct Node spawn of the NSIS exe exited 0xC0000005 every time;
+    // the same exe started by Start-Process installs. /S is NSIS silent mode,
     // /currentuser keeps an elevated runner on the per-user install.
     const script = [
       `$p = Start-Process -FilePath '${installer.replace(/'/g, "''")}' -ArgumentList '/S','/currentuser' -PassThru`,
@@ -423,20 +421,40 @@ async function installerMode() {
       'exit $p.ExitCode',
     ].join('; ')
     const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8', timeout: 600000 })
-    if (r.error) throw new Error(`could not run the installer: ${r.error.message}`)
-    const code = r.status
-    if (code !== 0) {
-      const listing = []
-      const programs = path.join(process.env.LOCALAPPDATA || '', 'Programs')
-      try { for (const n of fs.readdirSync(programs)) listing.push(path.join(programs, n)) } catch { /* none */ }
-      throw new Error(`silent install exited ${code} (0x${(code >>> 0).toString(16)}); %LOCALAPPDATA%\\Programs: ${listing.length ? listing.join(', ') : '(empty)'}; ${(r.stderr || '').trim().slice(0, 500)}`)
+    if (r.error) return { exit: null, error: r.error.message }
+    return { exit: r.status, stderr: (r.stderr || '').trim().slice(0, 500) }
+  }
+  const killInstalledApp = () => new Promise((resolve) => {
+    if (process.platform !== 'win32') return resolve()
+    spawn('taskkill', ['/im', 'OpenLex.exe', '/T', '/F'], { stdio: 'ignore', windowsHide: true }).once('exit', resolve).once('error', resolve)
+  })
+
+  await step('2 install', async () => {
+    // windows-latest (Server 2025) crashed the NSIS stub in System.dll
+    // (0xC0000005) before writing a file, then installed cleanly on the next
+    // attempt; windows-2022 never did. One bounded retry, every attempt kept
+    // in the report, so the flake is recorded instead of hidden.
+    const attempts = []
+    for (let i = 1; i <= 2; i++) {
+      const t0 = Date.now()
+      const r = runInstallerOnce()
+      attempts.push({
+        attempt: i,
+        exit: r.exit,
+        hex: r.exit === null ? null : `0x${(r.exit >>> 0).toString(16)}`,
+        seconds: Math.round((Date.now() - t0) / 1000),
+        ...(r.error ? { error: r.error } : {}),
+      })
+      // One-click NSIS may start the app at the end of a silent install, and a
+      // crashed attempt can leave a process behind: close it either way.
+      await killInstalledApp()
+      if (r.exit === 0) return { attempts, retried: attempts.length > 1 }
+      if (i < 2) await sleep(5000)
     }
-    // One-click NSIS may start the app at the end of a silent install: close it,
-    // the launch step starts its own instance.
-    if (process.platform === 'win32') {
-      await new Promise((r) => spawn('taskkill', ['/im', 'OpenLex.exe', '/T', '/F'], { stdio: 'ignore', windowsHide: true }).once('exit', r).once('error', r))
-    }
-    return { exit: code, seconds: Math.round((Date.now() - t0) / 1000) }
+    const listing = []
+    const programs = path.join(process.env.LOCALAPPDATA || '', 'Programs')
+    try { for (const n of fs.readdirSync(programs)) listing.push(path.join(programs, n)) } catch { /* none */ }
+    throw new Error(`silent install failed ${attempts.length} times (${attempts.map((a) => a.hex).join(', ')}); %LOCALAPPDATA%\\Programs: ${listing.length ? listing.join(', ') : '(empty)'}`)
   })
 
   const installed = await step('3 files', async () => {
