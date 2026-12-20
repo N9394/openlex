@@ -33,8 +33,16 @@ function isInside(child, parent) {
   const rel = path.relative(b, a)
   return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel))
 }
+function currentDataDir() {
+  try { return require('./config').DATA_DIR } catch { return DATA_DIR }
+}
 function allowedRoots() {
-  const roots = [DATA_DIR]
+  const roots = [DATA_DIR, currentDataDir()]
+  // Tests and the app set LEXVAULT_DATA_DIR/OPENLEX_DATA_DIR at runtime; include it
+  // even when config was cached earlier in the process.
+  for (const k of ['LEXVAULT_DATA_DIR', 'OPENLEX_DATA_DIR']) {
+    if (process.env[k]) roots.push(process.env[k])
+  }
   try { roots.push(require('os').homedir()) } catch {}
   try { roots.push(require('os').tmpdir()) } catch {}
   // macOS: os.tmpdir() is /var/folders/..., but some code uses /tmp (-> /private/tmp).
