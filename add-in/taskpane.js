@@ -957,6 +957,10 @@
   function escHtml(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
   }
+  // Allow only http(s) links in rendered hrefs (blocks javascript:, data:, file:, etc.)
+  function safeHttpUrl(raw) {
+    try { const u = new URL(String(raw || '')); return (u.protocol === 'https:' || u.protocol === 'http:') ? String(raw) : ''; } catch { return ''; }
+  }
   function inlineMd(s) {
     return s
       .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -2931,8 +2935,8 @@
       case 'active': return statusCard('ok', 'Active', `Subscription · ${P.words.plural((lic.jurisdictions || []).length, 'jurisdiction')} · until ${new Date(lic.expiresAt).toLocaleDateString()}.`)
       case 'no_token': return statusCard('neutral', 'No sign-in token', 'OpenLex works offline; downloads need your sign-in token.')
       case 'community': return statusCard('ok', 'Open-source edition', 'No licence needed. Use the AI on this computer or your own AI service; add law collections here.')
-      case 'invalid_token': return statusCard('bad', 'Token not accepted', 'This token does not belong to an active subscription.', lic.accountUrl ? `<a class="btn btn-small" href="${escHtml(lic.accountUrl)}" target="_blank" rel="noopener">Open your account</a>` : '')
-      case 'expired': return statusCard('bad', 'Subscription ended', 'Renew to keep getting downloads and updates.', lic.accountUrl ? `<a class="btn btn-small" href="${escHtml(lic.accountUrl)}" target="_blank" rel="noopener">Renew</a>` : '')
+      case 'invalid_token': { const u = safeHttpUrl(lic.accountUrl); return statusCard('bad', 'Token not accepted', 'This token does not belong to an active subscription.', u ? `<a class="btn btn-small" href="${escHtml(u)}" target="_blank" rel="noopener">Open your account</a>` : '') }
+      case 'expired': { const u = safeHttpUrl(lic.accountUrl); return statusCard('bad', 'Subscription ended', 'Renew to keep getting downloads and updates.', u ? `<a class="btn btn-small" href="${escHtml(u)}" target="_blank" rel="noopener">Renew</a>` : '') }
       case 'offline': return statusCard('warn', 'Licence server not reachable', 'A saved licence may still work offline.')
       default: return statusCard('neutral', lic.status || 'Unknown', lic.error || '')
     }
