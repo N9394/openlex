@@ -130,17 +130,8 @@ function addFolder(folder, matterId = '') {
   if (lst.isSymbolicLink()) throw new Error(`symlink not allowed for library folder: ${abs}`)
   if (!lst.isDirectory()) throw new Error(`not a folder: ${abs}`)
   const real = fs.realpathSync(abs)
-  // Boundary: folder must be within an allowed root (home, DATA_DIR, workspace).
+  // Boundary: folder must be within an allowed root (home, DATA_DIR, workspace, temp).
   assertInsideAllowed(real, 'library folder')
-  // Also reject if realpath differs from resolved path (symlink component in middle).
-  if (real !== path.resolve(abs)) {
-    // On macOS /var -> /private/var can differ; only reject when it escapes.
-    // If realpath is inside allowed roots we already checked; but ensure no symlink escape.
-    // A differing realpath means a symlink was traversed - reject to be safe.
-    // (Compare normalized forms; allow case-only differences on case-insensitive FS.)
-    const norm = (p) => process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p
-    if (norm(real) !== norm(path.resolve(abs))) throw new Error(`symlink escape not allowed for library folder: ${abs}`)
-  }
   const s = readState()
   s.folders = s.folders.filter((f) => f.path !== real && f.path !== abs)
   s.folders.push({ path: real, matterId: matterId || '', addedAt: new Date().toISOString() })
