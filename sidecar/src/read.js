@@ -186,9 +186,39 @@ async function emlText(buf, opts) {
   }
 }
 
+function realOf(p) { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
+function inside(child, root) { const r = path.relative(path.resolve(root), path.resolve(child)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)) }
+
+/**
+ * Containment boundary for raw path reads: a file path must resolve inside an
+ * allowed root (matter folders, workspace, or current working folder). Symlinks
+ * are resolved so an in-root link pointing out is rejected. Used as defense in
+ * depth behind resolveDoc() caller-side strict resolution.
+ */
+function assertContained(file, { roots = [], label = 'file' } = {}) {
+  if (!roots.length) return
+  const abs = path.resolve(file)
+  const real = realOf(abs)
+  const ok = roots.some((root) => {
+    const rr = path.resolve(root)
+    return inside(abs, rr) && inside(real, realOf(rr))
+  })
+  if (!ok) throw new Error(`"${label}" is outside the allowed folders, so OpenLex may not read it`)
+}
+
+function defaultRoots(matterId) {
+  const roots = []
+  try { roots.push(...require('./workflows').matterFolders(matterId)) } catch { /* no matter context */ }
+  try { roots.push(require('./workspace').base()) } catch { /* no workspace */ }
+  try { const fo = require('./folder'); const cur = fo.current?.(); if (cur?.root) roots.push(cur.root) } catch { /* no folder */ }
+  return roots.filter(Boolean)
+}
+
 /**
  * Read one file. `src` is { file } (a path) or { buffer, name }.
  * opts.ocr: OCR scanned PDF pages on this computer (default true).
+ * opts.roots: when set (array), path reads must resolve inside one of these roots.
+ * opts.matterId + opts.strict: compute allowed roots (matter folders + workspace + folder) and enforce.
  */
 async function readDocument(src = {}, opts = {}) {
   const name = String(src.name || (src.file ? path.basename(src.file) : 'document')).slice(0, 200)
@@ -196,6 +226,8 @@ async function readDocument(src = {}, opts = {}) {
   if (OLD[ext]) { const e = new Error(`${name}: ${OLD[ext]}`); e.code = 'UNSUPPORTED'; throw e }
   let buf = src.buffer
   if (!buf) {
+    const roots = Array.isArray(opts.roots) ? opts.roots : (opts.strict ? defaultRoots(opts.matterId || null) : null)
+    if (roots && roots.length) assertContained(src.file, { roots, label: name })
     const st = fs.statSync(src.file)
     limits.checkSize(name, st.size)
     buf = fs.readFileSync(src.file)
@@ -239,4 +271,4 @@ async function readDocument(src = {}, opts = {}) {
   return { name, kind, bytes: buf.length, text, chars: text.length, pages: pagesOf(text), ocrPages, tokens: tokensFor(text), ...(attachments ? { attachments } : {}) }
 }
 
-module.exports = { readDocument, tokensFor, pagesOf, htmlText, rtfText, xlsxText, SUPPORTED }
+module.exports = { readDocument, tokensFor, pagesOf, htmlText, rtfText, xlsxText, SUPPORTED, assertContained, defaultRoots }
