@@ -45,6 +45,43 @@ jobs:
         shell: pwsh
         run: |
           node desktop/electron/scripts/smoke-installed.js --installer=installer/OpenLex-0.3.4-windows-x64-setup.exe --sha256=d30171e87a85b4c7edb1a2f79a44822dce83637382db88ff2942adb5b9c63f24 --version=0.3.4 --out=smoke-out
+      # The crash of 2026-12-20 is why this exists: the installer exited
+      # 0xC0000005 on the runner before writing any file. Keep the evidence
+      # (faulting module, Defender, 7z payload, a Start-Process retry) next time.
+      - name: Diagnostics (installer crash)
+        if: failure()
+        shell: pwsh
+        run: |
+          $out = "smoke-out/diagnostics.txt"
+          $tee = { Tee-Object -FilePath $out -Append }
+          "== host ==" | & $tee
+          (Get-ComputerInfo | Select-Object WindowsProductName,WindowsVersion,OsBuildNumber,OsArchitecture) | Out-String | & $tee
+          "== installer ==" | & $tee
+          (Get-Item installer\OpenLex-0.3.4-windows-x64-setup.exe).VersionInfo | Format-List | Out-String | & $tee
+          "== Application Error / WER (last 15 min) ==" | & $tee
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting' } |
+            Select-Object -First 8 TimeCreated,ProviderName,Id,Message | Format-List | Out-String -Width 400 | & $tee
+          "== Defender ==" | & $tee
+          (Get-MpComputerStatus | Select-Object AMServiceEnabled,RealTimeProtectionEnabled,AntivirusEnabled) | Out-String | & $tee
+          Get-MpThreatDetection -ErrorAction SilentlyContinue | Select-Object -First 8 InitialDetectionTime,ThreatID,Resources | Format-List | Out-String -Width 400 | & $tee
+          "== 7z listing ==" | & $tee
+          $seven = "$env:ProgramFiles\7-Zip\7z.exe"; if (-not (Test-Path $seven)) { $seven = '7z' }
+          & $seven l installer\OpenLex-0.3.4-windows-x64-setup.exe 2>&1 | Select-Object -First 60 | & $tee
+          "== 7z extract ==" | & $tee
+          & $seven x -y -o"$env:TEMP\openlex-extract" installer\OpenLex-0.3.4-windows-x64-setup.exe 2>&1 | Select-Object -Last 15 | & $tee
+          Get-ChildItem "$env:TEMP\openlex-extract" -ErrorAction SilentlyContinue | Select-Object Name,Length | Out-String | & $tee
+          "== Start-Process probe (/S /currentuser, 20 s) ==" | & $tee
+          $p = Start-Process -FilePath (Get-Item installer\OpenLex-0.3.4-windows-x64-setup.exe).FullName -ArgumentList '/S','/currentuser' -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { "exited: $($p.ExitCode) (0x$('{0:x}' -f $p.ExitCode))" | & $tee } else { "still running after 20 s" | & $tee; Stop-Process -Id $p.Id -Force }
+          "== after probe ==" | & $tee
+          Get-ChildItem "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | Select-Object Name | Out-String | & $tee
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\*\OpenLex.exe" -ErrorAction SilentlyContinue | Select-Object FullName | Out-String | & $tee
+          "== Application Error after probe ==" | & $tee
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting' } |
+            Select-Object -First 4 TimeCreated,ProviderName,Message | Format-List | Out-String -Width 400 | & $tee
       - name: Upload the smoke evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
