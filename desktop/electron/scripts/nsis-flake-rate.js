@@ -45,6 +45,8 @@ const { spawn, spawnSync } = require("child_process")
 
 const argv = process.argv.slice(2)
 const arg = (name, dflt) => {
+  const eq = argv.find((a) => a.startsWith(`--${name}=`))
+  if (eq !== undefined) return eq.slice(name.length + 3)
   const i = argv.indexOf(`--${name}`)
   return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : dflt
 }
