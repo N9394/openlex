@@ -1,0 +1,55 @@
+# NSIS install flake rate: N independent silent-install attempts per launch
+# route against the pinned v0.3.4 windows-x64 installer (sha256 d30171e8…).
+#
+# Why: the NSIS stub crashed 0xC0000005 once in 4 windows-latest Start-Process
+# attempts (faulting module System.dll) and the smoke harness retried it away.
+# This job measures the rate with raw counts instead of hiding it, and compares
+# the supported Start-Process route with a direct Node spawn.
+#
+# It says nothing about the GUI, Word or Lotus: no window is inspected and no
+# model runs. The JSON report is uploaded as an artifact.
+name: Windows NSIS flake rate
+
+on:
+  push:
+    branches: [pod/nsis-install-flake-rate-v1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # download the pinned installer artifact from the Release run
+
+concurrency:
+  group: windows-nsis-flake-rate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake-rate:
+    name: 6 attempts per route, crash rate + faulting module (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Download the pinned v0.3.4 windows-x64 installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50602784633 --repo ${{ github.repository }} --name desktop-win-x64 --dir installer
+          Get-ChildItem installer
+      - name: Measure the flake rate
+        shell: pwsh
+        run: |
+          node desktop/electron/scripts/nsis-flake-rate.js --installer=installer/OpenLex-0.3.4-windows-x64-setup.exe --sha256=d30171e87a85b4c7edb1a2f79a44822dce83637382db88ff2942adb5b9c63f24 --attempts=6 --routes=start-process,node-spawn --out=flake-out
+      - name: Upload the flake evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-nsis-flake-rate
+          path: flake-out/
+          if-no-files-found: warn
