@@ -1,0 +1,133 @@
+# NSIS stub crash isolation: one cell per runner, N=6 attempts each.
+#
+# v1 measured 6/24 silent installs of the pinned v0.3.4 windows-x64 setup
+# crashing 0xC0000005 (System.dll+0x1581) before writing a file, on
+# windows-latest, route-independent. This matrix narrows the trigger:
+#
+#   baseline       pinned setup.exe, Start-Process (the supported route)
+#   extract-only   7z extraction of the same setup.exe, never executed
+#   defender-off   Defender real-time monitoring off (recorded whether applied)
+#   alternate-stub the public v0.3.0 setup.exe (older stub), same attempts
+#
+# Each cell is a separate runner so the cells cannot contaminate each other.
+# WER local dumps are enabled for the stub exe names, so a crash leaves a
+# minidump + .wer report, not just an event-log line. The merge job applies the
+# preregistered verdict rule to the baseline of the same matrix.
+name: Windows NSIS crash isolation
+
+on:
+  push:
+    branches: [pod/nsis-crash-isolation-v1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # download the pinned installer artifact from the Release run
+
+concurrency:
+  group: windows-nsis-crash-isolation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cell:
+    name: isolation cell ${{ matrix.cell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [baseline, extract-only, defender-off, alternate-stub]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Enable WER local dumps for the stub exe names
+        shell: pwsh
+        run: |
+          # Mini dump (type 1) keeps the artifact small; the module list is what
+          # identifies the fault. One key per setup exe name used by the cells.
+          foreach ($exe in @('OpenLex-0.3.4-windows-x64-setup.exe', 'OpenLex-0.3.0-windows-x64-setup.exe')) {
+            $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\$exe"
+            New-Item -Path $key -Force | Out-Null
+            New-ItemProperty -Path $key -Name DumpFolder -Value 'C:\wer-dumps' -PropertyType ExpandString -Force | Out-Null
+            New-ItemProperty -Path $key -Name DumpCount -Value 16 -PropertyType DWord -Force | Out-Null
+            New-ItemProperty -Path $key -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
+          }
+          New-Item -ItemType Directory -Force -Path 'C:\wer-dumps' | Out-Null
+      - name: Download the pinned v0.3.4 windows-x64 installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50602784633 --repo ${{ github.repository }} --name desktop-win-x64 --dir installer
+          Get-ChildItem installer
+      - name: Download the alternate (v0.3.0) windows-x64 installer
+        if: matrix.cell == 'alternate-stub'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.3.0 --repo ${{ github.repository }} --pattern "OpenLex-0.3.0-windows-x64-setup.exe" --dir alternate
+          Get-ChildItem alternate
+      - name: Run the isolation cell
+        shell: pwsh
+        run: |
+          $alt = ''
+          if (Test-Path 'alternate/OpenLex-0.3.0-windows-x64-setup.exe') {
+            $alt = '--alternate-installer=alternate/OpenLex-0.3.0-windows-x64-setup.exe --alternate-sha256=7272f2df23334fe93faf6ee1342f2218a84a99e86932fd7ac820f2c0f3286109'
+          }
+          node desktop/electron/scripts/nsis-crash-isolation.js --installer=installer/OpenLex-0.3.4-windows-x64-setup.exe --sha256=d30171e87a85b4c7edb1a2f79a44822dce83637382db88ff2942adb5b9c63f24 --attempts=6 --cell=${{ matrix.cell }} --out=isolation-out $alt
+      - name: Collect WER evidence
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path wer-evidence | Out-Null
+          Copy-Item 'C:\wer-dumps\*' wer-evidence -ErrorAction SilentlyContinue
+          $dirs = @("$env:LOCALAPPDATA\Microsoft\Windows\WER\ReportArchive", "$env:LOCALAPPDATA\Microsoft\Windows\WER\ReportQueue")
+          foreach ($d in $dirs) {
+            Get-ChildItem $d -Directory -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -match 'OpenLex|setup|lexvault' } |
+              ForEach-Object { Copy-Item $_.FullName (Join-Path wer-evidence ("wer-" + $_.Name)) -Recurse -ErrorAction SilentlyContinue }
+          }
+          Get-ChildItem wer-evidence -Recurse -File | Select-Object FullName, Length
+      - name: Upload the cell evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nsis-isolation-${{ matrix.cell }}
+          path: |
+            isolation-out/
+            wer-evidence/
+          if-no-files-found: warn
+
+  merge:
+    name: merge cells and apply the preregistered verdict
+    needs: cell
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nsis-isolation-*
+          merge-multiple: true
+          path: matrix-in
+      - name: Merge
+        run: |
+          ls -R matrix-in
+          node desktop/electron/scripts/nsis-crash-isolation.js --merge=matrix-in
+      - name: Upload the matrix
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nsis-isolation-matrix
+          path: matrix-in/isolation-matrix.json
+          if-no-files-found: warn
