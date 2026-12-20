@@ -21,7 +21,7 @@ permissions:
   actions: read # download the pinned installer artifact from the Release run
 
 concurrency:
-  group: windows-nsis-flake-rate-${{ github.ref }}-${{ matrix.os }}
+  group: windows-nsis-flake-rate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
