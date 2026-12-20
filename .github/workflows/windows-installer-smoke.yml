@@ -1,0 +1,54 @@
+# Smoke test of the INSTALLED OpenLex desktop build on a real Windows runner.
+#
+# Builds nothing: it downloads the pinned v0.3.4 windows-x64 installer from
+# Release run 50602784633 (sha256 d30171e8…), silently installs it, starts the
+# app, asks its engine one synthetic question through a fake local model, and
+# checks that provider + conversation survive a restart.
+#
+# It says nothing about the GUI, Word or Lotus: no window is inspected and no
+# real model runs. The JSON report and logs are uploaded as an artifact.
+name: Windows installer smoke
+
+on:
+  push:
+    branches: [pod/windows-installer-smoke-v1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # download the pinned installer artifact from the Release run
+
+concurrency:
+  group: windows-installer-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: silent install, launch, stub answer, persistence (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Download the pinned v0.3.4 windows-x64 installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50602784633 --repo ${{ github.repository }} --name desktop-win-x64 --dir installer
+          Get-ChildItem installer
+      - name: Install, launch, stub answer, persistence
+        shell: pwsh
+        run: |
+          node desktop/electron/scripts/smoke-installed.js --installer=installer/OpenLex-0.3.4-windows-x64-setup.exe --sha256=d30171e87a85b4c7edb1a2f79a44822dce83637382db88ff2942adb5b9c63f24 --version=0.3.4 --out=smoke-out
+      - name: Upload the smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-smoke
+          path: smoke-out/
+          if-no-files-found: warn
