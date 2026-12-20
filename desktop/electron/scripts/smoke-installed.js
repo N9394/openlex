@@ -31,7 +31,7 @@ const path = require('path')
 const http = require('http')
 const net = require('net')
 const crypto = require('crypto')
-const { spawn } = require('child_process')
+const { spawn, spawnSync } = require('child_process')
 
 const SESSION_ID = 'smoke-session'
 const MARKER = 'STUB_OK'
@@ -367,6 +367,15 @@ async function engineMode(engineDir) {
 }
 
 function findInstalledExe() {
+  // electron-builder's per-user default is %LOCALAPPDATA%\Programs\<app>; the
+  // folder is the package name (lexvault-app), not the product name.
+  const programs = path.join(process.env.LOCALAPPDATA || '', 'Programs')
+  if (fs.existsSync(programs)) {
+    for (const name of fs.readdirSync(programs)) {
+      const exe = path.join(programs, name, 'OpenLex.exe')
+      if (fs.existsSync(exe)) return { dir: path.join(programs, name), exe }
+    }
+  }
   const bases = [
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'OpenLex'),
     path.join(process.env.LOCALAPPDATA || '', 'OpenLex'),
@@ -376,14 +385,6 @@ function findInstalledExe() {
   for (const base of bases) {
     const exe = path.join(base, 'OpenLex.exe')
     if (fs.existsSync(exe)) return { dir: base, exe }
-  }
-  // Bounded fallback: electron-builder's per-user default is under Programs.
-  const programs = path.join(process.env.LOCALAPPDATA || '', 'Programs')
-  if (fs.existsSync(programs)) {
-    for (const name of fs.readdirSync(programs)) {
-      const exe = path.join(programs, name, 'OpenLex.exe')
-      if (fs.existsSync(exe)) return { dir: path.join(programs, name), exe }
-    }
   }
   return null
 }
@@ -404,20 +405,25 @@ async function installerMode() {
 
   await step('2 install', async () => {
     const t0 = Date.now()
-    // The same silent invocation as scripts/install.ps1: /S for NSIS and
-    // /currentuser so an elevated runner still installs for the user
-    // (%LOCALAPPDATA%\Programs) instead of switching to a machine install.
-    const code = await new Promise((resolve, reject) => {
-      const p = spawn(installer, ['/S', '/currentuser'], { stdio: 'ignore', windowsHide: true })
-      const timer = setTimeout(() => { try { p.kill() } catch { /* gone */ } reject(new Error('the installer did not exit within 10 minutes')) }, 600000)
-      p.once('exit', (c) => { clearTimeout(timer); resolve(c) })
-      p.once('error', reject)
-    })
+    // Run it through PowerShell Start-Process, the invocation scripts/install.ps1
+    // uses. A direct Node spawn of the NSIS exe exited 0xC0000005 on
+    // windows-latest and windows-2022 before writing a file; the same exe
+    // started by Start-Process installs normally. /S is NSIS silent mode,
+    // /currentuser keeps an elevated runner on the per-user install.
+    const script = [
+      `$p = Start-Process -FilePath '${installer.replace(/'/g, "''")}' -ArgumentList '/S','/currentuser' -PassThru`,
+      '$null = $p.Handle', // keeps the exit code readable (install.ps1, Windows PowerShell 5.1)
+      '$p.WaitForExit()',
+      'exit $p.ExitCode',
+    ].join('; ')
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8', timeout: 600000 })
+    if (r.error) throw new Error(`could not run the installer: ${r.error.message}`)
+    const code = r.status
     if (code !== 0) {
       const listing = []
       const programs = path.join(process.env.LOCALAPPDATA || '', 'Programs')
       try { for (const n of fs.readdirSync(programs)) listing.push(path.join(programs, n)) } catch { /* none */ }
-      throw new Error(`silent install exited ${code} (0x${(code >>> 0).toString(16)}); %LOCALAPPDATA%\\Programs: ${listing.length ? listing.join(', ') : '(empty)'}`)
+      throw new Error(`silent install exited ${code} (0x${(code >>> 0).toString(16)}); %LOCALAPPDATA%\\Programs: ${listing.length ? listing.join(', ') : '(empty)'}; ${(r.stderr || '').trim().slice(0, 500)}`)
     }
     // One-click NSIS may start the app at the end of a silent install: close it,
     // the launch step starts its own instance.
