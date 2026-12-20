@@ -212,7 +212,11 @@ function assertContained(file, { roots = [], label = 'file' } = {}) {
   const real = realOf(abs)
   const ok = roots.some((root) => {
     const rr = path.resolve(root)
-    return inside(abs, rr) && inside(real, realOf(rr))
+    const rrReal = realOf(rr)
+    // Realpath containment is the security boundary (rejects symlink escapes).
+    // Also accept the string-vs-real alias case (macOS /var <-> /private/var)
+    // where one path form is inside the root but the other differs only by alias.
+    return (inside(abs, rr) || inside(abs, rrReal) || inside(real, rr)) && inside(real, rrReal)
   })
   if (!ok) throw new Error(`"${label}" is outside the allowed folders, so OpenLex may not read it`)
 }

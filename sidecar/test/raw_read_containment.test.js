@@ -116,6 +116,36 @@ test('pdf_text rejects outside path when roots provided', async () => {
   }
 })
 
+
+test('readDocument strict+matterId allows in-root file accessed via a symlink alias path (macOS /var alias shape)', async () => {
+  // Simulate macOS /var -> /private/var: the folder is registered by its real path,
+  // but the file is referenced through a symlink alias that resolves to the same place.
+  const realBase = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-rrc-real-'))
+  const aliasParent = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-rrc-alias-'))
+  const aliasBase = path.join(aliasParent, 'link')
+  try {
+    const docs = path.join(realBase, 'docs')
+    fs.mkdirSync(docs, { recursive: true })
+    fs.writeFileSync(path.join(docs, 'ok.txt'), 'SAFE CONTENT')
+    // Symlink aliasBase -> realBase (so aliasBase/docs/ok.txt is the same file via alias).
+    fs.symlinkSync(realBase, aliasBase, 'dir')
+    const aliasDocs = path.join(aliasBase, 'docs')
+
+    // Register the real (canonical) docs path as a matter folder.
+    const matters = require('../src/matters')
+    const lib = require('../src/library')
+    const m = matters.create({ title: 'RRC alias' })
+    lib.addFolder(docs, m.id)
+
+    const { readDocument } = require('../src/read')
+    // Access via the alias path: abs differs from stored real root, but realpath is the same.
+    const ok = await readDocument({ file: path.join(aliasDocs, 'ok.txt'), name: 'ok.txt' }, { strict: true, matterId: m.id, ocr: false })
+    assert.match(ok.text, /SAFE CONTENT/)
+  } finally {
+    try { fs.rmSync(realBase, { recursive: true, force: true }) } catch {}
+    try { fs.rmSync(aliasParent, { recursive: true, force: true }) } catch {}
+  }
+})
 test('ocrPdf rejects outside path when roots provided', async () => {
   const { ocrPdf } = require('../src/ocr')
   const docs = path.join(DATA, 'docs')
