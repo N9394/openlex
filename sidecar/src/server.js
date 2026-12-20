@@ -1318,19 +1318,23 @@ async function handle(req, res) {
     }
 
     // ── Data policy (where client data may go, per matter) ──────────────
-    if (req.method === 'GET' && p === '/api/policy') {
-      return sendJson(res, 200, { ...policy.load(), modes: policy.MODES, auditLog: policy.AUDIT_PATH })
-    }
-
-    if (req.method === 'POST' && p === '/api/policy') {
-      const body = await readBody(req)
-      try {
-        const saved = policy.setRule(body.matterId || null, body.rule)
-        hub.publish('policy-changed', {}, clientOf(req))
-        return sendJson(res, 200, { ok: true, ...saved })
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+    if (p === '/api/policy') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+      if (req.method === 'GET') {
+        return sendJson(res, 200, { ...policy.load(), modes: policy.MODES, auditLog: policy.AUDIT_PATH })
       }
+      if (req.method === 'POST') {
+        const body = await readBody(req)
+        try {
+          const saved = policy.setRule(body.matterId || null, body.rule)
+          hub.publish('policy-changed', {}, clientOf(req))
+          return sendJson(res, 200, { ok: true, ...saved })
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message })
+        }
+      }
+      return sendJson(res, 405, { error: 'method not allowed' })
     }
 
     if (req.method === 'GET' && p === '/api/setup/status') {
@@ -1345,6 +1349,8 @@ async function handle(req, res) {
 
     // Save the login token (the one paste-out-of-website token).
     if (req.method === 'POST' && p === '/api/config/token') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req)
       if (!body.token) return sendJson(res, 400, { error: 'missing token' })
       saveToken(body.token)
