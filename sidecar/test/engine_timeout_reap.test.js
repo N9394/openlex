@@ -19,7 +19,7 @@ const path = require("node:path")
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "engine-timeout-reap-"))
 const PID_FILE = path.join(TMP, "pids.txt")
-const FAKE = path.join(TMP, "fake-llama-server")
+const FAKE = path.join(TMP, "fake-llama-server.js")
 
 process.env.HOME = TMP
 process.env.LEXVAULT_DATA_DIR = path.join(TMP, "data")
