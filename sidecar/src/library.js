@@ -37,6 +37,10 @@ function allowedRoots() {
   const roots = [DATA_DIR]
   try { roots.push(require('os').homedir()) } catch {}
   try { roots.push(require('os').tmpdir()) } catch {}
+  // macOS: os.tmpdir() is /var/folders/..., but some code uses /tmp (-> /private/tmp).
+  for (const p of ['/tmp', '/private/tmp', '/var/tmp']) {
+    try { if (fs.existsSync(p)) roots.push(p) } catch {}
+  }
   try { const ws = require('./workspace'); if (ws && typeof ws.base === 'function') roots.push(ws.base()) } catch {}
   return roots.map((r) => { try { return fs.realpathSync(r) } catch { return path.resolve(r) } })
 }
