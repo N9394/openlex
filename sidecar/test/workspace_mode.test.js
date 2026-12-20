@@ -57,7 +57,9 @@ test('workspace dirs/files are 0700/0600 on Linux (write + append + binary + his
 })
 
 test('existing workspace files remain readable after hardening', () => {
-  const p = ws.resolve('matter-a/note.txt')
-  const content = fs.readFileSync(p, 'utf8')
-  assert.strictEqual(content, 'hello')
+  // Self-contained: does not depend on the Linux-only mode assertion test.
+  const p = ws.writeFile('matter-b/readable.txt', 'hello')
+  assert.strictEqual(fs.readFileSync(p, 'utf8'), 'hello')
+  ws.writeFile('matter-b/readable.txt', 'hello v2')
+  assert.strictEqual(fs.readFileSync(p, 'utf8'), 'hello v2')
 })
