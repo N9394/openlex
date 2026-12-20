@@ -60,7 +60,12 @@ function allowedPath(matterId, file) {
   if (path.isAbsolute(file)) {
     const abs = path.resolve(file)
     const target = real(abs)
-    if (wf.matterFolders(matterId).some((d) => inside(abs, path.resolve(d)) && inside(target, real(d)))) return abs
+    if (wf.matterFolders(matterId).some((d) => {
+      const dRes = path.resolve(d)
+      const dReal = real(d)
+      // Accept when the real target is inside the real folder root (handles macOS /var <-> /private/var).
+      return inside(target, dReal) || (inside(abs, dRes) && inside(target, dReal))
+    })) return abs
   }
   throw new Error(`"${file}" is not in this matter's folders, the working folder or the workspace — OpenLex may not read it`)
 }
