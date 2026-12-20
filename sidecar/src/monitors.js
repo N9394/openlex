@@ -40,7 +40,23 @@ const UA = 'OpenLex monitor (+https://openlex.dev)'
 
 // ── storage ──────────────────────────────────────────────────────────────
 function load() {
-  try { return JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch { return { monitors: [] } }
+  let raw
+  try {
+    raw = fs.readFileSync(STORE, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return { monitors: [] }
+    throw err
+  }
+  try {
+    return JSON.parse(raw)
+  } catch (err) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${STORE}.corrupt-${ts}`
+    try { fs.copyFileSync(STORE, backup) } catch { /* best effort */ }
+    const e = new Error(`monitors store is corrupt: ${path.basename(STORE)} (${String(err && err.message || err).slice(0, 120)})`)
+    e.code = 'MONITORS_CORRUPT'
+    throw e
+  }
 }
 function store(db) {
   fs.mkdirSync(path.dirname(STORE), { recursive: true })
