@@ -97,7 +97,6 @@ app.use('/api/audit', auditDashboard_1.default);
 app.use((req, res) => {
     res.status(404).json({
         error: 'Not Found',
-        message: `Cannot ${req.method} ${req.path}`,
     });
 });
 app.use(errorHandler_1.errorHandler);
