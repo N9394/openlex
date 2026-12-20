@@ -1437,6 +1437,8 @@ async function handle(req, res) {
     // Manual "check now" — forces a manifest poll (used by the pane's
     // Check-again button; the 6h timer also polls automatically).
     if (req.method === 'POST' && p === '/api/update/check') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       try {
         const r = await updater.check({ silent: false })
         return sendJson(res, 200, updater.getState())
@@ -1447,6 +1449,8 @@ async function handle(req, res) {
 
     // Download the available update — SSE progress.
     if (req.method === 'POST' && p === '/api/update/download') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       try {
         const path = await updater.download()
@@ -1459,6 +1463,8 @@ async function handle(req, res) {
 
     // Apply the downloaded update + restart the sidecar.
     if (req.method === 'POST' && p === '/api/update/apply') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       try {
         const backup = await updater.apply()
