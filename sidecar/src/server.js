@@ -1077,6 +1077,8 @@ async function handle(req, res) {
     }
     // The AI record (record.js): what the AI did, merged from the audit and activity logs; check, export, retention.
     if (p === '/api/record' || p.startsWith('/api/record/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./record').handle(req.method, p, url.searchParams, body)
