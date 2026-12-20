@@ -554,7 +554,7 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
   })
 
   const zdrCheck = () => run(t('modelPicker.testing', 'Checking…'), async () => {
-    const r = await call('GET', '/api/providers/retention?provider=bedrock')
+    const r = await call('POST', '/api/providers/retention/refresh', { provider: 'bedrock' })
     if (!r?.ok) return setMsg({ text: friendly(r?.error || 'the check did not work'), bad: true })
     setRetention({ mode: r.mode, confirmed: !!r.confirmed, checkedAt: r.checkedAt })
     if (r.confirmed) setManual(null)

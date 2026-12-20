@@ -285,6 +285,66 @@ test('Bedrock zero retention: read, switch on with PUT {"mode":"none"}, remember
   } finally { ctl.close(); settings.update({ provider: 'bedrock', overrides: { controlUrl: null } }) }
 })
 
+test('GET /api/providers/retention is read-only (no network, no state write) when Bedrock key is present', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-retention-ro-'))
+  const stateFile = path.join(dataDir, 'bedrock-retention.json')
+  t.after(() => { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }) })
+
+  let hits = 0
+  const ctl = http.createServer((req, res) => {
+    hits++
+    let raw = ''
+    req.on('data', (c) => { raw += c })
+    req.on('end', () => {
+      if (req.method === 'PUT') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        return res.end(JSON.stringify({ mode: JSON.parse(raw || '{}').mode || 'none', updated_at: '2026-10-29T10:00:00Z' }))
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ mode: 'inherit', updated_at: '2026-10-29T10:00:00Z' }))
+    })
+  })
+  await new Promise((r) => ctl.listen(0, '127.0.0.1', r))
+  t.after(() => ctl.close())
+
+  const eng = startEngine({
+    LEXVAULT_DATA_DIR: dataDir,
+    OPENLEX_KEY_BEDROCK: 'bedrock-api-key-test',
+  })
+  t.after(() => eng.child.kill())
+  await waitUp(eng.port)
+
+  // Point Bedrock control URL at our fake server (no real AWS).
+  await call(eng.port, 'POST', '/api/providers', { provider: 'bedrock', overrides: { controlUrl: `http://127.0.0.1:${ctl.address().port}` } })
+
+  // Precondition: no cached state file yet.
+  assert.strictEqual(fs.existsSync(stateFile), false)
+  hits = 0
+
+  // GET must be read-only: no outbound network, no disk write.
+  const r = await call(eng.port, 'GET', '/api/providers/retention?provider=bedrock')
+  assert.strictEqual(r.status, 200)
+  assert.strictEqual(r.ok, true)
+  assert.strictEqual(hits, 0, 'GET /api/providers/retention must not make outbound network calls')
+  assert.strictEqual(fs.existsSync(stateFile), false, 'GET /api/providers/retention must not write retention state')
+
+  // Explicit refresh performs the live check (network + cache write).
+  const ref = await call(eng.port, 'POST', '/api/providers/retention/refresh', { provider: 'bedrock' })
+  assert.strictEqual(ref.status, 200)
+  assert.strictEqual(ref.ok, true)
+  assert.strictEqual(ref.mode, 'inherit')
+  assert.ok(hits >= 1, 'refresh must make the outbound check')
+  assert.strictEqual(fs.existsSync(stateFile), true, 'refresh may cache the result')
+
+  // After refresh, GET returns cached state without another network call.
+  const hitsAfterRefresh = hits
+  const r2 = await call(eng.port, 'GET', '/api/providers/retention?provider=bedrock')
+  assert.strictEqual(r2.status, 200)
+  assert.strictEqual(r2.ok, true)
+  assert.strictEqual(r2.mode, 'inherit')
+  assert.strictEqual(hits, hitsAfterRefresh, 'GET must still not make outbound network calls after cache exists')
+})
+
 test('Bedrock EU preset works with the prompt-cache points (eu. profile, Frankfurt runtime)', () => {
   const bedrock = require('../src/providers/bedrock')
   const { CACHE_MARK } = require('../src/providers/common')
