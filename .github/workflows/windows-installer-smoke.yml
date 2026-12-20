@@ -24,9 +24,15 @@ concurrency:
 
 jobs:
   smoke:
-    name: silent install, launch, stub answer, persistence (windows-latest)
-    runs-on: windows-latest
+    name: silent install, launch, stub answer, persistence (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-2022 is the comparison leg for the installer crash seen on
+        # windows-latest (Windows Server 2025); drop it once the question is closed.
+        os: [windows-latest, windows-2022]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,39 +59,50 @@ jobs:
         shell: pwsh
         run: |
           $out = "smoke-out/diagnostics.txt"
-          $tee = { Tee-Object -FilePath $out -Append }
-          "== host ==" | & $tee
-          (Get-ComputerInfo | Select-Object WindowsProductName,WindowsVersion,OsBuildNumber,OsArchitecture) | Out-String | & $tee
-          "== installer ==" | & $tee
-          (Get-Item installer\OpenLex-0.3.4-windows-x64-setup.exe).VersionInfo | Format-List | Out-String | & $tee
-          "== Application Error / WER (last 15 min) ==" | & $tee
-          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue |
+          $ErrorActionPreference = 'Continue'
+          function W($s) {
+            $text = (($s | Out-String) -replace "`r", '').TrimEnd()
+            Add-Content -Path $out -Value $text
+            Write-Host $text
+          }
+          W "== host =="
+          W (Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber, OsArchitecture)
+          W "== installer =="
+          W ((Get-Item installer\OpenLex-0.3.4-windows-x64-setup.exe).VersionInfo | Format-List)
+          W "== Application Error / WER (last 15 min) =="
+          W (Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue |
             Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting' } |
-            Select-Object -First 8 TimeCreated,ProviderName,Id,Message | Format-List | Out-String -Width 400 | & $tee
-          "== Defender ==" | & $tee
-          (Get-MpComputerStatus | Select-Object AMServiceEnabled,RealTimeProtectionEnabled,AntivirusEnabled) | Out-String | & $tee
-          Get-MpThreatDetection -ErrorAction SilentlyContinue | Select-Object -First 8 InitialDetectionTime,ThreatID,Resources | Format-List | Out-String -Width 400 | & $tee
-          "== 7z listing ==" | & $tee
-          $seven = "$env:ProgramFiles\7-Zip\7z.exe"; if (-not (Test-Path $seven)) { $seven = '7z' }
-          & $seven l installer\OpenLex-0.3.4-windows-x64-setup.exe 2>&1 | Select-Object -First 60 | & $tee
-          "== 7z extract ==" | & $tee
-          & $seven x -y -o"$env:TEMP\openlex-extract" installer\OpenLex-0.3.4-windows-x64-setup.exe 2>&1 | Select-Object -Last 15 | & $tee
-          Get-ChildItem "$env:TEMP\openlex-extract" -ErrorAction SilentlyContinue | Select-Object Name,Length | Out-String | & $tee
-          "== Start-Process probe (/S /currentuser, 20 s) ==" | & $tee
-          $p = Start-Process -FilePath (Get-Item installer\OpenLex-0.3.4-windows-x64-setup.exe).FullName -ArgumentList '/S','/currentuser' -PassThru
+            Select-Object -First 8 TimeCreated, ProviderName, Id, Message | Format-List | Out-String -Width 400)
+          W "== Defender =="
+          W (Get-MpComputerStatus | Select-Object AMServiceEnabled, RealTimeProtectionEnabled, AntivirusEnabled)
+          W (Get-MpThreatDetection -ErrorAction SilentlyContinue | Select-Object -First 8 InitialDetectionTime, ThreatID, Resources | Format-List | Out-String -Width 400)
+          W "== 7z listing =="
+          $seven = "$env:ProgramFiles\7-Zip\7z.exe"
+          if (-not (Test-Path $seven)) { $seven = '7z' }
+          W (& $seven l installer\OpenLex-0.3.4-windows-x64-setup.exe 2>&1 | Select-Object -First 60)
+          W "== 7z extract =="
+          W (& $seven x -y -o"$env:TEMP\openlex-extract" installer\OpenLex-0.3.4-windows-x64-setup.exe 2>&1 | Select-Object -Last 15)
+          W (Get-ChildItem "$env:TEMP\openlex-extract" -ErrorAction SilentlyContinue | Select-Object Name, Length)
+          W "== Start-Process probe (/S /currentuser, 20 s) =="
+          $p = Start-Process -FilePath (Get-Item installer\OpenLex-0.3.4-windows-x64-setup.exe).FullName -ArgumentList '/S', '/currentuser' -PassThru
           Start-Sleep -Seconds 20
-          if ($p.HasExited) { "exited: $($p.ExitCode) (0x$('{0:x}' -f $p.ExitCode))" | & $tee } else { "still running after 20 s" | & $tee; Stop-Process -Id $p.Id -Force }
-          "== after probe ==" | & $tee
-          Get-ChildItem "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | Select-Object Name | Out-String | & $tee
-          Get-ChildItem "$env:LOCALAPPDATA\Programs\*\OpenLex.exe" -ErrorAction SilentlyContinue | Select-Object FullName | Out-String | & $tee
-          "== Application Error after probe ==" | & $tee
-          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue |
+          if ($p.HasExited) {
+            W "exited: $($p.ExitCode) (0x$('{0:x}' -f $p.ExitCode))"
+          } else {
+            W "still running after 20 s"
+            Stop-Process -Id $p.Id -Force
+          }
+          W "== after probe =="
+          W (Get-ChildItem "$env:LOCALAPPDATA\Programs" -ErrorAction SilentlyContinue | Select-Object Name)
+          W (Get-ChildItem "$env:LOCALAPPDATA\Programs\*\OpenLex.exe" -ErrorAction SilentlyContinue | Select-Object FullName)
+          W "== Application Error after probe =="
+          W (Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue |
             Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting' } |
-            Select-Object -First 4 TimeCreated,ProviderName,Message | Format-List | Out-String -Width 400 | & $tee
+            Select-Object -First 4 TimeCreated, ProviderName, Message | Format-List | Out-String -Width 400)
       - name: Upload the smoke evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-installer-smoke
+          name: windows-installer-smoke-${{ matrix.os }}
           path: smoke-out/
           if-no-files-found: warn
