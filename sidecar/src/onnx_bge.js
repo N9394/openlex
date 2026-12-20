@@ -25,7 +25,9 @@
 const fs = require('fs')
 const path = require('path')
 const os = require('os')
+const http = require('http')
 const https = require('https')
+const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
 const { downloadModel } = require('./downloads')
 const { tlsRejectUnauthorized } = require('./tls_policy')
@@ -41,15 +43,21 @@ const MAX_TOKENS = 512
 const SPECIAL_TOKEN_IDS = new Set([0, 1, 2, 3, 250001])
 
 // Static tokenizer assets (HF aapot/bge-m3-onnx). Tiny and immutable —
-// ship with the installer; dev fetches directly.
+// ship with the installer; dev fetches directly. Pinned by revision and
+// per-file SHA-256: a file is only usable once its content matched, so a
+// killed download or a replaced file is never cached as valid.
+const TOKENIZER_REVISION = '76a603396f5eb9f03ed51bbab8f4893fcea7b2fe'
 const TOKENIZER_FILES = [
-  { name: 'tokenizer.json', bytes: 17_100_000 },
-  { name: 'tokenizer_config.json', bytes: 1170 },
-  { name: 'config.json', bytes: 700 },
-  { name: 'special_tokens_map.json', bytes: 1000 },
-  { name: 'sentencepiece.bpe.model', bytes: 5_070_000 },
+  { name: 'tokenizer.json', bytes: 17_082_821, sha256: '6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790' },
+  { name: 'tokenizer_config.json', bytes: 1_173, sha256: '7e4c1cc848840aeccdd763458c18dd525eb0f795c992e00ebe9c28554e7db2d4' },
+  { name: 'config.json', bytes: 688, sha256: '0ffa52fb5ff88b05ab8f3e7b740e81a36738fcf5f352a9c435da8cbb13e4d7dc' },
+  { name: 'special_tokens_map.json', bytes: 964, sha256: '8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835' },
+  { name: 'sentencepiece.bpe.model', bytes: 5_069_051, sha256: 'cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865' },
 ]
 const HF_REPO = 'aapot/bge-m3-onnx'
+// Tests point this at a local server; production always talks to HF.
+const hfBase = () => (process.env.OPENLEX_HF_BASE || 'https://huggingface.co').replace(/\/+$/, '')
+const hfUrl = (name) => `${hfBase()}/${HF_REPO}/resolve/${TOKENIZER_REVISION}/${name}`
 
 let runtimePromise = null
 // One load at a time; a failed one (no network, no runtime) may be tried again.
@@ -57,29 +65,62 @@ const runtimeReady = () => (runtimePromise ||= ensureRuntime().catch((err) => { 
 let session = null
 let tokenizer = null
 
-function downloadHfFile(name) {
-  const dest = path.join(TOK_DIR, name)
-  if (fs.existsSync(dest) && fs.statSync(dest).size > 0) return Promise.resolve()
+function sha256File(file) {
   return new Promise((resolve, reject) => {
-    const req = (u) => {
-      https.get(u, { headers: { 'User-Agent': 'OpenLex-Engine' }, rejectUnauthorized: tlsRejectUnauthorized() }, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume()
-          return req(new URL(res.headers.location, u).toString())
-        }
-        if (res.statusCode !== 200) {
-          res.resume()
-          return reject(new Error(`HTTP ${res.statusCode} for ${name}`))
-        }
-        const sink = fs.createWriteStream(dest)
-        res.pipe(sink)
-        sink.on('finish', () => sink.close(resolve))
-        sink.on('error', reject)
-        res.on('error', reject)
-      }).on('error', reject)
-    }
-    req(`https://huggingface.co/${HF_REPO}/resolve/main/${name}`)
+    const hash = crypto.createHash('sha256')
+    fs.createReadStream(file).on('data', (chunk) => hash.update(chunk)).on('error', reject).on('end', () => resolve(hash.digest('hex')))
   })
+}
+
+/** True when dest is exactly the pinned content (size and SHA-256), not merely present. */
+async function cachedHfFile(dest, spec) {
+  try { if (fs.statSync(dest).size !== spec.bytes) return false } catch { return false }
+  return (await sha256File(dest)) === spec.sha256
+}
+
+/** Download one pinned HF asset to a .partial file; rename only on a size+SHA-256 match. */
+function downloadHfFile(spec) {
+  const dest = path.join(TOK_DIR, spec.name)
+  const partial = `${dest}.partial`
+  return (async () => {
+    if (await cachedHfFile(dest, spec)) return
+    fs.mkdirSync(TOK_DIR, { recursive: true })
+    fs.rmSync(dest, { force: true }) // present but not the pinned content: never trust it
+    await new Promise((resolve, reject) => {
+      const fail = (err) => { fs.rmSync(partial, { force: true }); reject(err) }
+      const req = (u) => {
+        const reqLib = u.protocol === 'http:' ? http : https
+        const opts = { headers: { 'User-Agent': 'OpenLex-Engine' } }
+        if (u.protocol !== 'http:') opts.rejectUnauthorized = tlsRejectUnauthorized()
+        reqLib.get(u, opts, (res) => {
+          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            res.resume()
+            return req(new URL(res.headers.location, u))
+          }
+          if (res.statusCode !== 200) {
+            res.resume()
+            return fail(new Error(`HTTP ${res.statusCode} for ${spec.name}`))
+          }
+          const hash = crypto.createHash('sha256')
+          let size = 0
+          res.on('data', (chunk) => { hash.update(chunk); size += chunk.length })
+          const sink = fs.createWriteStream(partial)
+          res.pipe(sink)
+          sink.on('finish', () => sink.close(() => {
+            const got = hash.digest('hex')
+            if (size !== spec.bytes || got !== spec.sha256) {
+              return fail(new Error(`${spec.name}: checksum does not match (${size} bytes, sha256 ${got.slice(0, 12)}…; expected ${spec.bytes} bytes, ${spec.sha256.slice(0, 12)}…); nothing was installed`))
+            }
+            fs.renameSync(partial, dest)
+            resolve()
+          }))
+          sink.on('error', fail)
+          res.on('error', fail)
+        }).on('error', fail)
+      }
+      req(new URL(hfUrl(spec.name)))
+    })
+  })()
 }
 
 async function ensureRuntime() {
@@ -91,7 +132,7 @@ async function ensureRuntime() {
   await downloadModel('bge-m3-int8', {})
   // 2. Tokenizer assets — local dir first, HF fallback for dev.
   fs.mkdirSync(TOK_DIR, { recursive: true })
-  await Promise.all(TOKENIZER_FILES.map((f) => downloadHfFile(f.name)))
+  await Promise.all(TOKENIZER_FILES.map((f) => downloadHfFile(f)))
 
   tokenizer = runtime.tokenizer(TOK_DIR)
 
@@ -218,4 +259,4 @@ function ready() {
   return runtime.available() && fs.existsSync(MODEL_PATH()) && fs.existsSync(path.join(TOK_DIR, 'tokenizer.json'))
 }
 
-module.exports = { embed, encodeOne, ready, encodeText, MODEL_PATH, TOK_DIR }
+module.exports = { embed, encodeOne, ready, encodeText, MODEL_PATH, TOK_DIR, _TOKENIZER: { revision: TOKENIZER_REVISION, files: TOKENIZER_FILES, hfUrl }, _downloadHfFile: downloadHfFile, _sha256File: sha256File }

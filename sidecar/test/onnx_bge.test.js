@@ -8,7 +8,8 @@
  *
  * Contract pinned here:
  *   - exported surface is exactly { embed, encodeOne, ready, encodeText,
- *     MODEL_PATH, TOK_DIR }.
+ *     MODEL_PATH, TOK_DIR } plus the underscore test seams
+ *     { _TOKENIZER, _downloadHfFile, _sha256File }.
  *   - ready() needs the ONNX runtime AND both asset files on disk; it is
  *     synchronous and never downloads.
  *   - encodeText is a pure token wrapper (special tokens, int64 masks,
@@ -72,10 +73,11 @@ test.after(() => {
 })
 
 test('export surface is exactly the loader contract', () => {
-  assert.deepStrictEqual(Object.keys(bge).sort(), ['MODEL_PATH', 'TOK_DIR', 'embed', 'encodeOne', 'encodeText', 'ready'])
-  for (const k of ['embed', 'encodeOne', 'ready', 'encodeText', 'MODEL_PATH']) {
+  assert.deepStrictEqual(Object.keys(bge).sort(), ['MODEL_PATH', 'TOK_DIR', '_TOKENIZER', '_downloadHfFile', '_sha256File', 'embed', 'encodeOne', 'encodeText', 'ready'])
+  for (const k of ['embed', 'encodeOne', 'ready', 'encodeText', 'MODEL_PATH', '_downloadHfFile', '_sha256File']) {
     assert.strictEqual(typeof bge[k], 'function', k)
   }
+  assert.strictEqual(typeof bge._TOKENIZER, 'object')
   assert.strictEqual(typeof bge.TOK_DIR, 'string')
   assert.strictEqual(bge.MODEL_PATH(), modelFile)
   assert.strictEqual(bge.TOK_DIR, path.join(DATA, 'models', 'bge-m3-tokenizer'))

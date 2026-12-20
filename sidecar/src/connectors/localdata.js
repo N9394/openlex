@@ -25,6 +25,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const crypto = require('crypto')
 const { SourceError, UA } = require('./http')
 
 const root = () => path.join(require('../config').DATA_DIR, 'law-data')
@@ -117,8 +118,12 @@ async function remove(c, part) {
   return { source: c.id, part: part || null, removed: true }
 }
 
-/** Download one file (streamed to disk, with bytes as they arrive). */
-async function downloadFile(url, dest, { label = 'The source', onBytes = () => {}, signal, headers = {} } = {}) {
+/**
+ * Download one file (streamed to disk, with bytes as they arrive). When
+ * expectedSha256 is given, the file is only renamed into place if the
+ * streamed content matches it; a mismatch removes the partial file.
+ */
+async function downloadFile(url, dest, { label = 'The source', onBytes = () => {}, signal, headers = {}, expectedSha256 = null } = {}) {
   let res
   try { res = await fetch(url, { headers: { 'User-Agent': UA, ...headers }, signal }) } catch (err) {
     if (signal?.aborted) throw err
@@ -128,14 +133,20 @@ async function downloadFile(url, dest, { label = 'The source', onBytes = () => {
   fs.mkdirSync(path.dirname(dest), { recursive: true })
   const tmp = `${dest}.part`
   const out = fs.createWriteStream(tmp)
+  const hash = expectedSha256 ? crypto.createHash('sha256') : null
   let n = 0
   try {
     for await (const chunk of res.body) {
       n += chunk.length
+      hash?.update(chunk)
       onBytes(chunk.length, n)
       if (!out.write(chunk)) await new Promise((ok) => out.once('drain', ok))
     }
     await new Promise((ok, fail) => out.end((err) => (err ? fail(err) : ok())))
+    if (hash) {
+      const got = hash.digest('hex')
+      if (got !== expectedSha256) throw new SourceError(`${label} served a file that does not match its published SHA-256; nothing was saved`, 'bad', `got ${got}, expected ${expectedSha256}`)
+    }
     fs.renameSync(tmp, dest)
   } catch (err) {
     out.destroy()
