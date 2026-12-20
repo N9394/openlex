@@ -96,10 +96,39 @@ function recover(file) {
     i = lines.length - 1
     while (i >= 0 && !parseLine(lines[i]).h) i--
   }
+  // If the file contains any unparseable JSON line, it is corrupt. Sealing or
+  // appending would make the chain silently unverifiable. Keep a backup and
+  // throw so callers do not write over corruption.
+  // Only scan when we have the full file; a tail-only read may start with a
+  // partial first line that is legitimately unparseable.
+  const tailOnly = size > TAIL_BYTES && i >= 0
+  if (!tailOnly) {
+    const bad = lines.findIndex((l) => { try { JSON.parse(l); return false } catch { return true } })
+    if (bad >= 0) {
+      const ts = new Date().toISOString().replace(/[:.]/g, '-')
+      const backup = `${file}.corrupt-${ts}`
+      try { fs.copyFileSync(file, backup) } catch { /* best effort */ }
+      const e = new Error(`chain store is corrupt: ${path.basename(file)} (unparseable line at ${bad + 1} of ${lines.length})`)
+      e.code = 'CHAIN_CORRUPT'
+      throw e
+    }
+  }
+  // If chained content exists, refuse to append to a broken chain.
+  if (i >= 0) {
+    const v = verify(file)
+    if (!v.ok) {
+      const ts = new Date().toISOString().replace(/[:.]/g, '-')
+      const backup = `${file}.corrupt-${ts}`
+      try { fs.copyFileSync(file, backup) } catch { /* best effort */ }
+      const e = new Error(`chain store is corrupt: ${path.basename(file)} (${v.broken ? v.broken.why : 'verify failed'})`)
+      e.code = 'CHAIN_CORRUPT'
+      throw e
+    }
+  }
   const lastH = i >= 0 ? parseLine(lines[i]).h : null
   const trailing = lines.slice(i + 1)
   if (!trailing.length) return { h: lastH, size }
-  // Seal the unchained lines at the end once.
+  // Seal the unchained lines at the end once (legacy pre-chain entries).
   const marker = chained({ ts: new Date().toISOString(), chain: 'start', why: 'sealed', earlier: { lines: trailing.length, sha256: sha(trailing.join('\n')) } }, lastH)
   const out = `${endsWithNewline ? '' : '\n'}${marker.line}\n`
   fs.appendFileSync(file, out)
