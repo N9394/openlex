@@ -239,7 +239,7 @@ async function main() {
         outcome: installed ? "installed" : r.code === 0 ? "exit0-no-files" : "failed",
         crash,
         route_detail: r.detail,
-        crash_events: crashEvents,
+        error_events: crashEvents,
         event_count_since_start: ev.events.length,
         cleanup,
       }
@@ -257,8 +257,11 @@ async function main() {
     const crashes = rows.filter((a) => a.crash).length
     const installed = rows.filter((a) => a.installed).length
     const modules = {}
-    for (const a of rows) for (const e of a.crash_events) if (e.faulting_module) modules[e.faulting_module] = (modules[e.faulting_module] || 0) + 1
-    return { route, attempts: rows.length, crashes, installed, failed: rows.filter((a) => a.outcome === "failed").length, exit0_no_files: rows.filter((a) => a.outcome === "exit0-no-files").length, crash_rate: rows.length ? crashes / rows.length : null, wilson95: wilson(crashes, rows.length), faulting_modules: modules }
+    // Only a crashed attempt's events count as faulting modules: a WER write
+    // can land after the next attempt starts, so a successful attempt may see
+    // a neighbour's event. The exit code is the authoritative crash signal.
+    for (const a of rows) if (a.crash) for (const e of a.error_events) if (e.faulting_module) modules[e.faulting_module] = (modules[e.faulting_module] || 0) + 1
+    return { route, attempts: rows.length, crashes, installed, failed: rows.filter((a) => a.outcome === "failed").length, exit0_no_files: rows.filter((a) => a.outcome === "exit0-no-files").length, crash_rate: rows.length ? crashes / rows.length : null, wilson95: wilson(crashes, rows.length), faulting_modules_on_crash: modules, error_events_on_successful_attempts: rows.filter((a) => !a.crash).reduce((n, a) => n + a.error_events.length, 0) }
   })
   const { verdict, flaky, route_dependent } = computeVerdict(perRoute)
 
