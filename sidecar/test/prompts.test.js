@@ -59,7 +59,9 @@ test('a plain question starts lean; rewrite rules and the suggestion format wait
   assert.ok(!/SUGGESTIONS|REWRITES MUST/.test(plan.text))
   assert.match(plan.text, /Never invent statutes/)
   const r = 'Rewrite the liability clause to favour the supplier'
-  assert.ok(prompts.build({ phase: 'planning', message: r }).ids.includes('preread'))
+  assert.ok(!prompts.build({ phase: 'planning', message: r }).ids.includes('preread'), 'no pre-read text → no pre-read rule')
+  assert.ok(prompts.build({ phase: 'planning', message: r, preread: true }).ids.includes('preread'))
+  assert.ok(prompts.build({ phase: 'planning', message: r }).ids.includes('rewrite_law'), 'law search stays for every rewrite')
   const w = prompts.build({ phase: 'writing', message: r })
   assert.ok(w.ids.includes('rewrite') && w.ids.includes('suggestions'))
   assert.ok(!w.ids.includes('protocol'), 'no tool protocol at write time')
