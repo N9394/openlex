@@ -20,6 +20,7 @@ node --test test/tui.test.js               # one file
 cd ..
 node --test desktop/electron/test/*.test.js     # desktop shell (no Electron needed)
 bash scripts/package-cli.sh && bash scripts/check-cli-tarball.sh   # build and check the CLI tarball
+bash scripts/smoke-cli-tarball.sh          # run the shipped engine on a PDF, DOCX and EML
 ```
 
 On Windows run these in Git Bash, or use Node 22+ (which expands the `*.test.js` pattern itself). A few tests only run where the platform has the feature (the macOS/Linux shell sandbox, on-device OCR) and are skipped elsewhere; tests that need the real network run only with `OPENLEX_TEST_NETWORK=1`.
