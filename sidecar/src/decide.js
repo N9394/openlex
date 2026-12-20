@@ -41,15 +41,56 @@ const MAX_STATE = 200000
 
 const GOWA = { provider: 'gowa', model: 'gowa-small' }
 
+function isDecideConfig(c) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return false
+  if (c.provider === 'gowa') return true
+  return typeof c.url === 'string' && c.url.length > 0
+}
+
+function backupCorruptDecide(f, err) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = `${f}.corrupt-${ts}`
+  try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+  const e = new Error(`decide config is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+  e.code = 'DECIDE_CONFIG_CORRUPT'
+  return e
+}
+
 function loadConfig() {
-  try {
-    const c = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'))
-    if (c && c.provider === 'gowa') return { ...GOWA }
-    return c && c.url ? { url: String(c.url).replace(/\/+$/, ''), model: c.model || 'kev-latest', ...(c.region ? { region: String(c.region) } : {}) } : null
-  } catch { return null }
+  let raw
+  try { raw = fs.readFileSync(CONFIG_PATH, 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') return null
+    throw err
+  }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (err) { throw backupCorruptDecide(CONFIG_PATH, err) }
+  if (!isDecideConfig(parsed)) {
+    const e = new Error(`decide config is corrupt: ${path.basename(CONFIG_PATH)} (not a decide config)`)
+    e.code = 'DECIDE_CONFIG_CORRUPT'
+    try { fs.copyFileSync(CONFIG_PATH, `${CONFIG_PATH}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+    throw e
+  }
+  if (parsed.provider === 'gowa') return { ...GOWA }
+  return { url: String(parsed.url).replace(/\/+$/, ''), model: parsed.model || 'kev-latest', ...(parsed.region ? { region: String(parsed.region) } : {}) }
 }
 
 function saveConfig(cfg) {
+  // Preserve a corrupt config: never overwrite it silently.
+  if (fs.existsSync(CONFIG_PATH)) {
+    let raw
+    try { raw = fs.readFileSync(CONFIG_PATH, 'utf8') } catch { raw = null }
+    if (raw !== null) {
+      try {
+        const parsed = JSON.parse(raw)
+        if (!isDecideConfig(parsed)) throw new Error('not a decide config')
+      } catch (err) {
+        try { fs.copyFileSync(CONFIG_PATH, `${CONFIG_PATH}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+        const e = new Error(`decide config is corrupt: ${path.basename(CONFIG_PATH)} (${String(err && err.message || err).slice(0, 120)})`)
+        e.code = 'DECIDE_CONFIG_CORRUPT'
+        throw e
+      }
+    }
+  }
   if (cfg === null) { try { fs.unlinkSync(CONFIG_PATH) } catch { /* not set */ } return null }
   if (cfg && cfg.provider === 'gowa') {
     fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true })
