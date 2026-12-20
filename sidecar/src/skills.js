@@ -206,11 +206,16 @@ async function suggest(message, { useDecider = true, threshold = 0.6 } = {}) {
   const skills = list().filter((s) => !s.error)
   if (!skills.length || !String(message || '').trim()) return null
   const decide = require('./decide')
-  if (useDecider && decide.loadConfig()) {
+  // The typed query can contain client names and there is no matter context to
+  // redact against, so never send it to a remote decider (owner decision 2026-12-16,
+  // PR314 residual b): prefer a local decider (GOWA/local endpoint); if only a remote
+  // decider is configured, fall back to local keywords / no suggestion.
+  const decider = useDecider ? decide.backend({ localOnly: true }) : null
+  if (decider) {
     try {
       const criteria = Object.fromEntries(skills.map((s) => [s.name, s.description]))
       criteria.none = 'None of these: a general question or a task no listed skill covers.'
-      const r = await decide.systemOne({ state: message, questions: { skill: { type: 'choice', instructions: 'Which firm skill fits this request best?', criteria } } })
+      const r = await decide.systemOne({ state: message, questions: { skill: { type: 'choice', instructions: 'Which firm skill fits this request best?', criteria } }, use: decider.use })
       const a = r.answers.skill || {}
       const p = a.probabilities?.[a.choice] ?? 0
       if (a.choice && a.choice !== 'none' && p >= threshold) {
@@ -220,6 +225,7 @@ async function suggest(message, { useDecider = true, threshold = 0.6 } = {}) {
       if (a.choice) return null // the decider answered: trust its "none" / low confidence
     } catch { /* fall back to keywords */ }
   }
+  // (remote-only decider configured, or no decider) -> keywords below
   let best = null
   for (const s of skills) {
     const score = keywordScore(s, message)
