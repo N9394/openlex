@@ -24,7 +24,7 @@ let baseDir = DEFAULT_BASE
 /** Configure the workspace root (Settings). Returns the effective path. */
 function setBase(dir) {
   if (dir && typeof dir === 'string' && dir.trim()) baseDir = path.resolve(dir.trim())
-  fs.mkdirSync(baseDir, { recursive: true })
+  fs.mkdirSync(baseDir, { recursive: true, mode: 0o700 })
   return baseDir
 }
 
@@ -89,13 +89,14 @@ function keepVersion(p) {
     const rel = path.relative(baseDir, p)
     if (rel.startsWith('.openlex')) return null
     const dir = historyDirFor(p)
-    fs.mkdirSync(dir, { recursive: true })
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     // Two saves within the same millisecond must not overwrite each other's
     // copy: add -001, -002 … (sorts after the plain name, so order is kept).
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     let copy = path.join(dir, stamp)
     for (let n = 1; fs.existsSync(copy); n++) copy = path.join(dir, `${stamp}-${String(n).padStart(3, '0')}`)
     fs.copyFileSync(p, copy, fs.constants.COPYFILE_EXCL)
+    try { fs.chmodSync(copy, 0o600) } catch { /* best-effort: keep content, harden mode when possible */ }
     const versions = fs.readdirSync(dir).sort()
     for (const old of versions.slice(0, Math.max(0, versions.length - HISTORY_KEEP))) fs.unlinkSync(path.join(dir, old))
     return copy
@@ -114,8 +115,9 @@ function restoreVersion(relPath, version) {
   const v = versions(relPath).find((x) => x.version === version) || versions(relPath)[0]
   if (!v) throw new Error(`no earlier version of ${relPath}`)
   keepVersion(p)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   fs.copyFileSync(v.path, p)
+  try { fs.chmodSync(p, 0o600) } catch { /* best-effort: keep content, harden mode when possible */ }
   return { restored: v.version, path: p }
 }
 
@@ -127,25 +129,25 @@ function matterFolder(matter) {
 
 function writeFile(relPath, content) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   keepVersion(p)
-  fs.writeFileSync(p, String(content ?? ''), 'utf8')
+  fs.writeFileSync(p, String(content ?? ''), { encoding: 'utf8', mode: 0o600 })
   return p
 }
 
 function writeFileBinary(relPath, buffer) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   keepVersion(p)
-  fs.writeFileSync(p, Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'latin1'))
+  fs.writeFileSync(p, Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'latin1'), { mode: 0o600 })
   return p
 }
 
 function appendFile(relPath, content) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   keepVersion(p)
-  fs.appendFileSync(p, String(content ?? ''), 'utf8')
+  fs.appendFileSync(p, String(content ?? ''), { encoding: 'utf8', mode: 0o600 })
   return p
 }
 

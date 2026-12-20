@@ -80,3 +80,19 @@ test('export: xlsx with audit sheet, csv, and ics with exclusive all-day end dat
   assert.ok(!/Done thing/.test(ics))
   assert.strictEqual(fs.readFileSync(files[0]).readUInt32LE(0), 0x04034b50)
 })
+
+test('store mode hardening: new list dirs/files are 0700/0600 on Linux', { skip: process.platform !== 'linux' }, () => {
+  const l = lists.create({ title: 'Mode check', items: [{ text: 'x' }] })
+  const dir = path.join(DATA, 'lists')
+  const stDir = fs.statSync(dir)
+  assert.strictEqual(stDir.mode & 0o777, 0o700, 'lists dir should be 0700')
+  const names = fs.readdirSync(dir).filter((f) => f.endsWith('.json'))
+  assert.ok(names.length > 0)
+  for (const n of names) {
+    const st = fs.statSync(path.join(dir, n))
+    assert.strictEqual(st.mode & 0o777, 0o600, `${n} should be 0600`)
+  }
+  // existing list file remains readable (content unchanged)
+  const got = lists.get(l.id)
+  assert.strictEqual(got.title, 'Mode check')
+})
