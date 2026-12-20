@@ -105,7 +105,13 @@ function serverBuild() {
   try {
     // --version prints to stderr on macOS/Windows builds, and the binary
     // needs its companion dylibs on DYLD_LIBRARY_PATH to even exec.
-    const r = require('child_process').spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 10000, windowsHide: true, env: { ...process.env, ...llamaEnv(bin) } })
+    // Cross-platform: a .js file cannot be exec'd directly on Windows (no
+    // shebang support); spawn it through node instead. Only affects tests.
+    const isJs = /\.(?:js|mjs)$/i.test(bin)
+    const r = require('child_process').spawnSync(
+      isJs ? process.execPath : bin,
+      isJs ? [bin, '--version'] : ['--version'],
+      { encoding: 'utf8', timeout: 10000, windowsHide: true, env: { ...process.env, ...llamaEnv(bin) } })
     const out = (r.stdout || '') + (r.stderr || '')
     // llama.cpp prints e.g. "version: 0.1.0-dev (build 10400, commit …)".
     // The naive /version:\s*(\d+)/ grabs the "0" of "0.1.0-dev" → build 0 →
@@ -400,7 +406,11 @@ async function ensureLlama() {
   console.log(`[llama] spawn tier=${TIER} ctx=${ctxSize} ngl=${ngl} build=${build} [${flags.join(', ')}]`)
 
   stderrTail = ''
-  const child = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], env: llamaEnv(bin), windowsHide: true })
+  // Cross-platform: a .js file cannot be exec'd directly on Windows.
+  const isJs = /\.(?:js|mjs)$/i.test(bin)
+  const spawnBin = isJs ? process.execPath : bin
+  const spawnArgs = isJs ? [bin, ...args] : args
+  const child = spawn(spawnBin, spawnArgs, { stdio: ['ignore', 'ignore', 'pipe'], env: llamaEnv(bin), windowsHide: true })
   proc = child
   child.stderr?.on('data', (chunk) => { stderrTail = (stderrTail + chunk.toString()).slice(-STDERR_TAIL_CHARS) })
   child.on('error', (err) => {
