@@ -93,7 +93,11 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          (cd "dist/openlex-$VERSION/sidecar" && npm sbom --sbom-format cyclonedx --omit dev --omit optional --package-lock-only) > "dist/openlex-$VERSION.cdx.json"
+          # The packaging script deletes the lockfile from the staged sidecar (it is not
+          # shipped) and npm sbom --package-lock-only needs one. sidecar/package-lock.json is
+          # the very file that was staged, and sidecar/package.json is byte-identical to the
+          # staged one, so read the lockfile at the source; the stage stays untouched.
+          (cd sidecar && npm sbom --sbom-format cyclonedx --omit dev --omit optional --package-lock-only) > "dist/openlex-$VERSION.cdx.json"
           node -e "const s=require('./dist/openlex-$VERSION.cdx.json'); if(!s.components||!s.components.length) process.exit(1); console.log('SBOM: '+s.components.length+' components')"
       - name: Collect release files
         env:
