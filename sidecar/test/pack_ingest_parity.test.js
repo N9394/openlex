@@ -29,7 +29,7 @@ const COPIES = [
   { label: 'sidecar', file: require.resolve('../src/pack_ingest') },
   { label: 'desktop', file: require.resolve(path.join(__dirname, '..', '..', 'desktop', 'electron', 'sidecars', 'pack_ingest.js')) },
 ]
-const QDRANT_URL = 'http://stub-qdrant:16399'
+const QDRANT_URL = 'http://127.0.0.1:16399'
 const COLLECTION = 'legal_chunks_local_test'
 
 test('pack_ingest copies are byte-identical (sidecar/src vs desktop/electron/sidecars)', () => {

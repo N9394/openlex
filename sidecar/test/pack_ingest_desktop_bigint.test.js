@@ -42,7 +42,7 @@ const crypto = require('crypto')
 
 const DESKTOP_PACK_INGEST = path.resolve(__dirname, '..', '..', 'desktop', 'electron', 'sidecars', 'pack_ingest.js')
 const PARQUET_INT64_FIXTURE = path.join(__dirname, 'fixtures', 'pack_ingest', 'chunks-int64-desktop.parquet')
-const QDRANT_URL = 'http://stub-qdrant:16399'
+const QDRANT_URL = 'http://127.0.0.1:16399'
 const COLLECTION = 'legal_chunks_local_test'
 const HYPARQUET_PRESENT = fs.existsSync(path.join(__dirname, '..', 'node_modules', 'hyparquet', 'package.json'))
 
