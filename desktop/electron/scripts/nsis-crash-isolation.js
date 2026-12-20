@@ -182,10 +182,17 @@ function computeCellVerdict(baseline, cell) {
 /** Merge the per-cell JSONs into the matrix with the preregistered verdicts. */
 function mergeCells(dir) {
   const cells = {}
-  for (const f of fs.readdirSync(dir).filter((f) => /^isolation-.*\.json$/.test(f) && f !== "isolation-matrix.json")) {
-    const d = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))
-    cells[d.cell] = d
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name)
+      if (e.isDirectory()) walk(p)
+      else if (/^isolation-.*\.json$/.test(e.name) && e.name !== "isolation-matrix.json") {
+        const parsed = JSON.parse(fs.readFileSync(p, "utf8"))
+        cells[parsed.cell] = parsed
+      }
+    }
   }
+  walk(dir)
   const baseline = cells.baseline
   if (!baseline) throw new Error(`no isolation-baseline.json in ${dir}`)
   const rows = Object.entries(cells).map(([name, d]) => {
@@ -347,8 +354,10 @@ async function main() {
     ].join("; "))
     const before = (r.stdout.match(/BEFORE=(\w+)/) || [])[1] || null
     const after = (r.stdout.match(/AFTER=(\w+)/) || [])[1] || null
-    applied = after === "True" || after === "true"
-    appliedDetail = { before, after, status: r.status, stderr: r.stderr.slice(-400), error: r.error }
+    // Only a false->true transition is a manipulation; if it was already off the
+    // cell is just another baseline sample and cannot test the Defender trigger.
+    applied = /^false$/i.test(before || "") && /^true$/i.test(after || "")
+    appliedDetail = { before, after, status: r.status, stderr: r.stderr.slice(-400), error: r.error, reason: applied ? null : "real-time monitoring was not off->on changed by this cell" }
   }
 
   if (CELL === "extract-only") {

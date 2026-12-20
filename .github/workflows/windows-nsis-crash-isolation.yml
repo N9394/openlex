@@ -75,11 +75,11 @@ jobs:
       - name: Run the isolation cell
         shell: pwsh
         run: |
-          $alt = ''
+          $altArgs = @()
           if (Test-Path 'alternate/OpenLex-0.3.0-windows-x64-setup.exe') {
-            $alt = '--alternate-installer=alternate/OpenLex-0.3.0-windows-x64-setup.exe --alternate-sha256=7272f2df23334fe93faf6ee1342f2218a84a99e86932fd7ac820f2c0f3286109'
+            $altArgs = @('--alternate-installer=alternate/OpenLex-0.3.0-windows-x64-setup.exe', '--alternate-sha256=7272f2df23334fe93faf6ee1342f2218a84a99e86932fd7ac820f2c0f3286109')
           }
-          node desktop/electron/scripts/nsis-crash-isolation.js --installer=installer/OpenLex-0.3.4-windows-x64-setup.exe --sha256=d30171e87a85b4c7edb1a2f79a44822dce83637382db88ff2942adb5b9c63f24 --attempts=6 --cell=${{ matrix.cell }} --out=isolation-out $alt
+          node desktop/electron/scripts/nsis-crash-isolation.js --installer=installer/OpenLex-0.3.4-windows-x64-setup.exe --sha256=d30171e87a85b4c7edb1a2f79a44822dce83637382db88ff2942adb5b9c63f24 --attempts=6 --cell=${{ matrix.cell }} --out=isolation-out @altArgs
       - name: Collect WER evidence
         if: always()
         shell: pwsh
