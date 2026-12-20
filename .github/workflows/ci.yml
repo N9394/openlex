@@ -102,7 +102,10 @@ jobs:
       - name: Generate CLI SBOM (CycloneDX, npm sbom)
         run: |
           VERSION=$(node -p "require('./sidecar/package.json').version")
-          (cd "dist/openlex-$VERSION/sidecar" && npm sbom --sbom-format cyclonedx --omit dev --omit optional --package-lock-only) > "dist/openlex-$VERSION.cdx.json"
+          # package-cli.sh deletes the lockfile from the staged sidecar (it is not
+          # shipped) and npm sbom --package-lock-only needs one. Read the lockfile
+          # at the source; package.json there is the staged one.
+          (cd sidecar && npm sbom --sbom-format cyclonedx --omit dev --omit optional --package-lock-only) > "dist/openlex-$VERSION.cdx.json"
           node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('dist/openlex-'+process.argv[1]+'.cdx.json','utf8'));if(!s||!Array.isArray(s.components)||s.components.length===0){console.error('CLI SBOM unparseable or empty');process.exit(1);}console.log('CLI SBOM: '+s.components.length+' components (specVersion '+(s.specVersion||'?')+')');" "$VERSION"
       - name: Upload CLI SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
