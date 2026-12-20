@@ -230,6 +230,21 @@ function redactionGate(res, matterId, body) {
   return null
 }
 
+/**
+ * Same gate for a plain JSON entry point (plans propose, skills draft,
+ * playbook draft): answers 409 CHECK_NEEDED instead of streaming, else
+ * returns the gate to run the work within. Owner decision 2026-12-16 (b):
+ * a check that is due must be confirmed by a human for the same matter —
+ * automatic redaction alone does not open these calls.
+ */
+function redactionGateJson(res, matterId, body) {
+  const check = require('./redaction_check')
+  const g = check.gate(matterId || null, body.redactionCheck)
+  if (!g.block) return g
+  sendJson(res, 409, { code: 'CHECK_NEEDED', error: 'Please check what is hidden before this goes to the online AI (redaction check), then send again.', matterId: matterId || null, redactionCheck: true })
+  return null
+}
+
 function sendSse(res, event) {
   // Client disconnected mid-stream (pane closed, Word reloaded): writes to
   // a destroyed socket can raise an 'error' on the response — one unhandled
@@ -571,17 +586,19 @@ async function handle(req, res) {
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       const matterId = body.matterId || matterIdFor(body, null)
+      const rgate = redactionGate(res, matterId, body)
+      if (!rgate) return
       require('./workspace').setBase(require('./agent-config').load().workspace)
       // Activity record + `model` events: what was read and where data went.
       const rec = require('./activity').start({ matterId, kind: body.type, asked: [body.playbook, body.target].filter(Boolean).join(' · '), client: clientOf(req), files: [body.file, body.fileA, body.fileB].filter(Boolean) })
       const out = (e) => { rec.see(e); sendSse(res, e) }
       try {
-        const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterId, () => run({
+        const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => require('./redaction_check').within(rgate, () => policy.withMatter(matterId, () => run({
           matterId, folder: folderDir || undefined, playbook: body.playbook, signal: ac.signal,
           file: body.file, target: body.target, glossary: body.glossary, fileA: body.fileA, fileB: body.fileB, rate: body.rate !== false,
           files: Array.isArray(body.files) ? body.files : undefined, ...(wordDoc || {}),
           onProgress: (ev) => out({ type: 'progress', ...ev }),
-        })))))
+        }))))))
         out({ type: 'done', files: r.files, stats: r.stats, count: r.count ?? (r.findings || r.events || r.changes || r.flags || []).length, ...(r.summary ? { summary: r.summary } : {}), ...(r.analyses ? { analyses: r.analyses } : {}) })
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
         require('./hooks').run('after_workflow', { workflow: body.type, files: r.files, stats: r.stats, matterId }).catch(() => {})
@@ -806,7 +823,9 @@ async function handle(req, res) {
           const ready = await engineReady()
           if (!ready?.ok) return sendJson(res, 503, { error: `model unavailable: ${ready.reason}` })
           const matterId = body.matterId || null
-          return sendJson(res, 200, { plan: await policy.withMatter(matterId, () => planMod.propose({ goal: body.goal, matterId, documents: body.documents })) })
+          const rgate = redactionGateJson(res, matterId, body)
+          if (!rgate) return
+          return sendJson(res, 200, { plan: await policy.withMatter(matterId, () => require('./redaction_check').within(rgate, () => planMod.propose({ goal: body.goal, matterId, documents: body.documents }))) })
         }
         if (p === '/api/plans/update') return sendJson(res, 200, { plan: planMod.update(body.id, body) })
         if (p === '/api/plans/approve') return sendJson(res, 200, { plan: planMod.approve(body.id) })
@@ -818,12 +837,14 @@ async function handle(req, res) {
           try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
           const ready = await engineReady()
           if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
+          const rgate = redactionGate(res, plan.matterId, body)
+          if (!rgate) return
           const ac = new AbortController()
           res.on('close', () => ac.abort())
           const rec = require('./activity').start({ matterId: plan.matterId, kind: 'plan', asked: plan.goal || '', client: clientOf(req) })
           const out = (e) => { rec.see(e); sendSse(res, e) }
           try {
-            const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(plan.matterId, () => planMod.run(body.id, { signal: ac.signal, onProgress: (ev) => out({ type: 'progress', ...ev }) }))))))
+            const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => policy.observeModels((m) => out({ type: 'model', ...m }), () => require('./redaction_check').within(rgate, () => policy.withMatter(plan.matterId, () => planMod.run(body.id, { signal: ac.signal, onProgress: (ev) => out({ type: 'progress', ...ev }) })))))))
             out({ type: 'done', status: r.status, report: r.report || null, waiting: r.steps.find((x) => x.status === 'waiting') || null })
             rec.finish({ aborted: ac.signal.aborted, files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])] })
             if (r.status === 'done' || r.status === 'failed') require('./hooks').run('after_workflow', { workflow: 'plan', files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])].filter(Boolean), stats: { status: r.status, steps: r.steps.length }, matterId: plan.matterId }).catch(() => {})
@@ -862,7 +883,9 @@ async function handle(req, res) {
         if (p === '/api/skills/draft') {
           const ready = await engineReady()
           if (!ready?.ok) return sendJson(res, 503, { error: `model unavailable: ${ready.reason}` })
-          return sendJson(res, 200, await policy.withMatter(body.matterId || null, () => skillsMod.draft(body)))
+          const rgate = redactionGateJson(res, body.matterId || null, body)
+          if (!rgate) return
+          return sendJson(res, 200, await policy.withMatter(body.matterId || null, () => require('./redaction_check').within(rgate, () => skillsMod.draft(body))))
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
@@ -876,7 +899,9 @@ async function handle(req, res) {
         if (!ready?.ok) return sendJson(res, 503, { error: `model unavailable: ${ready.reason}` })
         const matterId = body.matterId || null
         const folderDir = folderFor(body)
-        return sendJson(res, 200, await require('./folder').run(folderDir, () => policy.withMatter(matterId, () => require('./workflows').draftPlaybook({ ...body, matterId }))))
+        const rgate = redactionGateJson(res, matterId, body)
+        if (!rgate) return
+        return sendJson(res, 200, await require('./folder').run(folderDir, () => policy.withMatter(matterId, () => require('./redaction_check').within(rgate, () => require('./workflows').draftPlaybook({ ...body, matterId })))))
       } catch (err) {
         return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message })
       }
@@ -965,15 +990,17 @@ async function handle(req, res) {
           try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
           const ready = await engineReady()
           if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
+          const rgate = redactionGate(res, g.matterId, body)
+          if (!rgate) return
           const ac = new AbortController()
           res.on('close', () => ac.abort())
           const rec = require('./activity').start({ matterId: g.matterId, kind: 'grid', asked: g.title || '', client: clientOf(req) })
           const out = (e) => { rec.see(e); sendSse(res, e) }
           try {
-            const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(g.matterId, () => grid.run(body.id, {
+            const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => require('./redaction_check').within(rgate, () => policy.withMatter(g.matterId, () => grid.run(body.id, {
               documents: body.documents, columns: body.columns, force: !!body.force, signal: ac.signal,
               onProgress: (ev) => out({ type: 'progress', ...ev }),
-            })))))
+            }))))))
             out({ type: 'done', stats: r.stats })
             rec.finish({ aborted: ac.signal.aborted })
             require('./hooks').run('after_workflow', { workflow: 'grid', files: [], stats: r.stats, matterId: g.matterId }).catch(() => {})
