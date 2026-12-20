@@ -1,4 +1,5 @@
 "use strict"
+const path = require('path')
 /**
  * Plain text from a PDF via Mozilla pdf.js (Apache-2.0), fully local.
  * Pages are marked "[Page N]" so findings and citations can point to them.
@@ -15,7 +16,18 @@ async function lib() {
   return pdfjs
 }
 
-async function pdfText(file, { maxPages = 2000, ocr = true } = {}) {
+function realOf(p) { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
+function inside(child, root) { const r = path.relative(path.resolve(root), path.resolve(child)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)) }
+function assertContained(file, roots, label) {
+  if (!roots || !roots.length) return
+  const abs = path.resolve(file)
+  const real = realOf(abs)
+  const ok = roots.some((root) => { const rr = path.resolve(root); return inside(abs, rr) && inside(real, realOf(rr)) })
+  if (!ok) throw new Error(`"${label || path.basename(String(file))}" is outside the allowed folders, so OpenLex may not read it`)
+}
+
+async function pdfText(file, { maxPages = 2000, ocr = true, roots = null } = {}) {
+  if (!Buffer.isBuffer(file)) assertContained(file, roots)
   const raw = Buffer.isBuffer(file) ? file : fs.readFileSync(file)
   const data = new Uint8Array(raw) // a copy: pdf.js may detach its input
   const { getDocument } = await lib()

@@ -1,4 +1,5 @@
 "use strict"
+const path = require('path')
 /**
  * Plain text from a .docx without dependencies: read the zip central
  * directory, inflate word/document.xml, keep paragraph breaks, strip tags.
@@ -64,7 +65,18 @@ function xmlToText(xml) {
     .trim()
 }
 
-function docxText(file) {
+function realOf(p) { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
+function inside(child, root) { const r = path.relative(path.resolve(root), path.resolve(child)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)) }
+function assertContained(file, roots, label) {
+  if (!roots || !roots.length) return
+  const abs = path.resolve(file)
+  const real = realOf(abs)
+  const ok = roots.some((root) => { const rr = path.resolve(root); return inside(abs, rr) && inside(real, realOf(rr)) })
+  if (!ok) throw new Error(`"${label || path.basename(String(file))}" is outside the allowed folders, so OpenLex may not read it`)
+}
+
+function docxText(file, opts = {}) {
+  if (!Buffer.isBuffer(file)) assertContained(file, opts.roots, path.basename(String(file)))
   const buf = Buffer.isBuffer(file) ? file : fs.readFileSync(file)
   const xml = readZipEntry(buf, 'word/document.xml')
   if (!xml) throw new Error('no word/document.xml — not a Word document')
