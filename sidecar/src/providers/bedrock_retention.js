@@ -18,7 +18,7 @@ const fs = require('fs')
 const path = require('path')
 const { DATA_DIR } = require('../config')
 const { sigv4, parseCreds } = require('./bedrock')
-const { httpError, timeoutSignal } = require('./common')
+const { httpError, timeoutSignal, redactSecrets } = require('./common')
 
 const STATE = path.join(DATA_DIR, 'bedrock-retention.json')
 
@@ -68,7 +68,7 @@ async function setNone(p, key) {
   try {
     await request(p, key, 'PUT', { mode: 'none' })
   } catch (err) {
-    if (err.status === 401 || err.status === 403) return { ok: false, manual: manualStep(p), error: err.message }
+    if (err.status === 401 || err.status === 403) return { ok: false, manual: manualStep(p), error: redactSecrets(err.message, key) }
     throw err
   }
   const st = await check(p, key)
