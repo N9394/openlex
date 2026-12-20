@@ -131,20 +131,20 @@ function recover(file) {
   // Seal the unchained lines at the end once (legacy pre-chain entries).
   const marker = chained({ ts: new Date().toISOString(), chain: 'start', why: 'sealed', earlier: { lines: trailing.length, sha256: sha(trailing.join('\n')) } }, lastH)
   const out = `${endsWithNewline ? '' : '\n'}${marker.line}\n`
-  fs.appendFileSync(file, out)
+  fs.appendFileSync(file, out, { mode: 0o600, flag: 'a' })
   return { h: marker.h, size: size + Buffer.byteLength(out) }
 }
 
 /** Append one entry to a chained JSONL file. */
 function append(file, entry) {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   let size = 0
   try { size = fs.statSync(file).size } catch { /* new file */ }
   let st = heads.get(file)
   if (!st || st.size !== size) st = recover(file)
   const { line, h } = chained(entry, st.h)
   const text = `${line}\n`
-  fs.appendFileSync(file, text)
+  fs.appendFileSync(file, text, { mode: 0o600, flag: 'a' })
   heads.set(file, { h, size: st.size + Buffer.byteLength(text) })
   return h
 }
