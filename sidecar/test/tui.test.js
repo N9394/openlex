@@ -218,7 +218,11 @@ const engine = http.createServer((req, res) => {
 let ink, React, App, paths, h, explain
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const flat = (f) => String(f).replace(/\s+/g, ' ')
-async function waitFor(r, text, ms = 3000) {
+// A loaded CI runner (macOS, Node 20) can take seconds to paint the next
+// frame; 3 s is enough locally but not there (main CI run 50038294958 timed
+// out after 3.7 s). The assertions themselves are unchanged.
+const WAIT_MS = Number(process.env.OPENLEX_TUI_WAIT_MS || (process.env.CI ? 10000 : 3000))
+async function waitFor(r, text, ms = WAIT_MS) {
   const until = Date.now() + ms
   while (Date.now() < until) {
     const f = r.lastFrame() || ''
@@ -229,7 +233,20 @@ async function waitFor(r, text, ms = 3000) {
   throw new Error(`timed out waiting for ${text}; last frame:\n${r.lastFrame()}`)
 }
 const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', esc: '\u001B', tab: '\t' }
-async function press(r, ...keys) { for (const k of keys) { r.stdin.write(KEY[k] ?? k); await sleep(k === 'esc' ? 80 : 30) } }
+// Each key waits for the render it caused (bounded): under load a text write
+// and the following Enter used to reach the app in one batch, before the field
+// the text goes into was mounted, and the text was lost. See the settle note.
+async function settle(r, ms = 400) {
+  let last = r.lastFrame()
+  let changed = false
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    await sleep(10)
+    const f = r.lastFrame()
+    if (f !== last) { changed = true; last = f } else if (changed) return
+  }
+}
+async function press(r, ...keys) { for (const k of keys) { r.stdin.write(KEY[k] ?? k); await settle(r, k === 'esc' ? 80 : 400) } }
 const posted = (p) => seen.filter((x) => x.method === 'POST' && x.path === p)
 /** OPENLEX_TUI_CAPTURE=1 prints the screens (for docs and reviews). */
 const capture = (name, frame) => { if (process.env.OPENLEX_TUI_CAPTURE === '1') console.log(`\n--- ${name} ---\n${frame}\n`) }
