@@ -301,12 +301,18 @@ function launch(exe, env, logFile, args = []) {
   const out = fs.openSync(logFile, 'a')
   const child = spawn(exe, args, { env, stdio: ['ignore', out, out], windowsHide: true })
   fs.closeSync(out)
+  // A missing exe must read as a failed launch, not crash the whole harness.
+  child.spawnError = null
+  child.once('error', (err) => { child.spawnError = err })
   return child
 }
 
 async function waitEngine(port, child, logFile, timeoutMs) {
   const health = await waitFor(
-    () => get(`http://127.0.0.1:${port}/health`),
+    () => {
+      if (child.spawnError) throw new Error(`could not start the app: ${child.spawnError.message}`)
+      return get(`http://127.0.0.1:${port}/health`)
+    },
     timeoutMs,
     null,
   )
@@ -444,7 +450,7 @@ async function installerMode() {
     if (pkg.version !== version) throw new Error(`installed engine version ${pkg.version}, expected ${version}`)
     const uninstaller = fs.readdirSync(found.dir).find((f) => /^Uninstall .*\.exe$/i.test(f)) || null
     if (!uninstaller) throw new Error(`no uninstaller in ${found.dir}`)
-    return { dir: found.dir, exe: path.basename(found.exe), shim: true, engineVersion: pkg.version, uninstaller }
+    return { dir: found.dir, exe: found.exe, shim: true, engineVersion: pkg.version, uninstaller }
   })
 
   const port = await freePort()
