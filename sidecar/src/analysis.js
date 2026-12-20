@@ -663,13 +663,15 @@ function get(id) {
 
 /** JSON without the internal sort positions. */
 function stripPos(a) {
-  const clean = (x) => ({ ...x, location: x.location ? { section: x.location.section, page: x.location.page, text: x.location.text } : x.location })
+  const clean = (x) => ({ ...x, location: x.location ? { section: x.location.section, page: x.location.page, text: whereText(x.location) } : x.location })
   return { ...a, keyTerms: a.keyTerms.map(clean), deadlines: a.deadlines.map(clean), obligations: a.obligations.map(clean), risks: a.risks.map(clean), clauses: a.clauses.map(clean) }
 }
 
 // ── rendering ────────────────────────────────────────────────────────────
 const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim()
 const cell = (s) => oneLine(s).replace(/\|/g, '/')
+/** A stored location as text; older records hold a bare string or nothing at all. */
+const whereText = (l) => (typeof l === 'string' ? l : l?.text || '')
 
 function fixLine(r, L) {
   if (r.fixCheck === 'removed') return L.fixRemoved
@@ -705,7 +707,7 @@ function toMarkdown(a) {
     if (r.why) md.push(`- **${L.why}:** ${r.why}`)
     const fix = fixLine(r, L)
     if (fix) md.push(`- **${L.fix}:** ${fix}`)
-    if (r.location.text) md.push(`- **${L.where}:** ${r.location.text}`)
+    if (whereText(r.location)) md.push(`- **${L.where}:** ${whereText(r.location)}`)
     for (const s of r.sources) md.push(`- **${L.law}:** ${sourceLine(s)}`)
     md.push(`- **${L.quote}:**`, `  > ${oneLine(r.quote)}`, '')
   }
@@ -714,7 +716,7 @@ function toMarkdown(a) {
   if (!a.deadlines.length) md.push(L.noDates, '')
   else {
     md.push(`| ${L.date} | ${L.whatCol} | ${L.importance} | ${L.where} |`, '|---|---|---|---|')
-    for (const d of a.deadlines) md.push(`| ${d.date || `${cell(d.when)} (${L.period})`} | ${cell(d.what)} — "${cell(d.quote).slice(0, 160)}" | ${L.lv[d.importance]} | ${cell(d.location.text)} |`)
+    for (const d of a.deadlines) md.push(`| ${d.date || `${cell(d.when)} (${L.period})`} | ${cell(d.what)} — "${cell(d.quote).slice(0, 160)}" | ${L.lv[d.importance]} | ${cell(whereText(d.location))} |`)
     md.push('')
   }
 
@@ -723,7 +725,7 @@ function toMarkdown(a) {
   const parties = [...new Set(a.obligations.map((o) => o.party))]
   for (const p of parties) {
     md.push(`### ${p}`, '')
-    for (const o of a.obligations.filter((x) => x.party === p)) md.push(`- ${o.duty}${o.location.text ? ` (${o.location.text})` : ''}`, `  > ${oneLine(o.quote)}`)
+    for (const o of a.obligations.filter((x) => x.party === p)) md.push(`- ${o.duty}${whereText(o.location) ? ` (${whereText(o.location)})` : ''}`, `  > ${oneLine(o.quote)}`)
     md.push('')
   }
 
@@ -731,7 +733,7 @@ function toMarkdown(a) {
   if (!a.keyTerms.length) md.push(L.none, '')
   else {
     md.push(`| ${L.term} | ${L.value} | ${L.where} |`, '|---|---|---|')
-    for (const t of a.keyTerms) md.push(`| ${cell(t.term)} | ${cell(t.value || t.quote)} | ${cell(t.location.text)} |`)
+    for (const t of a.keyTerms) md.push(`| ${cell(t.term)} | ${cell(t.value || t.quote)} | ${cell(whereText(t.location))} |`)
     md.push('')
   }
 
@@ -739,7 +741,7 @@ function toMarkdown(a) {
   if (!a.clauses.length) md.push(L.none, '')
   for (const c of a.clauses) {
     if (c.kind === 'missing') md.push(`- **${L.missing}:** ${c.title}${c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}`)
-    else md.push(`- **${L.notable}:** ${c.title}${c.note ? ` — ${c.note}` : ''}${c.location.text ? ` (${c.location.text})` : ''}`, `  > ${oneLine(c.quote)}`)
+    else md.push(`- **${L.notable}:** ${c.title}${c.note ? ` — ${c.note}` : ''}${whereText(c.location) ? ` (${whereText(c.location)})` : ''}`, `  > ${oneLine(c.quote)}`)
   }
   if (a.glossary?.length) {
     md.push('', `## ${L.glossary}`, '')
@@ -778,7 +780,7 @@ function toDocx(a) {
     if (r.why) rows.push([L.why, r.why])
     const fix = fixLine(r, L)
     if (fix) rows.push([L.fix, fix])
-    if (r.location.text) rows.push([L.where, r.location.text])
+    if (whereText(r.location)) rows.push([L.where, whereText(r.location)])
     rows.push([L.quote, `"${oneLine(r.quote)}"`])
     for (const s of r.sources) rows.push([L.law, sourceLine(s)])
     b.push({ table: [['', ''], ...rows] })
@@ -786,20 +788,20 @@ function toDocx(a) {
 
   b.push({ text: L.deadlines, style: 'Heading1' })
   if (!a.deadlines.length) b.push({ text: L.noDates })
-  else b.push({ table: [[L.date, `${L.whatCol} · ${L.importance} · ${L.where}`], ...a.deadlines.map((d) => [d.date || `${d.when} (${L.period})`, `${d.what}\n${L.lv[d.importance]}${d.location.text ? ` · ${d.location.text}` : ''}\n"${oneLine(d.quote).slice(0, 200)}"`])] })
+  else b.push({ table: [[L.date, `${L.whatCol} · ${L.importance} · ${L.where}`], ...a.deadlines.map((d) => [d.date || `${d.when} (${L.period})`, `${d.what}\n${L.lv[d.importance]}${whereText(d.location) ? ` · ${whereText(d.location)}` : ''}\n"${oneLine(d.quote).slice(0, 200)}"`])] })
 
   b.push({ text: L.obligations, style: 'Heading1' })
   if (!a.obligations.length) b.push({ text: L.none })
-  else b.push({ table: [[L.parties, `${L.obligations} · ${L.where}`], ...a.obligations.map((o) => [o.party, `${o.duty}${o.location.text ? ` (${o.location.text})` : ''}\n"${oneLine(o.quote).slice(0, 200)}"`])] })
+  else b.push({ table: [[L.parties, `${L.obligations} · ${L.where}`], ...a.obligations.map((o) => [o.party, `${o.duty}${whereText(o.location) ? ` (${whereText(o.location)})` : ''}\n"${oneLine(o.quote).slice(0, 200)}"`])] })
 
   b.push({ text: L.keyTerms, style: 'Heading1' })
   if (!a.keyTerms.length) b.push({ text: L.none })
-  else b.push({ table: [[L.term, `${L.value} · ${L.where}`], ...a.keyTerms.map((t) => [t.term, `${t.value || oneLine(t.quote)}${t.location.text ? ` (${t.location.text})` : ''}`])] })
+  else b.push({ table: [[L.term, `${L.value} · ${L.where}`], ...a.keyTerms.map((t) => [t.term, `${t.value || oneLine(t.quote)}${whereText(t.location) ? ` (${whereText(t.location)})` : ''}`])] })
 
   b.push({ text: L.clauses, style: 'Heading1' })
   if (!a.clauses.length) b.push({ text: L.none })
   for (const c of a.clauses) {
-    b.push({ runs: [{ text: `${c.kind === 'missing' ? L.missing : L.notable}: `, bold: true }, { text: `${c.title}${c.kind === 'missing' && c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}${c.location.text ? ` (${c.location.text})` : ''}` }] })
+    b.push({ runs: [{ text: `${c.kind === 'missing' ? L.missing : L.notable}: `, bold: true }, { text: `${c.title}${c.kind === 'missing' && c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}${whereText(c.location) ? ` (${whereText(c.location)})` : ''}` }] })
     if (c.quote) b.push({ runs: [{ text: `"${oneLine(c.quote)}"`, color: '595959' }] })
   }
   if (a.glossary?.length) {
@@ -865,11 +867,11 @@ function toPdf(a) {
   if (a.overall) glance.push([L.overall, `${L.lv[a.overall.level]} (${a.overall.score}/100) — ${a.overall.explanation}`])
   for (const k of a.summary.keyPoints || []) glance.push(['•', k])
   blocks.push({ title: `${L.title}: ${a.document.name}`, rows: [[a.createdAt.slice(0, 10), headline(a, L)], ['', L.note], ...glance] })
-  blocks.push({ title: L.risks, rows: a.risks.length ? a.risks.flatMap((r) => [[L.lv[r.level].toUpperCase(), r.title], ...(r.why ? [[L.why, r.why]] : []), ...(fixLine(r, L) ? [[L.fix, fixLine(r, L)]] : []), ...(r.location.text ? [[L.where, r.location.text]] : []), [L.quote, `"${oneLine(r.quote)}"`], ...r.sources.map((x) => [L.law, sourceLine(x)])]) : [['', L.noRisks]] })
-  blocks.push({ title: L.deadlines, rows: a.deadlines.length ? a.deadlines.map((d) => [d.date || d.when, `${d.what} (${L.lv[d.importance]}${d.location.text ? ` · ${d.location.text}` : ''}) "${oneLine(d.quote).slice(0, 200)}"`]) : [['', L.noDates]] })
-  blocks.push({ title: L.obligations, rows: a.obligations.length ? a.obligations.map((o) => [o.party, `${o.duty}${o.location.text ? ` (${o.location.text})` : ''}`]) : [['', L.none]] })
-  blocks.push({ title: L.keyTerms, rows: a.keyTerms.length ? a.keyTerms.map((t) => [t.term, `${t.value || oneLine(t.quote)}${t.location.text ? ` (${t.location.text})` : ''}`]) : [['', L.none]] })
-  blocks.push({ title: L.clauses, rows: a.clauses.length ? a.clauses.map((c) => [c.kind === 'missing' ? L.missing.split(' (')[0] : L.notable, `${c.title}${c.kind === 'missing' && c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}${c.location.text ? ` (${c.location.text})` : ''}`]) : [['', L.none]] })
+  blocks.push({ title: L.risks, rows: a.risks.length ? a.risks.flatMap((r) => [[L.lv[r.level].toUpperCase(), r.title], ...(r.why ? [[L.why, r.why]] : []), ...(fixLine(r, L) ? [[L.fix, fixLine(r, L)]] : []), ...(whereText(r.location) ? [[L.where, whereText(r.location)]] : []), [L.quote, `"${oneLine(r.quote)}"`], ...r.sources.map((x) => [L.law, sourceLine(x)])]) : [['', L.noRisks]] })
+  blocks.push({ title: L.deadlines, rows: a.deadlines.length ? a.deadlines.map((d) => [d.date || d.when, `${d.what} (${L.lv[d.importance]}${whereText(d.location) ? ` · ${whereText(d.location)}` : ''}) "${oneLine(d.quote).slice(0, 200)}"`]) : [['', L.noDates]] })
+  blocks.push({ title: L.obligations, rows: a.obligations.length ? a.obligations.map((o) => [o.party, `${o.duty}${whereText(o.location) ? ` (${whereText(o.location)})` : ''}`]) : [['', L.none]] })
+  blocks.push({ title: L.keyTerms, rows: a.keyTerms.length ? a.keyTerms.map((t) => [t.term, `${t.value || oneLine(t.quote)}${whereText(t.location) ? ` (${whereText(t.location)})` : ''}`]) : [['', L.none]] })
+  blocks.push({ title: L.clauses, rows: a.clauses.length ? a.clauses.map((c) => [c.kind === 'missing' ? L.missing.split(' (')[0] : L.notable, `${c.title}${c.kind === 'missing' && c.importance ? ` (${L.imp[c.importance]})` : ''}${c.note ? ` — ${c.note}` : ''}${whereText(c.location) ? ` (${whereText(c.location)})` : ''}`]) : [['', L.none]] })
   if (a.glossary?.length) blocks.push({ title: L.glossary, rows: a.glossary.map((g) => [g.term, g.explanation]) })
   blocks.push({ title: L.checks, rows: [...readLines(a, L), `${a.stats.verified} ${L.verified}; ${a.stats.dropped} ${L.dropped}.`, `${a.stats.lawSearches} ${L.lawCount}.`, ...(a.stats.web ? [] : [L.webOff])].map((x) => ['', x]) })
   return renderPdf(blocks)
@@ -923,7 +925,7 @@ function brief(a) {
   const L = labelsFor(a.document.language)
   const lines = [`${a.document.name}: ${a.summary.what || L.title}`]
   lines.push(`${L.risks}: ${a.stats.high} ${L.lv.high}, ${a.stats.medium} ${L.lv.medium}, ${a.stats.low} ${L.lv.low} · ${a.stats.verified} ${L.verified} · ${a.stats.dropped} ${L.dropped}`)
-  for (const r of a.risks.filter((x) => x.level !== 'low').slice(0, 5)) lines.push(`- [${L.lv[r.level]}] ${r.title}${r.location.text ? ` (${r.location.text})` : ''}${r.fix ? ` — ${L.fix}: ${r.fix}` : ''}`)
+  for (const r of a.risks.filter((x) => x.level !== 'low').slice(0, 5)) lines.push(`- [${L.lv[r.level]}] ${r.title}${whereText(r.location) ? ` (${whereText(r.location)})` : ''}${r.fix ? ` — ${L.fix}: ${r.fix}` : ''}`)
   const next = a.deadlines.find((d) => d.date && d.date >= new Date().toISOString().slice(0, 10)) || a.deadlines[0]
   if (next) lines.push(`${L.deadlines}: ${next.date || next.when} — ${next.what}${a.deadlines.length > 1 ? ` (+${a.deadlines.length - 1})` : ''}`)
   return lines.join('\n')
