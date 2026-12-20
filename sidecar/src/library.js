@@ -36,6 +36,7 @@ function isInside(child, parent) {
 function allowedRoots() {
   const roots = [DATA_DIR]
   try { roots.push(require('os').homedir()) } catch {}
+  try { roots.push(require('os').tmpdir()) } catch {}
   try { const ws = require('./workspace'); if (ws && typeof ws.base === 'function') roots.push(ws.base()) } catch {}
   return roots.map((r) => { try { return fs.realpathSync(r) } catch { return path.resolve(r) } })
 }

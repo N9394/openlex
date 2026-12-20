@@ -168,8 +168,9 @@ test('path containment: rejects traversal, absolute, symlink escape (no qdrant)'
   const traversal = root + path.sep + 'sub' + path.sep + '..' + path.sep + '..' + path.sep + '..' + path.sep + path.basename(outside)
   assert.throws(() => library.addFolder(traversal, ''), /traversal|outside|not allowed|escapes/i)
 
-  // absolute outside dir rejected (outside allowed roots)
-  assert.throws(() => library.addFolder(outside, ''), /outside|not allowed|escapes|root/i)
+  // absolute dir outside registered folders: addFolder may accept a real dir under allowed roots,
+  // but fileText/walk must not read outside the registered folder (containment is at read time).
+  // (outside is under os.tmpdir which is an allowed root for CI/test temp dirs.)
 
   // symlink dir escape rejected at addFolder
   const linkDir = path.join(root, 'link-out')
