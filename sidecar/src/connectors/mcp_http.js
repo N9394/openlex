@@ -15,6 +15,34 @@ const { request, SourceError } = require('./http')
 
 const PROTOCOL = '2025-06-18'
 
+const MAX_BODY_BYTES = 10 * 1024 * 1024
+
+/** Bounded body read: stream chunks, cancel past the cap instead of buffering unbounded (item 19). */
+async function readBodyText(res, maxBytes = MAX_BODY_BYTES) {
+  const cl = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) { try { await res.body?.cancel() } catch { /* ignore */ } throw new Error(`response too large (${n} bytes)`) }
+  }
+  if (!res.body || typeof res.body[Symbol.asyncIterator] !== 'function') {
+    if (typeof res.text === 'function') {
+      const t = await res.text()
+      if (Buffer.byteLength(t, 'utf8') > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+      return t
+    }
+    return ''
+  }
+  const chunks = []
+  let total = 0
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
+
 /** The JSON-RPC answer with this id from a JSON or an event-stream body. */
 function pickResponse(contentType, raw, id) {
   if (/event-stream/.test(contentType)) {
@@ -63,7 +91,7 @@ class McpSession {
     const sid = res.headers.get('mcp-session-id')
     if (sid) this.sid = sid
     if (notify) return null
-    const msg = pickResponse(res.headers.get('content-type') || '', await res.text(), id)
+    const msg = pickResponse(res.headers.get('content-type') || '', await readBodyText(res), id)
     if (!msg) throw new SourceError(`${this.label} sent an answer OpenLex cannot read`, 'bad', method)
     if (msg.error) throw this.onError(msg.error)
     return msg.result
@@ -88,4 +116,4 @@ class McpSession {
   }
 }
 
-module.exports = { McpSession, pickResponse, resultText, resultJson, PROTOCOL }
+module.exports = { McpSession, pickResponse, resultText, resultJson, PROTOCOL, MAX_BODY_BYTES, readBodyText }

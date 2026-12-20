@@ -66,6 +66,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 ### Fixed
 - **A corrupt or empty document no longer reads as an empty document.** Damaged Excel workbooks, Word files with an empty body, and HTML/RTF files with no readable text now fail with a plain "no text found" message instead of silently handing an empty document to the analysis. A genuinely empty Excel sheet still opens normally.
 
+### Fixed
+- **Remote law-source (MCP) answers are size-capped.** The MCP client now stops reading a source's reply after a bounded maximum size instead of buffering an unbounded body, returning a clear "response too large" error when the limit is exceeded.
+
 ## [0.3.4] - 2026-10-31
 
 (0.3.1–0.3.3 were built but not published; their changes, listed below, ship with this release.)
