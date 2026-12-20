@@ -38,7 +38,24 @@ const keyOf = (matterId) => (matterId ? String(matterId).replace(/[^\w-]/g, '').
 const fileOf = (matterId) => path.join(DIR, `${keyOf(matterId)}.json`)
 
 function readAll(matterId) {
-  try { const d = JSON.parse(fs.readFileSync(fileOf(matterId), 'utf8')); return Array.isArray(d.items) ? d.items : [] } catch { return [] }
+  const f = fileOf(matterId)
+  let raw
+  try {
+    raw = fs.readFileSync(f, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return []
+    throw err
+  }
+  let d
+  try { d = JSON.parse(raw) } catch (err) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${f}.corrupt-${ts}`
+    try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+    const e = new Error(`saved store is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+    e.code = 'SAVED_CORRUPT'
+    throw e
+  }
+  return Array.isArray(d.items) ? d.items : []
 }
 function writeAll(matterId, items) {
   fs.mkdirSync(DIR, { recursive: true })
