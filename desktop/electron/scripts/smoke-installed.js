@@ -404,13 +404,21 @@ async function installerMode() {
 
   await step('2 install', async () => {
     const t0 = Date.now()
+    // The same silent invocation as scripts/install.ps1: /S for NSIS and
+    // /currentuser so an elevated runner still installs for the user
+    // (%LOCALAPPDATA%\Programs) instead of switching to a machine install.
     const code = await new Promise((resolve, reject) => {
-      const p = spawn(installer, ['/S'], { stdio: 'ignore', windowsHide: true })
+      const p = spawn(installer, ['/S', '/currentuser'], { stdio: 'ignore', windowsHide: true })
       const timer = setTimeout(() => { try { p.kill() } catch { /* gone */ } reject(new Error('the installer did not exit within 10 minutes')) }, 600000)
       p.once('exit', (c) => { clearTimeout(timer); resolve(c) })
       p.once('error', reject)
     })
-    if (code !== 0) throw new Error(`silent install exited ${code}`)
+    if (code !== 0) {
+      const listing = []
+      const programs = path.join(process.env.LOCALAPPDATA || '', 'Programs')
+      try { for (const n of fs.readdirSync(programs)) listing.push(path.join(programs, n)) } catch { /* none */ }
+      throw new Error(`silent install exited ${code} (0x${(code >>> 0).toString(16)}); %LOCALAPPDATA%\\Programs: ${listing.length ? listing.join(', ') : '(empty)'}`)
+    }
     // One-click NSIS may start the app at the end of a silent install: close it,
     // the launch step starts its own instance.
     if (process.platform === 'win32') {
