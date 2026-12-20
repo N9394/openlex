@@ -45,6 +45,8 @@ async function stageLegacyServer({ RES, target, step, copyDir }) {
     if (fs.existsSync(FIXES_DIR)) {
       const fixMap = {
         'researchChatService.js': 'dist/services/researchChatService.js',
+        // required by the staged researchChatService.js; dist has no copy (triage 4e97504edbfe)
+        'routeAnalytics.js': 'dist/services/routeAnalytics.js',
         'llmAdapter.js': 'dist/services/llmAdapter.js',
         'retrieval.js': 'dist/services/rag/retrieval.js',
         'reranker.js': 'dist/services/rag/reranker.js',
@@ -61,7 +63,6 @@ async function stageLegacyServer({ RES, target, step, copyDir }) {
         'parallelProcessor.js': 'dist/services/parallelProcessor.js',
         'modelRouter.js': 'dist/services/modelRouter.js',
         'modelWarmup.js': 'dist/services/modelWarmup.js',
-        'docParser.js': 'dist/services/docParser.js',
         'aiAuditService.js': 'dist/services/aiAuditService.js',
         'rateLimit.js': 'dist/middleware/rateLimit.js',
         'maService.js': 'dist/services/maService.js',
@@ -75,10 +76,7 @@ async function stageLegacyServer({ RES, target, step, copyDir }) {
         'clauseNLIService.js': 'dist/services/clauseNLIService.js',
         'clauseStatuteValidator.js': 'dist/services/clauseStatuteValidator.js',
         'clausePatternExtractor.js': 'dist/services/clausePatternExtractor.js',
-        'constrainedCitationService.js': 'dist/services/constrainedCitationService.js',
-        'groundedSchema.js': 'dist/services/groundedSchema.js',
         'vault.js': 'dist/routes/vault.js',
-        'directoryValidator.js': 'dist/services/rag/directoryValidator.js',
         'schema.prisma': 'prisma/schema.prisma',
       }
       for (const [src, dst] of Object.entries(fixMap)) {
