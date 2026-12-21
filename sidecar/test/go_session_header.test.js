@@ -106,21 +106,21 @@ test('the session header is scoped to the Go/custom endpoint', async () => {
   assert.equal(lastChat().headers['x-my-session'], 'conv-other')
 })
 
-test('Test connection never reports a public model list as a validated key', async () => {
+test('Test connection validates the key on an authenticated call, never on the public model list', async () => {
   const chatsBefore = seen.filter((r) => r.url.endsWith('/chat/completions')).length
-  // No key: reachable, but the credential is explicitly not validated.
+  // No key: reachable, but the credential is explicitly not validated (no text sent).
   const noKey = await openai.test(provider, null)
   assert.equal(noKey.ok, true)
   assert.equal(noKey.credential_validated, false)
   assert.match(noKey.note, /credential not validated/)
-  // A key does not turn the public model list into a credential check.
-  const withKey = await openai.test(provider, 'wrong-key')
-  assert.equal(withKey.ok, true)
-  assert.equal(withKey.credential_validated, false)
-  assert.match(withKey.note, /credential not validated/)
-  assert.ok(withKey.models.includes('glm-5.3'))
-  // Test sends no text (the old contract stays): only the model list was fetched.
   assert.equal(seen.filter((r) => r.url.endsWith('/chat/completions')).length, chatsBefore)
+  // A wrong key is rejected on the authenticated call (not silently "reachable").
+  await assert.rejects(() => openai.test(provider, 'wrong-key'), /authentication|401|invalid/i)
+  // A valid key is validated on an authenticated call (not on the public model list).
+  const withKey = await openai.test(provider, 'good-key')
+  assert.equal(withKey.ok, true)
+  assert.equal(withKey.credential_validated, true)
+  assert.ok(withKey.models.includes('glm-5.3'))
 })
 
 test('the API key never appears in console output', async () => {
