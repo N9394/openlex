@@ -98,7 +98,7 @@ test('missing llama-server binary: typed BINARY_MISSING', async () => {
   }
 })
 
-test('spawn failure (not executable): typed SPAWN_FAILED, bounded wait', async () => {
+test('spawn failure (not executable): typed SPAWN_FAILED, bounded wait', posixOnly, async () => {
   const bin = path.join(TMP, 'llama-server-noexec')
   fs.writeFileSync(bin, '#!/bin/sh\nexit 0\n', { mode: 0o644 })
   process.env.OPENLEX_LLAMA_SERVER = bin
