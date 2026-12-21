@@ -42,8 +42,19 @@ function write(d) {
   fs.renameSync(tmp, MATTERS_PATH)
 }
 
+function matterPath(m) {
+  try {
+    const ws = require('./workspace')
+    const cfg = require('./agent-config').load()
+    ws.setBase(cfg.workspace)
+    return ws.resolve(ws.matterFolder(m.number ? `${m.number} ${m.title}` : m.title))
+  } catch {
+    return null
+  }
+}
+
 function withPolicy(m) {
-  return { ...m, policy: policy.ruleFor(m.id) }
+  return { ...m, policy: policy.ruleFor(m.id), path: matterPath(m) }
 }
 
 function list({ includeClosed = false } = {}) {
