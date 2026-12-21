@@ -130,7 +130,7 @@ test('rankModels: big machines can reach larger picks; nothing-fits why is hones
   const lowRam = lm.rankModels({ ram: 2, vram: 12 })
   assert.doesNotMatch(lowRam.pick.why.en, /and memory/)
   const legalTiny = lm.rankModels({ ram: 1, vram: null, task: 'legal' })
-  assert.match(legalTiny.pick.why.en, /not found on this computer — suggesting .* instead, but it does not fit/)
+  assert.match(legalTiny.pick.why.en, /not found on this computer and has no download source yet — suggesting .* instead, but it does not fit/)
   assert.match(legalTiny.pick.why.de, /passt nicht in den Arbeitsspeicher/)
 })
 
