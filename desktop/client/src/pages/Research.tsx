@@ -19,6 +19,7 @@ import { isModelDownError } from '../lib/modelHealth'
 import { useWindowWidth, NARROW_CHAT } from '../lib/viewport'
 import { useWordLink, hubBridge } from '../lib/hub'
 import { useChatCommands } from '../components/ChatCommands'
+import { useMatters } from '../components/MatterPicker'
 import { ModelLabel } from '../components/ModelPicker'
 import i18n from '../i18n'
 import { agentTitle, commandPrefill, engine, needsArgumentCommand } from '../lib/commands'
@@ -35,7 +36,6 @@ import ToolCard, { ResultCard, Result, ToolRun } from '../components/ToolCard'
 import RedactionCheck, { CheckReview, runRedactionCheck } from '../components/RedactionCheck'
 import PanelCard, { PanelRun, PanelSetup, PanelSpec, parseTeam, specWords, usePanelAgents } from '../components/Panel'
 
-interface Matter { id: string; title: string; number?: string; client?: string; privileged?: boolean; agent?: string | null }
 interface Conversation { id: string; title: string; matterId: string | null; clients: string[]; turns: number; updatedAt: string | null }
 interface Agent { name: string; title: string; description?: string }
 
@@ -65,7 +65,6 @@ interface Message {
   reading?: string // how an attached document is read ("in full by Claude (EU)" / "part by part")
 }
 
-const mattersBridge = () => (typeof window !== 'undefined' && (window as any).lexvault?.matters) || null
 let seq = 0
 const nextId = () => `m${Date.now().toString(36)}${++seq}`
 /** The same document attached twice (each attach gets a new id) counts once: name + size. */
@@ -109,7 +108,8 @@ export default function Research() {
     return () => { window.removeEventListener('openlex:setup-changed', loadHealth); window.removeEventListener('focus', loadHealth) }
   }, [loadHealth])
 
-  const [matter, setMatter] = useState<Matter | null>(null)
+  const { matters: mattersList, active: activeMatterId } = useMatters()
+  const matter = useMemo(() => mattersList.find((m) => m.id === activeMatterId) || null, [mattersList, activeMatterId])
   const [agents, setAgents] = useState<Agent[]>([])
   const [quickAgent, setQuickAgent] = useState('associate')
   const [conversations, setConversations] = useState<Conversation[]>([])
@@ -173,16 +173,9 @@ export default function Research() {
   const agentName = (matter ? matter.agent : quickAgent) || 'associate'
   const agent = agents.find((a) => a.name === agentName) || { name: 'associate', title: t('chat.associate', 'Assistant') }
 
-  // ── setup: matter, roles, which AI ──
+  // ── setup: roles, which AI (matter comes from useMatters — one source of truth) ──
   const refreshSetup = useCallback(async () => {
     const e = engine()
-    const b = mattersBridge()
-    try {
-      if (b) {
-        const r = await b.list()
-        setMatter((r.matters || []).find((m: Matter) => m.id === r.active) || null)
-      }
-    } catch { /* no matters bridge */ }
     if (!e) return
     e.call('GET', '/api/agents').then((r) => setAgents((r.agents || []).filter((a: any) => !a.error))).catch(() => {})
   }, [])
@@ -190,10 +183,9 @@ export default function Research() {
   useEffect(() => {
     refreshSetup()
     const on = () => refreshSetup()
-    window.addEventListener('openlex:matter-changed', on)
     window.addEventListener('openlex:setup-changed', on)
-    hubBridge()?.onEvent((ev) => { if (['matter-changed', 'policy-changed', 'provider-changed'].includes(ev.type)) refreshSetup() })
-    return () => { window.removeEventListener('openlex:matter-changed', on); window.removeEventListener('openlex:setup-changed', on) }
+    hubBridge()?.onEvent((ev) => { if (['policy-changed', 'provider-changed'].includes(ev.type)) refreshSetup() })
+    return () => { window.removeEventListener('openlex:setup-changed', on) }
   }, [refreshSetup])
 
   // From elsewhere in the app: a question to fill in, a command to run (the
@@ -670,7 +662,7 @@ export default function Research() {
   }
 
   const current = conversations.find((c) => c.id === sessionId)
-  const title = matter ? matter.title : t('chat.quick', 'Quick question')
+  const title = matter ? matter.title : t('matters.noneChosen', 'No matter (quick questions)')
   const otherWindows = useMemo(() => (current?.clients || []).filter((c) => c !== 'app').map((c) => WINDOW_WORDS[c] || c), [current])
 
   return (
@@ -747,7 +739,7 @@ export default function Research() {
             <div className="min-w-0">
               <h1 className="font-serif text-lg text-parchment flex items-center gap-2 min-w-0">
                 {matter?.privileged && <span className="inline-flex flex-shrink-0 items-center gap-1 text-xs font-sans text-forest border border-forest/40 rounded px-1.5 py-0.5" title={t('chat.privileged', 'privileged — stays on this computer')}><Lock size={11} /> {narrowChat ? t('chat.privilegedShort', 'privileged') : t('chat.privileged', 'privileged — stays on this computer')}</span>}
-                <span className="truncate" title={matter ? `${matter.number ? `${matter.number} · ` : ''}${matter.title}${matter.client ? ` — ${matter.client}` : ''}` : title}>{title}</span>
+                <span className="truncate" data-testid="chat-matter-title" title={matter ? `${matter.number ? `${matter.number} · ` : ''}${matter.title}${matter.client ? ` — ${matter.client}` : ''}` : title}>{title}</span>
               </h1>
               <p className="text-antique text-xs truncate">
                 {matter?.number ? `${matter.number} · ` : ''}{current ? `${clip(current.title, 60)}${otherWindows.length ? ` · ${t('chat.alsoIn', 'also asked in {{where}}', { where: otherWindows.join(' and ') })}` : ''}` : (messages.find((m) => m.role === 'user')?.content ? clip(messages.find((m) => m.role === 'user')!.content, 60) : t('chat.newConversation', 'New conversation'))}

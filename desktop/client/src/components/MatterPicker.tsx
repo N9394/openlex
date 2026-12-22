@@ -16,6 +16,7 @@ export interface Matter {
   client?: string
   number?: string
   privileged?: boolean
+  agent?: string | null
   docs?: { docId: string; title?: string }[]
   policy?: { mode: 'local-only' | 'allow-list'; providers?: string[] }
 }
@@ -45,16 +46,10 @@ export function useMatters() {
       const r = await b.list()
       const list = r.matters || []
       setMatters(list)
+      // Single source of truth: the engine's active matter. Do not resurrect a
+      // stale id from localStorage (that drifted from the engine and made the
+      // selector disagree with the conversation header).
       let next = r.active || ''
-      if (!next) {
-        try {
-          const last = localStorage.getItem(LAST_MATTER_KEY) || ''
-          if (last && list.some((m: Matter) => m.id === last)) {
-            next = last
-            await b.setActive(last)
-          }
-        } catch { /* ignore */ }
-      }
       if (next) { try { localStorage.setItem(LAST_MATTER_KEY, next) } catch { /* ignore */ } }
       setActive(next)
     } catch { /* engine not ready */ }
