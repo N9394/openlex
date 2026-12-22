@@ -196,8 +196,8 @@ function rankModels({ ram = ramGb(), vram = null, ollama = [], gguf = [], task =
     const tail = pick.fits ? '' : `, but it does not fit this computer's memory (${gb(ram)} GB)`
     const tailDe = pick.fits ? '' : `, aber ${pick.title} passt nicht in den Arbeitsspeicher dieses Computers (${gb(ram)} GB)`
     why = {
-      en: `Lotus 2 (the legal model) was not found on this computer — suggesting ${pick.title} instead${tail}.`,
-      de: `Lotus 2 (das Rechtsmodell) wurde auf diesem Computer nicht gefunden — stattdessen ${pick.title}${tailDe}.`,
+      en: `Lotus 2 (the legal model) was not found on this computer and has no download source yet — suggesting ${pick.title} instead${tail}.`,
+      de: `Lotus 2 (das Rechtsmodell) wurde auf diesem Computer nicht gefunden und hat noch keine Download-Quelle — stattdessen ${pick.title}${tailDe}.`,
     }
   }
   return { pick: { ...pick, why }, options, task: taskName }
