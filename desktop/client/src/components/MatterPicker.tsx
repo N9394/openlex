@@ -17,6 +17,7 @@ export interface Matter {
   number?: string
   privileged?: boolean
   agent?: string | null
+  path?: string
   docs?: { docId: string; title?: string }[]
   policy?: { mode: 'local-only' | 'allow-list'; providers?: string[] }
 }
@@ -32,6 +33,13 @@ export const mattersBridge = (): MattersBridge | null =>
   (typeof window !== 'undefined' && (window as any).lexvault?.matters) || null
 
 export const matterName = (m: Matter) => `${m.number ? `${m.number} · ` : ''}${m.title}`
+
+/** Middle-ellipsis for long paths; full path stays in the title attribute. */
+export const shortenPath = (p: string, max = 46): string => {
+  if (!p || p.length <= max) return p
+  const keep = Math.floor((max - 1) / 2)
+  return `${p.slice(0, keep)}…${p.slice(-keep)}`
+}
 
 /** The matters and the active one, kept fresh (Word, /matter, the palette). */
 const LAST_MATTER_KEY = 'openlex:lastMatterId'
@@ -224,6 +232,9 @@ export default function MatterPicker() {
         <span className="flex-1 min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{current ? matterName(current) : t('matters.noneChosen', 'No matter (quick questions)')}</span>
         <ChevronDown size={13} className="text-antique shrink-0" />
       </button>
+      <div className="mt-1 min-w-0 text-[11px] text-antique/80 break-all" data-testid="matter-path" title={current?.path || ''}>
+        {current?.path ? shortenPath(current.path) : t('matters.noPath', 'No matter path')}
+      </div>
       <div className="mt-1 flex items-center gap-2 text-antique">
         {current && (current.privileged || current.policy?.mode === 'local-only'
           ? <span className="flex items-center gap-1 text-forest"><Lock size={11} /> {t('matters.localOnly', 'stays on this computer')}</span>

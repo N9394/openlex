@@ -19,7 +19,7 @@ import { isModelDownError } from '../lib/modelHealth'
 import { useWindowWidth, NARROW_CHAT } from '../lib/viewport'
 import { useWordLink, hubBridge } from '../lib/hub'
 import { useChatCommands } from '../components/ChatCommands'
-import { useMatters } from '../components/MatterPicker'
+import { useMatters, shortenPath } from '../components/MatterPicker'
 import { ModelLabel } from '../components/ModelPicker'
 import i18n from '../i18n'
 import { agentTitle, commandPrefill, engine, needsArgumentCommand } from '../lib/commands'
@@ -743,6 +743,9 @@ export default function Research() {
               </h1>
               <p className="text-antique text-xs truncate">
                 {matter?.number ? `${matter.number} · ` : ''}{current ? `${clip(current.title, 60)}${otherWindows.length ? ` · ${t('chat.alsoIn', 'also asked in {{where}}', { where: otherWindows.join(' and ') })}` : ''}` : (messages.find((m) => m.role === 'user')?.content ? clip(messages.find((m) => m.role === 'user')!.content, 60) : t('chat.newConversation', 'New conversation'))}
+              </p>
+              <p className="text-antique text-[11px] truncate" data-testid="chat-matter-path" title={matter?.path || ''}>
+                {matter?.path ? shortenPath(matter.path) : t('matters.noPath', 'No matter path')}
               </p>
             </div>
           </div>
