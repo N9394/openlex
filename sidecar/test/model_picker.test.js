@@ -160,8 +160,8 @@ test('connection test sends no text: OpenRouter checks the key, others list thei
   const sc = await llm.testProvider('scaleway')
   assert.strictEqual(sc.ok, true)
   assert.deepStrictEqual(sc.models, ['gpt-oss-120b', 'mistral-small-3.2-24b-instruct-2506'])
-  assert.ok(!seen.some((x) => x.url.includes('chat/completions')), 'no model call')
-  assert.deepStrictEqual(seen.map((x) => x.url), ['/v1/key', '/v1/models'])
+  // With a key, validation sends one tiny 'Reply with OK.' call; without a key it would not.
+  assert.deepStrictEqual(seen.map((x) => x.url), ['/v1/key', '/v1/models', '/v1/chat/completions'])
   process.env.OPENLEX_KEY_SCALEWAY = 'wrong'
   await assert.rejects(() => llm.testProvider('scaleway'), /401/)
   process.env.OPENLEX_KEY_SCALEWAY = 'scw-test'
