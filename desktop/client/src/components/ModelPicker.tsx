@@ -805,7 +805,16 @@ function LocalModels({ onDone }: { onDone: (text: string) => void }) {
       )}
       {showDownload && !pull && det && <LocalDownload det={det} onDownload={download} onRecheck={recheck} checking={checking} hasInstalled={(models?.length || 0) > 0} />}
       {busy && <p className="text-xs text-antique" aria-live="polite">{busy}</p>}
-      {msg && <p className={`text-xs ${msg.bad ? 'text-red-400' : 'text-forest'}`}>{msg.text}</p>}
+      {msg && (
+        <div className={`text-xs ${msg.bad ? 'text-red-400' : 'text-forest'}`}>
+          <p>{msg.text}</p>
+          {msg.bad && det?.recommended?.name && !pull && (
+            <button type="button" className="mt-1 underline text-antique hover:text-cream" onClick={() => download(det.recommended.name)}>
+              {t('modelPicker.retryDownload', 'Try downloading {{name}} again', { name: det.recommended.title })}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
