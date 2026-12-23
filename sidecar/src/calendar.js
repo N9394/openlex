@@ -110,4 +110,4 @@ async function sync(events, matter) {
     : `could not reach ${provider === 'apple' ? 'Apple Calendar' : 'Outlook'} — install/enable it, or use the .ics export instead`
 }
 
-module.exports = { providerConfig, setProviderConfig, openICS, sync }
+module.exports = { providerConfig, setProviderConfig, openICS, sync, addToOutlookWindows }
