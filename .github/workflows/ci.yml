@@ -201,10 +201,12 @@ jobs:
       - name: Install Chromium for the audit
         working-directory: sidecar
         shell: bash
+        timeout-minutes: 3
         run: npx playwright-core install chromium
       - name: UI audit (quick - gated, fake model)
         working-directory: desktop/client
         shell: bash
+        timeout-minutes: 8
         run: node e2e/ui-audit.mjs --quick --shots ui-audit-shots
       - name: Upload UI audit screenshots and report
         if: always()
