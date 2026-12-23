@@ -34,6 +34,13 @@ case "${OPENLEX_ALL:-}" in 1|true|yes) WANT_CLI=1; WANT_APP=1 ;; esac
 ALLOW_UNVERIFIED=0
 case "${OPENLEX_ALLOW_UNVERIFIED:-}" in 1|true|yes) ALLOW_UNVERIFIED=1 ;; esac
 
+# Pinned fallback version used when the GitHub "latest release" API is
+# unavailable (e.g. HTTP 403 rate limit, offline). A known-good published
+# release, so an install never silently fails on a transient API error.
+PINNED_VERSION="${OPENLEX_PINNED_VERSION:-${OPENLEX_KNOWN_VERSION:-${OPENLEX_FALLBACK_VERSION:-0.3.0}}}"
+KNOWN_VERSION="$PINNED_VERSION"
+FALLBACK_VERSION="$PINNED_VERSION"
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="${2#v}"; shift 2 ;;
@@ -71,7 +78,20 @@ if [ "$WANT_CLI" = 1 ]; then
 fi
 
 if [ -z "$VERSION" ]; then
-  VERSION=$(curl --proto =https --tlsv1.2 -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)
+  LATEST_ERR_FILE="${TMPDIR:-/tmp}/openlex-latest.err.$$"
+  LATEST_JSON=$(curl --proto =https --tlsv1.2 -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>"$LATEST_ERR_FILE") || LATEST_JSON=""
+  VERSION=$(printf '%s' "$LATEST_JSON" | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)
+  if [ -z "$VERSION" ]; then
+    if grep -qi '403' "$LATEST_ERR_FILE" 2>/dev/null; then
+      say "warning: GitHub API returned 403 (rate limited) for the latest release; falling back to pinned version $PINNED_VERSION" >&2
+    elif [ -s "$LATEST_ERR_FILE" ]; then
+      say "warning: GitHub API unavailable; falling back to pinned version $PINNED_VERSION" >&2
+    else
+      say "warning: GitHub API returned no latest release; falling back to pinned version $PINNED_VERSION" >&2
+    fi
+    VERSION="$PINNED_VERSION"
+  fi
+  rm -f "$LATEST_ERR_FILE"
   [ -n "$VERSION" ] || die "could not find the latest release (GitHub API); pass --version X.Y.Z"
 fi
 BASE="${RELEASE_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
@@ -194,8 +214,8 @@ install_cli() {
   esac
   say ""
   say "Next:"
+  say "  openlex status     ${dim}# check the engine and model first${reset}"
   say "  openlex serve      ${dim}# start the local engine${reset}"
-  say "  openlex status"
   say ""
   say "${dim}Models: your own key (Anthropic, OpenAI, Mistral, …) or a local model (brew install llama.cpp).${reset}"
   say "${dim}The data policy is local-only until you allow a provider. Docs: https://github.com/$REPO${reset}"
