@@ -58,6 +58,11 @@ jobs:
       - name: Desktop shell tests
         shell: bash
         run: node --test desktop/electron/test/*.test.js
+      - name: Sidecar inference acceptance (stub, fresh profile)
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        working-directory: .
+        shell: bash
+        run: node scripts/check_openlex_sidecar_inference_acceptance.cjs --json
 
   token-bench:
     name: token benchmark (regression gate)
