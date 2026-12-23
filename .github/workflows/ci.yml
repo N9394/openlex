@@ -38,6 +38,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: [20, 22]
+        exclude:
+          # macOS runners queue-starve (0 steps started, cancelled ~15-20 min
+          # with no runner). Keep Node 22 on macOS; Node 20 is covered on
+          # ubuntu + windows. Evidence: run 51325439179 jobs 158559007022/7216.
+          - os: macos-latest
+            node: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
