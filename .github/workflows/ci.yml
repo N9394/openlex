@@ -177,7 +177,6 @@ jobs:
   # no existing one and runs in parallel with the test matrix; keep the
   # audit itself quick (e2e/ui-audit.mjs --quick).
   client-ui:
-    if: matrix.os != 'macos-latest' || github.event_name != 'pull_request'
     name: desktop client UI audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
