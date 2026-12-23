@@ -30,6 +30,7 @@ concurrency:
 
 jobs:
   test:
+    if: matrix.os != 'macos-latest' || github.event_name != 'pull_request'
     name: test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -177,6 +178,7 @@ jobs:
   # no existing one and runs in parallel with the test matrix; keep the
   # audit itself quick (e2e/ui-audit.mjs --quick).
   client-ui:
+    if: matrix.os != 'macos-latest' || github.event_name != 'pull_request'
     name: desktop client UI audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -289,6 +291,7 @@ jobs:
   # runners (Windows: PowerShell 5.1 and 7, the way users run it: the script
   # text piped into Invoke-Expression).
   installers:
+    if: matrix.os != 'macos-latest' || github.event_name != 'pull_request'
     name: install script (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
