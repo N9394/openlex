@@ -79,7 +79,11 @@ test("local_models.which: win32 tries .exe/.cmd and skips the POSIX exec bit", (
     assert.equal(lm.which("probe", "win32", env), path.join(dir, "probe.cmd"))
     assert.equal(lm.which("probe", "linux", env), null) // no plain 'probe', and .cmd is not tried
     fs.writeFileSync(path.join(dir, "probe"), "#!/bin/sh\n")
-    assert.equal(lm.which("probe", "linux", env), null) // not executable yet
+    // Windows reports readable files as executable (X_OK), so the POSIX
+    // "not executable yet" branch is not observable on a real win32 host.
+    if (process.platform !== 'win32') {
+      assert.equal(lm.which("probe", "linux", env), null) // not executable yet
+    }
     fs.chmodSync(path.join(dir, "probe"), 0o755)
     assert.equal(lm.which("probe", "linux", env), path.join(dir, "probe"))
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
