@@ -494,7 +494,7 @@ async function handle(req, res) {
         catch (err) { return sendJson(res, 400, { error: err.message }) }
       }
       if (req.method === 'POST' && p === '/api/hub/ack') {
-        const body = await readBody(req)
+        const body = await readBody(req, 0.25)
         hub.ack(body.id)
         return sendJson(res, 200, { ok: true })
       }
@@ -503,7 +503,7 @@ async function handle(req, res) {
 
     // ── Web: the lawyer signs in to sites in a visible browser window ────
     if (req.method === 'POST' && p === '/api/web/login') {
-      const body = await readBody(req)
+      const body = await readBody(req, 0.25)
       try { return sendJson(res, 200, await require('./web/browser').openForLogin(body.url)) }
       catch (err) { return sendJson(res, 400, { error: err.message }) }
     }
@@ -1268,7 +1268,7 @@ async function handle(req, res) {
     }
 
     if (req.method === 'POST' && p === '/api/providers/key') {
-      const body = await readBody(req)
+      const body = await readBody(req, 0.25)
       try {
         if (!PROVIDERS[body.provider]) throw new Error(`unknown provider: ${body.provider}`)
         if (body.key === null || body.key === '') await secrets.deleteKey(body.provider)
@@ -1281,7 +1281,7 @@ async function handle(req, res) {
     }
 
     if (req.method === 'POST' && p === '/api/providers/test') {
-      const body = await readBody(req)
+      const body = await readBody(req, 0.25)
       try {
         const r = await policy.withMatter(body.matterId, () => testProvider(body.provider || providerSettings.load().active))
         return sendJson(res, 200, r)
