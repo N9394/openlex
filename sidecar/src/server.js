@@ -1386,8 +1386,10 @@ async function handle(req, res) {
     if (req.method === 'GET' && p === '/api/setup/status') {
       // The Word pane is the only caller. A bare local program gets no token,
       // model or registry state, and the cached registry is served - never
-      // fetched or written (the download path fetches on demand).
-      if (!isPaneRequest(req) && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'token required' })
+      // fetched or written (the download path fetches on demand). A same-origin
+      // browser GET (Sec-Fetch-Site) counts as pane (GET may omit Origin).
+      const pane = isPaneRequest(req) || String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'token required' })
       return sendJson(res, 200, {
         token: !!loadToken(),
         model: resolveModelPath() ? config.LLM_MODEL : null,
