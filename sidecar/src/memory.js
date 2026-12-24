@@ -17,6 +17,7 @@ try { sqlite = require('better-sqlite3') } catch { /* fall back to JSON */ }
 // <data dir>/memory (~/.lexvault/memory unless LEXVAULT_DATA_DIR says otherwise).
 const DATA_DIR = path.join(require('./config').DATA_DIR, 'memory')
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
+try { fs.chmodSync(DATA_DIR, 0o700) } catch { /* best-effort: tighten existing dir */ }
 
 const safeId = (docId) => String(docId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_')
 
@@ -28,12 +29,12 @@ function closeAll() {
 function dbFor(docId) {
   const safe = safeId(docId)
   if (sqlite) {
-    const dbFile = path.join(DATA_DIR, `${safe}.sqlite`)
-    const db = sqlite(dbFile)
+    const dbPath = path.join(DATA_DIR, `${safe}.sqlite`)
+    const db = sqlite(dbPath)
     // better-sqlite3 creates the file itself (no mode option): tighten it
     // owner-only after open — this also covers a file created by an older
     // build. POSIX only; Windows ACLs on the profile protect it there.
-    if (process.platform !== 'win32') { try { fs.chmodSync(dbFile, 0o600) } catch { /* keep the umask mode */ } }
+    if (process.platform !== 'win32') { try { fs.chmodSync(dbPath, 0o600) } catch { /* keep the umask mode */ } }
     db.exec(`
       CREATE TABLE IF NOT EXISTS facts (id INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT, claim TEXT, section TEXT, created_at TEXT DEFAULT (datetime('now')));
       CREATE TABLE IF NOT EXISTS glossary (term TEXT PRIMARY KEY, definition TEXT);
@@ -114,7 +115,8 @@ class DocMemory {
   }
 
   _persistJson() {
-    fs.writeFileSync(this.sql.file, JSON.stringify(this.sql.state, null, 2), { mode: 0o600 })
+    fs.writeFileSync(this.sql.file, JSON.stringify(this.sql.state, null, 2), { encoding: 'utf8', mode: 0o600 })
+    try { fs.chmodSync(this.sql.file, 0o600) } catch { /* best-effort */ }
   }
 
   close() {

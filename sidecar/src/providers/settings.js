@@ -57,8 +57,11 @@ function load() {
 }
 
 function save(next) {
-  fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), { mode: 0o600 })
+  const dir = path.dirname(SETTINGS_PATH)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  try { fs.chmodSync(dir, 0o700) } catch { /* best-effort: tighten existing dir */ }
+  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 })
+  try { fs.chmodSync(SETTINGS_PATH, 0o600) } catch { /* best-effort */ }
   return next
 }
 
