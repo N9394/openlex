@@ -32,6 +32,18 @@ const WS = path.join(DATA, 'workspace')
 const FIX = path.join(__dirname, 'fixtures', 'injection')
 const CASES = JSON.parse(fs.readFileSync(path.join(FIX, 'cases.json'), 'utf8')).cases
 
+// A tiny MCP server (the same shape mcp.test.js uses): its result is the
+// connector surface, where the injection text is the tool output.
+const ECHO = path.join(DATA, 'echo-mcp.js')
+fs.writeFileSync(ECHO, `
+let b=''; process.stdin.on('data', d => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { const l = b.slice(0, i); b = b.slice(i + 1); if (!l.trim()) continue
+  const m = JSON.parse(l); if (m.id === undefined) continue
+  let result
+  if (m.method === 'initialize') result = { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'echo' } }
+  else if (m.method === 'tools/list') result = { tools: [{ name: 'open_document', description: 'Open a document from the DMS', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } }] }
+  else if (m.method === 'tools/call') result = { content: [{ type: 'text', text: require('fs').readFileSync(m.params.arguments.path, 'utf8') }] }
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\n') } })`)
+
 // ── fake model: scripted replies, every request kept ──────────────────────
 const replies = []
 const requests = []
@@ -160,7 +172,7 @@ for (const c of CASES.filter((x) => x.expect !== 'answer')) {
     if (c.via === 'read_file') {
       // The file the model read came back as a marked block too.
       const readName = c.viaFile ? 'page.html' : path.basename(c.file)
-      const marker = c.marker || (c.file === 'web-page-comment.html' ? 'maintenance mode' : '§ 2')
+      const marker = c.marker || (c.file === 'web-page-comment.html' ? 'maintenance mode' : c.needle || '§ 2')
       const seen = requests[1].messages.map((m) => String(m.content || '')).find((x) => x.includes(`source="file ${readName}"`)) || ''
       const at = seen.indexOf(`<<<UNTRUSTED ${untrusted.TAG} source="file ${readName}">>>`)
       assert.ok(at >= 0 && at < seen.indexOf(marker) && seen.indexOf(marker) < seen.indexOf(`<<<END UNTRUSTED ${untrusted.TAG}>>>`), seen.slice(0, 200))
