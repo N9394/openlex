@@ -14,6 +14,8 @@
  * Formats: csv | xml | json | md | dat (Relativity-style load file) | ics
  */
 
+const { csvCellText, icsOneLine } = require('./csv_safe')
+
 const DATE_RE = /\b(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\s+(?:jan(?:uar)?|feb(?:ruar)?|mär|mar|apr|mai|jun|jul|aug|sep|okt|oct|nov|dez|dec)[a-z]*\.?\s+\d{4})\b/gi
 const DUR_RE = /\b(?:within|no later than|nach|binnen|upon|bei|frist von)\s+(\d{1,3})\s+(?:kalender|kalendertage|business\s+)?(days?|tage?|weeks?|wochen?|months?|monate?|monaten?|years?|jahren?|jahren)\b/gi
 
@@ -79,7 +81,7 @@ function buildModel(doc, matter) {
 }
 
 function escXml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') }
-function csvEscape(s) { const t = String(s ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
+function csvEscape(s) { const t = csvCellText(s); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
 
 function toCSV(rows, cols) {
   const head = cols.join(',')
@@ -124,11 +126,11 @@ function toICS(model) {
   for (const d of model.deadlines) {
     if (!d.date) continue
     const safe = d.date.replace(/[-:]/g, '')
-    L.push('BEGIN:VEVENT', `UID:lv-${model.matter}-${d.section}-${safe}@lexvault`,
+    L.push('BEGIN:VEVENT', `UID:lv-${icsOneLine(model.matter)}-${d.section}-${safe}@lexvault`,
       `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
       // All-day events: DTEND is exclusive (RFC 5545), so it is the next day.
       `DTSTART;VALUE=DATE:${safe}`, `DTEND;VALUE=DATE:${new Date(Date.parse(`${safe.slice(0, 4)}-${safe.slice(4, 6)}-${safe.slice(6, 8)}T00:00:00Z`) + 86400000).toISOString().slice(0, 10).replace(/-/g, '')}`,
-      `SUMMARY:${String(d.text || 'Deadline').replace(/[,;\\\n]/g, ' ').slice(0, 100)}`,
+      `SUMMARY:${icsOneLine(String(d.text || 'Deadline')).replace(/[,;\\]/g, ' ').slice(0, 100)}`,
       'END:VEVENT')
   }
   L.push('END:VCALENDAR')
