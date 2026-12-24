@@ -68,9 +68,17 @@ function expandHome(p) {
 function realOf(p) {
   let cur = p
   const rest = []
-  while (!fs.existsSync(cur)) {
+  for (let guard = 0; guard < 40 && !fs.existsSync(cur); guard++) {
     const parent = path.dirname(cur)
     if (parent === cur) break
+    try {
+      const st = fs.lstatSync(cur)
+      if (st.isSymbolicLink()) {
+        const link = fs.readlinkSync(cur)
+        cur = path.resolve(path.dirname(cur), link)
+        continue
+      }
+    } catch { /* fall through */ }
     rest.unshift(path.basename(cur))
     cur = parent
   }
