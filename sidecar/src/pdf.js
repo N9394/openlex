@@ -21,7 +21,7 @@ const FS = 9, LEAD = 13
 const TITLE_FS = 13, TITLE_LEAD = 18
 const LABEL_W = 88 // first-column width for label cells
 
-/** Normalize arbitrary text to a PDF-safe latin-1 string (escaping for ()\ ). */
+/** Normalize arbitrary text to the latin-1 range the base-14 fonts can show. */
 function latin1(s) {
   return String(s ?? '')
     .replace(/[\u201C\u201D\u201E\u201F\u201A\u2019]/g, "'")
@@ -29,9 +29,11 @@ function latin1(s) {
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/[\u00A0]/g, ' ')
     .replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '?')
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)')
+}
+
+/** Escape a normalized string for a PDF literal string: exactly once, at write time. */
+function pdfEscape(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
 }
 
 /** Word-wrap a string to approximate char budget (half-width per char). */
@@ -67,7 +69,7 @@ function layoutLines(page) {
     const y = PAGE_H - M - ln.y // flip: PDF y grows upward from bottom margin
     s += `/${ln.bold ? 'F2' : 'F1'} ${ln.size} Tf\n`
     s += `1 0 0 1 ${ln.x.toFixed(2)} ${y.toFixed(2)} Tm\n`
-    s += `(${latin1(ln.text)}) Tj\n`
+    s += `(${pdfEscape(ln.text)}) Tj\n`
   }
   s += 'ET'
   return s
@@ -151,8 +153,8 @@ function renderPdf(blocks) {
   // Build object list
   const rawObjects = new Array(CONTENT_START + nPages + 1)
   // font objects
-  rawObjects[FONT_F1] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
-  rawObjects[FONT_F2] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'
+  rawObjects[FONT_F1] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'
+  rawObjects[FONT_F2] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'
 
   // page objects
   for (let i = 0; i < nPages; i++) {
