@@ -1820,11 +1820,6 @@ async function handle(req, res) {
       // cloud answer, and a broken cloud must not block the local model.
       // Its typed failure and the "Preparing the local AI…" status (#546) are
       // reported by ensureLocal below.
-      const ready = await engineReady()
-      if (!ready?.ok) {
-        sendSse(res, { type: 'error', message: `local engine unavailable: ${ready.reason || 'unknown'} — Settings → Download model, then retry` })
-        return res.end()
-      }
       // The conversation: the window's own (sessionId: the terminal app and
       // the desktop app, one per matter conversation), else this document's.
       const { Session } = require('./session')
