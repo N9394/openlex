@@ -45,7 +45,10 @@ test('redactSecrets replaces exact known secret and patterns', () => {
 
 test('G1 sink (llm.js provider fallback) does not leak sentinel to console.warn', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'llm.js'), 'utf8').split('\n')
-  const line77 = src[76] // 1-based 77
+  // Find the G1 sink line by content (line number may shift across main/stack).
+  const idx = src.findIndex((l) => l.includes("console.warn(`[llm]") && l.includes('failed for'))
+  assert.ok(idx >= 0, 'G1 console.warn line not found')
+  const line77 = src[idx]
   assert.match(line77, /safeErrMessage\(err/, 'G1 line must use safeErrMessage(err)')
 
   const captured = []
