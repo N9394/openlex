@@ -158,10 +158,8 @@ test('silent-empty extractions are failures, not empty documents (item 285 / PF-
   await assert.rejects(readDocument({ buffer: docxBuffer([]), name: 'empty.docx' }, { ocr: false }), isEmpty)
   // Markup-only HTML extracts to nothing.
   await assert.rejects(readDocument({ buffer: Buffer.from('<html><head><style>x{}</style></head><body></body></html>'), name: 'blank.html' }, { ocr: false }), isEmpty)
-  // E-mail keeps its pinned lenient-empty contract (parser_contract.test.js):
-  // garbage in, empty text out, no throw — callers guard empty mail text.
-  const garbageMail = await readDocument({ buffer: Buffer.from('garbage no headers at all'), name: 'junk.eml' }, { ocr: false })
-  assert.strictEqual(garbageMail.text, '')
+  // E-mail is a structured format: garbage in -> coded UNREADABLE (no silent empty result).
+  await assert.rejects(readDocument({ buffer: Buffer.from('garbage no headers at all'), name: 'junk.eml' }, { ocr: false }), (e) => e.code === 'UNREADABLE')
   // Zero-byte buffers keep the fuzz-pinned string return where upstream
   // parsers do not already reject them (read_fuzz.test.js).
   const emptyHtml = await readDocument({ buffer: Buffer.alloc(0), name: 'e.html' }, { ocr: false })
