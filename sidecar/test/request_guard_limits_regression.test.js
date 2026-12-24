@@ -88,7 +88,7 @@ test("static: readBody declares default limit and fail-closed 400/413 errors", (
   // Malformed JSON: explicit 400 status.
   assert.match(src, /catch \{ const e = new Error\('invalid JSON'\); e\.status = 400; reject\(e\) \}/);
   // Top-level handler preserves err.status (so 413/400 are not collapsed to 500).
-  assert.match(src, /sendJson\(res, err\.status \|\| 500, \{ error: err\.message \}\)/);
+  assert.match(src, /sendJson\(res, err\.status \|\| 500, \{ error: safeErrMessage\(err\) \}\)/);
 });
 
 test("runtime (loopback): malformed JSON -> 400, oversized body -> 413, valid small body accepted", async (t) => {

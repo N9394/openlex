@@ -105,7 +105,7 @@ function redactSecrets(text, secrets = []) {
   }
   // Targeted credential patterns (provider body may carry secrets not in scope).
   out = out.replace(/\b(Bearer\s+)[A-Za-z0-9\-._~+/]{8,}=*/g, '$1[REDACTED]')
-  out = out.replace(/\b(sk-[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]')
+  out = out.replace(/(sk-[A-Za-z0-9_-]{8,})/g, '[REDACTED]')
   out = out.replace(/("(?:api[_-]?key|access[_-]?token|secret(?:[_-]?key)?|token|password|authorization|credentials?|private[_-]?key|session[_-]?token|client[_-]?secret|x-api-key)"\s*:\s*")((?:[^"\\]|\\.)*)(")/gi, '$1[REDACTED]$3')
   return out
 }
