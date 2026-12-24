@@ -54,6 +54,7 @@ test('no raw err.message in server.js JSON/SSE response emissions (source guard)
     "runLibrarySync().then(logLibrarySync).catch((err) => console.warn('[library] startup sync failed:', err.message))",
     "return sendJson(res, 200, { ok: false, error: redactSecrets(String(err && err.message || ''), [key]) })",
     "return sendJson(res, 413, { error: /too large/.test(err.message) ? limits.tooLargeMessage('This file', +(req.headers['content-length'] || 0) / 1.37) : safeErrMessage(err), code: 'FILE_TOO_LARGE' })",
+    "try { retryable = require('./llm').retryable(err.message) } catch { /* keep true */ }",
   ])
   const raw = []
   for (let i = 0; i < lines.length; i++) {

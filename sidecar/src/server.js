@@ -206,7 +206,7 @@ function matterIdFor(body, entry) {
 /** Local engine only matters when the active provider is local. */
 async function engineReady() {
   if (!require('./routing').usesLocal()) return { ok: true, reason: `cloud provider ${activeProvider().id}` }
-  try { llamaState = await ensureLlama() } catch (err) { llamaState = { ok: false, code: 'ENGINE_ERROR', retryable: true, reason: `llama-server failed to start: ${err.message}` } }
+  try { llamaState = await ensureLlama() } catch { llamaState = { ok: false, code: 'ENGINE_ERROR', retryable: true, reason: 'llama-server failed to start' } }
   return llamaState
 }
 
@@ -1149,6 +1149,7 @@ async function handle(req, res) {
 
     // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): read cached state, or switch on / refresh explicitly.
     if (p === '/api/providers/retention' || p === '/api/providers/retention/refresh') {
+      let key = ''
       try {
         const retention = require('./providers/bedrock_retention')
         const isRefresh = p === '/api/providers/retention/refresh'
