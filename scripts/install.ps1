@@ -51,6 +51,10 @@ param([switch]$App, [switch]$All)
 
   $Repo = 'N9394/openlex'
   $Version = "$env:OPENLEX_VERSION".Trim() -replace '^v', ''
+  # Pinned fallback version used when the GitHub 'latest release' API is
+  # unavailable (e.g. HTTP 403 rate limit, offline). A known-good published
+  # release, so an install never silently fails on a transient API error.
+  $PinnedVersion = if ($env:OPENLEX_PINNED_VERSION -or $env:OPENLEX_KNOWN_VERSION -or $env:OPENLEX_FALLBACK_VERSION) { ($env:OPENLEX_PINNED_VERSION, $env:OPENLEX_KNOWN_VERSION, $env:OPENLEX_FALLBACK_VERSION | Where-Object { $_ } | Select-Object -First 1) } else { '0.3.0' }
   $Prefix = if ($env:OPENLEX_HOME) { $env:OPENLEX_HOME } else { Join-Path $HOME '.openlex' }
   $BinDir = if ($env:OPENLEX_BIN_DIR) { $env:OPENLEX_BIN_DIR } else { Join-Path $Prefix 'bin' }
   $OnWindows = ($PSVersionTable.PSEdition -ne 'Core') -or $IsWindows
@@ -290,10 +294,24 @@ param([switch]$App, [switch]$All)
     if ($WantApp -and -not $OnWindows) { Fail 'the desktop app installer is for Windows; on macOS and Linux use install.sh --app' }
 
     if (-not $Version) {
+      $apiFailed = $false
+      $api403 = $false
       try {
         $Latest = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest"
         $Version = "$($Latest.tag_name)" -replace '^v', ''
-      } catch { }
+      } catch {
+        $apiFailed = $true
+        try { $api403 = ($_.Exception.Response.StatusCode.value__ -eq 403) } catch { $api403 = $false }
+      }
+      if (-not $Version) {
+        if ($apiFailed) {
+          if ($api403) { Say "warning: GitHub API returned 403 (rate limited) for the latest release; falling back to pinned version $PinnedVersion" 'DarkYellow' }
+          else { Say "warning: GitHub API unavailable; falling back to pinned version $PinnedVersion" 'DarkYellow' }
+        } else {
+          Say "warning: GitHub API returned no latest release; falling back to pinned version $PinnedVersion" 'DarkYellow'
+        }
+        $Version = $PinnedVersion
+      }
       if (-not $Version) { Fail 'could not find the latest release (GitHub API); set $env:OPENLEX_VERSION = ''X.Y.Z'' and run again' }
     }
     $Base = if ($env:OPENLEX_RELEASE_URL) { "$env:OPENLEX_RELEASE_URL".TrimEnd('/') } else { "https://github.com/$Repo/releases/download/v$Version" }

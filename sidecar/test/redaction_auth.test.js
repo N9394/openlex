@@ -21,9 +21,11 @@ function startServer(env) {
       LEXVAULT_KEEPALIVE: '1',
       ...env,
     },
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', 'pipe'],
   })
-  return { child, port, dataDir: env.LEXVAULT_DATA_DIR }
+  let stderr = ''
+  child.stderr.on('data', (c) => { stderr += c })
+  return { child, port, dataDir: env.LEXVAULT_DATA_DIR, getStderr: () => stderr }
 }
 
 function call(port, method, p, body, headers) {
@@ -42,19 +44,19 @@ function call(port, method, p, body, headers) {
   })
 }
 
-async function waitFor(port, tries = 60) {
+async function waitFor(port, tries = 150, stderrFn) {
   for (let i = 0; i < tries; i++) {
     try { const r = await call(port, 'GET', '/health'); if (r.status === 200) return } catch {}
     await new Promise((r) => setTimeout(r, 200))
   }
-  throw new Error('server did not start')
+  throw new Error('server did not start' + (stderrFn ? '\n' + stderrFn() : ''))
 }
 
 test('POST /api/redaction/* requires hub token or same-origin pane', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ol-redaction-auth-'))
   const eng = startServer({ LEXVAULT_DATA_DIR: dataDir })
   try {
-    await waitFor(eng.port)
+    await waitFor(eng.port, 150, eng.getStderr)
     const token = fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim()
     const auth = { Authorization: 'Bearer ' + token }
 

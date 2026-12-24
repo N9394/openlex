@@ -30,14 +30,13 @@ concurrency:
 
 jobs:
   test:
-    if: matrix.os != 'macos-latest' || github.event_name != 'pull_request'
     name: test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
         node: [20, 22]
         exclude:
           # macOS runners queue-starve (0 steps started, cancelled ~15-20 min
@@ -178,14 +177,13 @@ jobs:
   # no existing one and runs in parallel with the test matrix; keep the
   # audit itself quick (e2e/ui-audit.mjs --quick).
   client-ui:
-    if: matrix.os != 'macos-latest' || github.event_name != 'pull_request'
     name: desktop client UI audit (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["macos-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -291,14 +289,13 @@ jobs:
   # runners (Windows: PowerShell 5.1 and 7, the way users run it: the script
   # text piped into Invoke-Expression).
   installers:
-    if: matrix.os != 'macos-latest' || github.event_name != 'pull_request'
     name: install script (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -342,6 +339,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install-cli.ps1
+      - name: install.ps1 403 fallback (synthetic, pinned version)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install-403-fallback.ps1
       - name: install.ps1 (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell
