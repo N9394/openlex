@@ -16,9 +16,12 @@ const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-storemodes-'))
 process.env.LEXVAULT_DATA_DIR = DATA
 
 const settings = require('../src/providers/settings')
-const { DocMemory } = require('../src/memory')
+const { DocMemory, closeAll } = require('../src/memory')
 
-test.after(() => fs.rmSync(DATA, { recursive: true, force: true }))
+test.after(() => {
+  try { closeAll() } catch { /* best effort */ }
+  fs.rmSync(DATA, { recursive: true, force: true })
+})
 
 test('provider settings: new dir/file are owner-only on posix', () => {
   settings.update({ provider: 'openai', overrides: { model: 'gpt-test' } })
@@ -65,6 +68,7 @@ test('memory store: new dir/file are owner-only on posix (JSON fallback)', () =>
   const facts = mem.recall('client')
   assert.strictEqual(facts.length, 1)
   assert.strictEqual(facts[0].claim, 'secret sk-TEST-123')
+  mem.close()
 })
 
 test('existing lax-mode settings file remains readable', () => {
