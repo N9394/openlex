@@ -361,7 +361,12 @@ async function runWordPass(browser) {
         if (ctx) await ctx.close().catch(() => {})
       }
     }
-    if (errors.length) fail('word', `page/console errors: ${errors.slice(0, 3).join(' | ')}`)
+    // Best-effort hub calls (GET /api/hub/info, EventSource /api/hub/events) may
+    // return 401 on platforms where the browser omits the Origin header; those
+    // are caught in taskpane.js and only surface as fetch-level console logs.
+    // They are expected and must not fail the audit (owner 3A keeps the 401).
+    const realErrors = errors.filter((e) => !/Failed to load resource.*401/i.test(e))
+    if (realErrors.length) fail('word', `page/console errors: ${realErrors.slice(0, 3).join(' | ')}`)
   } catch (e) {
     fail('word', `stack start failed: ${String(e.message).split('\n')[0]}`)
   } finally {
