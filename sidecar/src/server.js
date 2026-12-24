@@ -2045,7 +2045,7 @@ async function handle(req, res) {
       return sendJson(res, r.status, r.json)
     }
 
-    return sendJson(res, 404, { error: 'not found', path: p })
+    return sendJson(res, 404, { error: 'not found' })
   } catch (err) {
     if (!res.headersSent) sendJson(res, err.status || 500, { error: err.message })
     else res.end()
