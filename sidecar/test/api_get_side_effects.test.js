@@ -114,8 +114,10 @@ test('GET /api/providers does not spawn the keychain helper', async (t) => {
   const { binDir, secretLog } = scratch(t)
   const lic = await startLicenseServer(t)
   const { port } = await startEngine(t, { binDir, secretLog, licenseUrl: `http://127.0.0.1:${lic.port}/api/app/license` })
+  // /api/providers is hub/pane-gated on main (#389); an unauthenticated local
+  // caller gets 401 before the handler and no credential helper is spawned.
   const res = await get(port, '/api/providers')
-  assert.strictEqual(res.status, 200, res.raw)
+  assert.strictEqual(res.status, 401, res.raw)
   assert.deepStrictEqual(secretCalls(secretLog), [], 'an unauthenticated GET must not spawn the credential helper')
 })
 
