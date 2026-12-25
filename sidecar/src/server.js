@@ -569,6 +569,8 @@ async function handle(req, res) {
       return sendJson(res, 200, { documents: files, languages: require('./workflows_docs').LANGS })
     }
     if (req.method === 'POST' && p === '/api/workflows/run') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req)
       const wf = require('./workflows')
       const docs = require('./workflows_docs')
@@ -1298,6 +1300,8 @@ async function handle(req, res) {
     }
 
     if (req.method === 'POST' && p === '/api/providers/test') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req, 0.25)
       try {
         const r = await policy.withMatter(body.matterId, () => testProvider(body.provider || providerSettings.load().active))
@@ -1379,14 +1383,34 @@ async function handle(req, res) {
       return sendJson(res, 405, { error: 'method not allowed' })
     }
 
+    // Cache-only: no network, no tiers.json write. Use POST /api/setup/status/refresh
+    // (hub/pane token gated by global POST guard) to fetch the remote registry.
     if (req.method === 'GET' && p === '/api/setup/status') {
+      const cached = downloads.readRegistryCache()
       return sendJson(res, 200, {
         token: !!loadToken(),
         model: resolveModelPath() ? config.LLM_MODEL : null,
         models: await downloads.installedModels(),
         packs: packStore.installedJurisdictions(),
-        available: await downloads.fetchRegistry().then((r) => r.models ? Object.keys(r.models) : []).catch(() => []),
+        available: cached?.models ? Object.keys(cached.models) : [],
       })
+    }
+
+    if (req.method === 'POST' && p === '/api/setup/status/refresh') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+      try {
+        const reg = await downloads.fetchRegistry(true)
+        return sendJson(res, 200, {
+          token: !!loadToken(),
+          model: resolveModelPath() ? config.LLM_MODEL : null,
+          models: await downloads.installedModels(),
+          packs: packStore.installedJurisdictions(),
+          available: reg?.models ? Object.keys(reg.models) : [],
+        })
+      } catch (err) {
+        return sendJson(res, 502, { error: safeErrMessage(err) })
+      }
     }
 
     // Save the login token (the one paste-out-of-website token).
@@ -1583,6 +1607,8 @@ async function handle(req, res) {
 
     // Full analyze: map → per-section agent analysis → suggestions → SSE
     if (req.method === 'POST' && p === '/api/document/analyze') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       // Contract review, clause by clause. Optional: side (whom we act
       // for), playbook (a firm checklist), focus (topics), interactive
       // (permission cards). Streams `step` (kind: clause, position,
@@ -1698,6 +1724,8 @@ async function handle(req, res) {
     // drop-a-document): live steps, then an `analysis` event with the
     // result; the turn is kept in the matter's conversation.
     if (req.method === 'POST' && p === '/api/analyse') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req, 20)
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       let folderDir
@@ -1801,6 +1829,8 @@ async function handle(req, res) {
     }
 
     if (req.method === 'POST' && p === '/api/chat') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req, 20)
       const entry = getDoc(body)
       // Attached documents (POST /api/document/read): their text becomes the
