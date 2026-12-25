@@ -155,11 +155,38 @@ function matterFolder(matter) {
   return safe
 }
 
+/**
+ * Write a file so a crash, kill or full disk never leaves a half file:
+ * the data goes to a temp file in the same directory, is flushed, and is
+ * renamed over the target (rename is atomic within one filesystem).
+ * Readers see either the old file or the complete new one, never a prefix.
+ */
+function writeAtomic(p, data, mode = 0o600) {
+  const dir = path.dirname(p)
+  const tmp = path.join(dir, `.${path.basename(p)}.${process.pid}.${Date.now().toString(36)}.tmp`)
+  let fd
+  try {
+    fd = fs.openSync(tmp, 'w', mode)
+    fs.writeFileSync(fd, data)
+    fs.fsyncSync(fd)
+    fs.closeSync(fd)
+    fd = undefined
+    fs.renameSync(tmp, p)
+  } catch (err) {
+    if (fd !== undefined) { try { fs.closeSync(fd) } catch { /* already closed */ } }
+    try { fs.unlinkSync(tmp) } catch { /* nothing was written */ }
+    throw err
+  }
+}
+
 function writeFile(relPath, content) {
   const p = resolve(relPath)
   fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   keepVersion(p)
-  fs.writeFileSync(p, String(content ?? ''), { encoding: 'utf8', mode: 0o600 })
+  // Follow symlink leaves (including broken ones resolving inside the workspace)
+  // so a write lands at the target, while staying atomic via a temp+rename on
+  // the resolved path. resolve() has already containment-checked realPathOf(p).
+  writeAtomic(realPathOf(p), String(content ?? ''), 0o600)
   return p
 }
 
@@ -167,7 +194,7 @@ function writeFileBinary(relPath, buffer) {
   const p = resolve(relPath)
   fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   keepVersion(p)
-  fs.writeFileSync(p, Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'latin1'), { mode: 0o600 })
+  writeAtomic(realPathOf(p), Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'latin1'), 0o600)
   return p
 }
 
