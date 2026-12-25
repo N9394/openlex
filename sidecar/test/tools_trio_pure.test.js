@@ -204,6 +204,14 @@ test('investigate reportOf (EN): sections, finding table, checks, csv', () => {
   assert.deepStrictEqual(r.csv, [['Document', 'Kind', 'Level', 'Finding', 'What it means', 'Where', 'Quote', 'Law'], ['a.txt', 'risk', 'high', 'Unlimited liability', 'No cap.', '§ 4', 'liable for all damage', 'ABGB § 1313']])
 })
 
+test('investigate reportOf: a legacy finding without location still renders table and csv', () => {
+  const fixture = invFixture()
+  fixture.documents[0].findings.push({ level: 'medium', kind: 'deadline', title: 'Legacy finding', detail: 'Stored before location existed.', quote: 'notice period', sources: [] })
+  const r = inv.reportOf(fixture)
+  assert.ok(r.sections[2].table.some((row) => row[0] === 'MEDIUM · Legacy finding'), 'table keeps the finding')
+  assert.ok(r.csv.some((row) => row[3] === 'Legacy finding'), 'csv keeps the finding')
+})
+
 test('investigate reportOf (DE): German headings', () => {
   const fixture = invFixture(); fixture.language = 'de'
   const r = inv.reportOf(fixture)
