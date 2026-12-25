@@ -205,7 +205,8 @@ test('source wiring: tightened routes use readBody(req, 0.25); large routes unch
 
   const testIdx = serverSrc.indexOf("if (req.method === 'POST' && p === '/api/providers/test')")
   assert.ok(testIdx > -1, 'providers/test route exists')
-  assert.match(serverSrc.slice(testIdx, testIdx + 120), /readBody\(req, 0\.25\)/, 'providers/test uses 0.25')
+  // gate may precede readBody (phase-2 defense-in-depth); keep the size limit assertion
+  assert.match(serverSrc.slice(testIdx, testIdx + 320), /readBody\(req, 0\.25\)/, 'providers/test uses 0.25')
 
   // Large routes unchanged
   const hubEventsIdx = serverSrc.indexOf("if (req.method === 'POST' && p === '/api/hub/events')")

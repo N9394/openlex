@@ -1409,7 +1409,7 @@ async function handle(req, res) {
           available: reg?.models ? Object.keys(reg.models) : [],
         })
       } catch (err) {
-        return sendJson(res, 502, { error: err.message })
+        return sendJson(res, 502, { error: safeErrMessage(err) })
       }
     }
 
