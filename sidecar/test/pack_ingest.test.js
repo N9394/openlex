@@ -265,6 +265,42 @@ test('ingestPack rejects a checksum-mismatched file', async (t) => {
   assert.equal(calls.length, 0)
 })
 
+test('fileAsyncBuffer slices exact ranges from an fd and clamps at EOF', async () => {
+  const mod = loadPackIngest()
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-slice-'))
+  const p = path.join(dir, 'bytes.bin')
+  fs.writeFileSync(p, Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]))
+  const file = mod.fileAsyncBuffer(p)
+  try {
+    assert.equal(file.byteLength, 8)
+    assert.deepEqual(Buffer.from(await file.slice(2, 5)), Buffer.from([2, 3, 4]))
+    assert.deepEqual(Buffer.from(await file.slice(6)), Buffer.from([6, 7]))
+    assert.deepEqual(Buffer.from(await file.slice(6, 99)), Buffer.from([6, 7]))
+    assert.equal((await file.slice(8, 9)).byteLength, 0)
+  } finally {
+    file.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ingestPack rejects a manifest count that disagrees with the parquet before any upsert', async (t) => {
+  const s = stagePack(t, {
+    files: {
+      'dense.bin': Buffer.alloc(128),
+      'sparse.bin': Buffer.from([0, 0, 0, 0]),
+      'chunks.parquet': fs.readFileSync(PARQUET_FIXTURE),
+    },
+    chunkCount: 1,
+  })
+  const mod = loadPackIngest()
+  const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+  await assert.rejects(
+    quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+    /parquet rows 4 != manifest count 1/
+  )
+  assert.equal(calls.filter((c) => c.url.includes('/points')).length, 0)
+})
+
 test('ingestPack refuses a pack whose signature does not verify (bad-sig)', async (t) => {
   const { publicKey } = crypto.generateKeyPairSync('ed25519')
   const pem = publicKey.export({ type: 'spki', format: 'pem' })
