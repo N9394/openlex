@@ -640,7 +640,7 @@ const ANALYSIS_ARRAYS = ['keyTerms', 'deadlines', 'obligations', 'risks', 'claus
 const ANALYSIS_MAX_CHARS = 64 * 1024 * 1024
 
 function badAnalysis(why) {
-  const e = new Error(`the saved analysis is not readable: ${why}`)
+  const e = new Error(`the saved analysis is unreadable: ${why}`)
   e.code = 'BAD_ANALYSIS'
   return e
 }
