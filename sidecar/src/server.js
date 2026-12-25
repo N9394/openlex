@@ -456,7 +456,11 @@ async function handle(req, res) {
     }
 
     if (req.method === 'GET' && p === '/api/status') {
-      const llm = await llmPing()
+      // An unauthenticated read must not spawn the keychain helper: llmPing
+      // answers hasKey from env/cache only. Pane and hub-token requests may
+      // read the store.
+      const authed = isPaneRequest(req) || hub.tokenOk(req)
+      const llm = await llmPing({ localOnly: !authed })
       // One health object for chip/chat/dialog/Diagnose (F-04/F-05/F-23):
       // selected model, size, port owner, reachability and reason.
       const modelHealth = await localModels.health(llm).catch(() => null)
@@ -1139,6 +1143,10 @@ async function handle(req, res) {
     }
     if (req.method === 'GET' && p === '/api/providers') {
       const cur = providerSettings.load()
+      // Defense in depth: an unauthenticated read must not spawn the keychain
+      // helper. The route is gated above, but answer hasKey from env/cache only
+      // unless the request is pane or hub-token authed.
+      const authed = isPaneRequest(req) || hub.tokenOk(req)
       const list = []
       for (const id of Object.keys(PROVIDERS)) {
         const d = providerSettings.resolve(id)
@@ -1146,7 +1154,7 @@ async function handle(req, res) {
           id, label: d.label, labels: { en: d.label, de: d.labelDe || d.label }, kind: d.kind, local: !!d.local, needsKey: d.needsKey,
           baseUrl: d.baseUrl || null, model: d.model || d.defaultModel || null, models: d.models || [],
           region: d.region || null, project: d.project || null,
-          ctx: d.ctx || null, hasKey: d.needsKey ? await secrets.hasKey(id) : null,
+          ctx: d.ctx || null, hasKey: d.needsKey ? (authed ? await secrets.hasKey(id) : secrets.hasKeyLocal(id)) : null,
           // The picker (desktop app, Word pane): section, one plain line, who gets the data.
           group: d.group || 'other', about: d.about || null, company: d.company || null, keyHelp: d.keyHelp || null,
           usParent: !!d.usParent, noticeSeen: d.local ? null : cloudNotice.seen(id),
