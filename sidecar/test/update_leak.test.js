@@ -10,7 +10,7 @@ function makeTar(dir, out, entries) {
   fs.mkdirSync(dir, { recursive: true })
   for (const [p, c] of Object.entries(entries)) { fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true }); fs.writeFileSync(path.join(dir, p), c) }
   try { fs.rmSync(out, { force: true }) } catch {}
-  execFileSync('tar', ['-cf', out, '-C', dir, '.'])
+  execFileSync('tar', ['-cf', path.basename(out), '-C', dir, '.'], { cwd: path.dirname(out) })
 }
 function countTemps() {
   const names = fs.readdirSync(os.tmpdir())
@@ -23,7 +23,8 @@ function loadApply() {
   fs.mkdirSync(path.join(install, 'add-in'), { recursive: true })
   fs.writeFileSync(path.join(install, 'sidecar', 'src', 'server.js'), '// OLD')
   fs.writeFileSync(path.join(install, 'add-in', 'taskpane.html'), '<old>')
-  execFileSync('cp', ['-r', path.join(__dirname, '..', 'src') + '/.', path.join(install, 'sidecar', 'src') + '/'])
+  fs.rmSync(path.join(install, 'sidecar', 'src'), { recursive: true, force: true })
+  fs.cpSync(path.join(__dirname, '..', 'src'), path.join(install, 'sidecar', 'src'), { recursive: true })
   fs.writeFileSync(path.join(install, 'sidecar', 'package.json'), JSON.stringify({ name: 'openlex-sidecar', version: '0.0.0' }))
   const mod = require(path.join(install, 'sidecar', 'src', 'update.js'))
   return { mod, tmp, install }
