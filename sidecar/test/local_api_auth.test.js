@@ -151,15 +151,27 @@ test('a foreign Origin is refused before the token gate', async () => {
   assert.strictEqual(r.status, 403)
 })
 
-test('the pane EventSource stream (GET, Sec-Fetch-Site but no Origin) is not token-gated', async () => {
-  // Chromium sends no Origin header on same-origin EventSource GETs; the
-  // pane's hub/events stream must still connect (UI audit regression).
-  const ac = new AbortController()
-  const res = await fetch(`${base}/api/hub/events`, { headers: { 'Sec-Fetch-Site': 'same-origin' }, signal: ac.signal })
-  assert.strictEqual(res.status, 200)
-  ac.abort()
+test('hub GET /api/hub/events requires bearer or trusted pane Origin (owner 3A: no Sec-Fetch-Site bypass)', async () => {
+  // Owner decision 3A: the former GET-only Sec-Fetch-Site same-origin bypass
+  // is removed. Spoofed Sec-Fetch-Site without Origin and without bearer must
+  // NOT reach hub routes (including the EventSource stream).
+  const deniedSpoof = await fetch(`${base}/api/hub/events`, {
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+    signal: AbortSignal.timeout(5000),
+  })
+  assert.strictEqual(deniedSpoof.status, 401, 'spoofed same-origin without bearer must be refused')
+
   const denied = await fetch(`${base}/api/hub/events`, { signal: AbortSignal.timeout(5000) })
   assert.strictEqual(denied.status, 401, 'no pane metadata and no token stays refused')
+
+  // A real pane (trusted Origin + same-origin) is still allowed.
+  const ac = new AbortController()
+  const pane = await fetch(`${base}/api/hub/events`, {
+    headers: { Origin: base, 'Sec-Fetch-Site': 'same-origin' },
+    signal: ac.signal,
+  })
+  assert.strictEqual(pane.status, 200)
+  ac.abort()
 })
 
 test('reads (GET) stay open to local programs', async () => {
