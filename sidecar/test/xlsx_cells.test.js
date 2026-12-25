@@ -68,14 +68,14 @@ const WORKBOOK_BUF = zip([
   { name: "xl/worksheets/sheet1.xml", data: SHEET },
 ]);
 
-test("xlsx cells: typed and formatted cells read as the value a lawyer sees", () => {
-  const lines = xlsxText(WORKBOOK_BUF).split("\n").slice(1); // drop the sheet header
+test("xlsx cells: typed and formatted cells read as the value a lawyer sees", async () => {
+  const lines = (await xlsxText(WORKBOOK_BUF)).split("\n").slice(1); // drop the sheet header
   assert.equal(lines.length, CASES.length);
   const got = lines.map((line) => line.split("\t")[0]);
   const want = CASES.map(([, value]) => value);
   assert.deepStrictEqual(got, want);
 });
 
-test("xlsx cells: the same workbook reads the same way twice", () => {
-  assert.equal(xlsxText(WORKBOOK_BUF), xlsxText(WORKBOOK_BUF));
+test("xlsx cells: the same workbook reads the same way twice", async () => {
+  assert.equal(await xlsxText(WORKBOOK_BUF), await xlsxText(WORKBOOK_BUF));
 });
