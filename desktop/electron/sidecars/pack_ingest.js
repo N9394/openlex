@@ -172,6 +172,70 @@ function verifySignature(manifest, unpackedDir, opts = {}) {
 
 // ── Untar ──────────────────────────────────────────────────────────────────
 
+const EXTRACT_SLACK_BYTES = 1024 * 1024
+
+/**
+ * Screen the pack before anything is written: only plain files and
+ * directories, only relative names, and no more bytes than the manifest
+ * declares.
+ *
+ * The pack is untrusted at this point - its manifest and signature are
+ * verified only after extraction. GNU tar strips leading '/' and '../' and
+ * refuses to write through a symlink entry, but other tar implementations
+ * differ, and nothing bounds the expanded size: a small .zst can fill the
+ * disk. The manifest (read here without extracting) declares every payload
+ * size, so the archive's own listing is checked against it.
+ */
+function scanPack(packFile, cwd, zstd) {
+  const flags = zstd ? ['--zstd'] : []
+  const names = spawnSync('tar', [...flags, '-tf', packFile], { cwd, stdio: 'pipe' })
+  if (names.status !== 0) throw new Error(`cannot list pack entries: ${names.error ? names.error.message : `exit ${names.status}`}`)
+  const verbose = spawnSync('tar', [...flags, '-tvf', packFile], { cwd, stdio: 'pipe' })
+  if (verbose.status !== 0) throw new Error(`cannot list pack entry types: ${verbose.error ? verbose.error.message : `exit ${verbose.status}`}`)
+  const list = names.stdout.toString('utf8').split('\n').filter(Boolean)
+  const lines = verbose.stdout.toString('utf8').split('\n').filter(Boolean)
+  // A name with a newline splits into extra lines: counts then differ, or a
+  // fragment starts with a non-type char. Either way we refuse.
+  if (list.length !== lines.length) throw new Error('refusing pack: ambiguous entry listing')
+  let total = 0
+  list.forEach((name, i) => {
+    const type = lines[i][0]
+    if (type !== '-' && type !== 'd') throw new Error(`refusing pack: entry is not a file or directory (${JSON.stringify(name.slice(0, 120))})`)
+    if (path.isAbsolute(name) || /^[A-Za-z]:[\\/]/.test(name) || name.includes('\0') || name.split(/[\\/]/).includes('..')) {
+      throw new Error(`refusing pack: unsafe entry name ${JSON.stringify(name.slice(0, 120))}`)
+    }
+    if (type === '-') {
+      // GNU and BSD tar both print: mode owner size date name.
+      const size = lines[i].match(/\s(\d+)\s+(?:\d{4}-\d{2}-\d{2}|\w{3}\s+\d{1,2}\s+[\d:]{4,5})\s/)
+      if (!size) throw new Error(`refusing pack: cannot read the size of ${JSON.stringify(name.slice(0, 120))}`)
+      total += Number(size[1])
+    }
+  })
+  const manifest = spawnSync('tar', [...flags, '-xOf', packFile, 'manifest.json'], { cwd, stdio: 'pipe' })
+  if (manifest.status !== 0) throw new Error('refusing pack: no manifest.json')
+  let declared = 0
+  try {
+    const m = JSON.parse(manifest.stdout.toString('utf8'))
+    declared = Object.values(m.files || {}).reduce((n, f) => n + Number(f.size || 0), 0)
+  } catch { throw new Error('refusing pack: manifest.json is not valid JSON') }
+  const budget = declared + Math.max(EXTRACT_SLACK_BYTES, declared * 0.05)
+  if (total > budget) throw new Error(`refusing pack: archive holds ${total} bytes but the manifest declares ${declared} (budget ${Math.round(budget)})`)
+}
+
+/** Defense in depth after extraction: no links, everything under destDir. */
+function assertExtractedTree(destDir) {
+  const root = fs.realpathSync(destDir)
+  const walk = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name)
+      if (ent.isSymbolicLink()) throw new Error(`refusing pack: symlink extracted (${ent.name})`)
+      if (ent.isDirectory()) walk(p)
+      else if (!ent.isFile()) throw new Error(`refusing pack: special file extracted (${ent.name})`)
+    }
+  }
+  walk(root)
+}
+
 function untar(packPath, destDir) {
   fs.mkdirSync(destDir, { recursive: true })
   const describe = (label, r) => {
@@ -186,10 +250,17 @@ function untar(packPath, destDir) {
   // though zstd itself worked. `-C`/`-o` path arguments are unaffected.
   const packDir = path.dirname(path.resolve(packPath))
   const packFile = `./${path.basename(packPath)}`
-  // Native zstd may or may not be available; tar with --zstd if it is
-  const r = spawnSync('tar', ['--zstd', '-xf', packFile, '-C', destDir], { cwd: packDir, stdio: 'pipe' })
-  if (r.status === 0) return
-  const attempts = [describe('tar --zstd', r)]
+  const attempts = []
+  // Native zstd may or may not be available; tar with --zstd if it is.
+  const canZstd = spawnSync('tar', ['--zstd', '-tf', packFile], { cwd: packDir, stdio: 'pipe' }).status === 0
+  if (canZstd) {
+    scanPack(packFile, packDir, true)
+    const r = spawnSync('tar', ['--zstd', '-xf', packFile, '-C', destDir], { cwd: packDir, stdio: 'pipe' })
+    if (r.status === 0) { assertExtractedTree(destDir); return }
+    attempts.push(describe('tar --zstd', r))
+  } else {
+    attempts.push('tar --zstd: unavailable')
+  }
   // Fallback: `zstd -d` to a temporary .tar, then tar. Arguments only —
   // never a shell, so a file name cannot run commands.
   const tmpTar = path.join(destDir, '.openlex-pack.tar')
@@ -197,9 +268,10 @@ function untar(packPath, destDir) {
     const z = spawnSync('zstd', ['-d', '-q', '-f', '-o', tmpTar, '--', packFile], { cwd: packDir, stdio: 'pipe' })
     attempts.push(describe('zstd -d', z))
     if (z.status === 0) {
+      scanPack('./.openlex-pack.tar', destDir, false)
       const t = spawnSync('tar', ['-xf', './.openlex-pack.tar'], { cwd: destDir, stdio: 'pipe' })
       attempts.push(describe('tar -xf', t))
-      if (t.status === 0) return
+      if (t.status === 0) { assertExtractedTree(destDir); return }
     }
   } finally { try { fs.rmSync(tmpTar, { force: true }) } catch { /* gone */ } }
   throw new Error(`failed to extract ${packPath} (no zstd or tar in PATH?): ${attempts.join('; ')}`)

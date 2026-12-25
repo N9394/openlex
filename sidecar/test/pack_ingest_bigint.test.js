@@ -28,8 +28,31 @@ const HYPARQUET_PRESENT = fs.existsSync(path.join(__dirname, '..', 'node_modules
 
 let stagedPackDir = null
 
+function stagedEntries(dir, rel = '') {
+  const out = []
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name
+    if (e.isDirectory()) out.push({ name: r, dir: true, size: 0 }, ...stagedEntries(path.join(dir, e.name), r))
+    else out.push({ name: r, dir: false, size: fs.statSync(path.join(dir, e.name)).size })
+  }
+  return out
+}
+
+// tar is faked, so it must answer every call untar now makes: listing (-t/-tv),
+// one member to stdout (-xO) and extraction (-x ... -C).
 function fakeSpawnSync(cmd, args) {
   if (cmd !== 'tar') return { status: 1 }
+  const entries = stagedPackDir ? stagedEntries(stagedPackDir) : []
+  if (args.includes('-tf') || args.includes('-tvf')) {
+    const verbose = args.includes('-tvf')
+    const text = entries.map((e) => (verbose ? `${e.dir ? 'd' : '-'}rw-r--r-- pod/pod ${e.size} 2026-12-17 00:00 ${e.name}` : e.name)).join('\n')
+    return { status: 0, stdout: Buffer.from(text) }
+  }
+  if (args.includes('-xOf')) {
+    const p = stagedPackDir && path.join(stagedPackDir, args[args.indexOf('-xOf') + 2])
+    if (!p || !fs.existsSync(p)) return { status: 2, stderr: Buffer.from('not found') }
+    return { status: 0, stdout: fs.readFileSync(p) }
+  }
   if (args[3] !== '-C') return { status: 1 }
   const dest = args[4]
   fs.mkdirSync(dest, { recursive: true })
