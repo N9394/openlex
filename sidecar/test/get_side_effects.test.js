@@ -141,9 +141,14 @@ test.after(() => {
   fs.rmSync(DATA, { recursive: true, force: true })
 })
 
-test('plain recall (no summary) stays open and makes no model call', async () => {
+test('plain recall (no summary) requires hub token or pane and makes no model call', async () => {
   const before = modelCalls
-  const r = await call('GET', `/api/matters/recall?id=${matterId}&q=${encodeURIComponent('liability cap')}`)
+  const denied = await call('GET', `/api/matters/recall?id=${matterId}&q=${encodeURIComponent('liability cap')}`)
+  assert.strictEqual(denied.status, 401, JSON.stringify(denied.json))
+  assert.match(denied.json.error, /hub token required/)
+  assert.strictEqual(modelCalls, before, 'unauthenticated recall must not reach the model')
+
+  const r = await call('GET', `/api/matters/recall?id=${matterId}&q=${encodeURIComponent('liability cap')}`, { headers: authed() })
   assert.strictEqual(r.status, 200, JSON.stringify(r.json))
   assert.ok(r.json.hits.length >= 1, 'the stored note is found')
   assert.strictEqual(r.json.summary, undefined)
