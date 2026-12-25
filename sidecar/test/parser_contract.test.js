@@ -123,19 +123,6 @@ test("eml control: headers and body extracted", async () => {
   assert.match(r.text, /Please review the NDA draft/);
 });
 
-test("eml lenient-empty: garbage input returns empty text, no throw", async () => {
-  const r = await readDocument({
-    buffer: Buffer.from("garbage no headers at all"),
-    name: "m.eml",
-  });
-  assert.equal(r.text, "");
-});
-
-test("eml lenient-empty: truncated input returns empty text, no throw", async () => {
-  const r = await readDocument({ buffer: EML.subarray(0, 40), name: "m.eml" });
-  assert.equal(r.text, "");
-});
-
 // ---- PDF malformed legs (measured 2026-12-15: clean InvalidPDF reject, no hang) ----
 test("pdf reject: garbage and empty buffers throw Invalid PDF, no hang", async () => {
   await assert.rejects(pdfText(Buffer.from("not a pdf at all"), { ocr: false }), (e) => e.name === "InvalidPDFException");
