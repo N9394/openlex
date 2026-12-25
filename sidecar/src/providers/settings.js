@@ -32,6 +32,10 @@ function readSaved() {
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('must be a JSON object')
     return { saved, error: null }
   } catch (err) {
+    // Backup the corrupt file so the operator can recover (best effort).
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${SETTINGS_PATH}.corrupt-${ts}-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+    try { fs.copyFileSync(SETTINGS_PATH, backup) } catch { /* best effort */ }
     return { saved: null, error: err }
   }
 }
