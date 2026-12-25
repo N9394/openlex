@@ -19,9 +19,9 @@ function serve(handler) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })))
 }
 
-function get(port, path) {
+function get(port, path, opts = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.get({ host: '127.0.0.1', port, path }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path, ...opts }, (res) => {
       let body = ''
       res.on('data', (c) => { body += c })
       res.on('end', () => resolve({ status: res.statusCode, body }))
@@ -43,7 +43,8 @@ test('an in-flight request finishes while the listener is already closed', async
   release()
   assert.deepStrictEqual(await slow, { status: 200, body: 'done' })
   assert.deepStrictEqual(await drained, { drained: true, forced: false })
-  await assert.rejects(get(port, '/'), /ECONNREFUSED/, 'new connections are refused once drained')
+  // Fresh connection (no keep-alive reuse): the listener is closed, so connect fails.
+  await assert.rejects(get(port, '/', { agent: false }), /ECONNREFUSED/, 'new connections are refused once drained')
 })
 
 test('a stuck request is cut at the timeout and reported as forced', async () => {

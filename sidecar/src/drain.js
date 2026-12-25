@@ -23,11 +23,20 @@ function drainServer(server, opts = {}) {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearInterval(sweep)
       resolve({ drained: !forced, forced })
     }
     const timer = setTimeout(() => finish(true), timeoutMs)
     timer.unref?.()
     server.close(() => finish(false))
+    // closeIdleConnections() only drops sockets that are idle *now*. A request
+    // still in flight becomes idle after it responds, and on a keep-alive agent
+    // that idle socket would block server.close() until the timeout. Sweep so
+    // connections are released as soon as they go idle (no effect on in-flight).
+    const sweep = setInterval(() => {
+      if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections()
+    }, 50)
+    sweep.unref?.()
     if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections()
   })
 }

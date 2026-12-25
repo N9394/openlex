@@ -2141,10 +2141,11 @@ function startListening() {
       setTimeout(startListening, 100)
       return
     }
-    console.error(`[sidecar] cannot listen on 127.0.0.1:${config.PORT}: ${err.message}`)
+    console.error(`[sidecar] cannot listen on 127.0.0.1:${config.PORT}: ${safeErrMessage(err)}`)
     process.exit(1)
   }
   server.once('error', onError)
+  // Bind to loopback only — never expose the local API to the network.
   server.listen(config.PORT, '127.0.0.1', () => { server.removeListener('error', onError); onListening() })
 }
 const onListening = () => {
