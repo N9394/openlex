@@ -929,6 +929,8 @@ async function handle(req, res) {
 
     // ── Decision models (System One API: Kev, our own, Jev) ─────────────
     if (p === '/api/decide' || p.startsWith('/api/decide/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const decide = require('./decide')
       try {
         if (req.method === 'GET' && p === '/api/decide/config') {
