@@ -75,6 +75,9 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 ### Fixed
 - **Remote law-source (MCP) answers are size-capped.** The MCP client now stops reading a source's reply after a bounded maximum size instead of buffering an unbounded body, returning a clear "response too large" error when the limit is exceeded.
 
+### Changed
+- **The engine starts a little faster on repeat boots.** It turns on Node's module compile cache, so code compiled on an earlier start is reused instead of recompiled each time. No behaviour change; measured ~11 ms less time-to-health out of ~140 ms (median, 180 paired boots on Linux x86_64, Node 22.23.1).
+
 ## [0.3.4] - 2026-10-31
 
 (0.3.1–0.3.3 were built but not published; their changes, listed below, ship with this release.)
