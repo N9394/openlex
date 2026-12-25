@@ -60,7 +60,9 @@ function save(next) {
   const dir = path.dirname(SETTINGS_PATH)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   try { fs.chmodSync(dir, 0o700) } catch { /* best-effort: tighten existing dir */ }
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 })
+  const tmp = `${SETTINGS_PATH}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 })
+  fs.renameSync(tmp, SETTINGS_PATH)
   try { fs.chmodSync(SETTINGS_PATH, 0o600) } catch { /* best-effort */ }
   return next
 }
