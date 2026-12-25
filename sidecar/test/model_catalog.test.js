@@ -125,7 +125,7 @@ test('rankModels: big machines can reach larger picks; nothing-fits why is hones
   assert.ok((big.paramsB || 0) >= 24, `expected a >=24B pick, got ${big.id}`)
   assert.equal(lm.recommend(64, null).name, 'gpt-oss:20b')
   const tiny = lm.rankModels({ ram: 1, vram: null })
-  assert.equal(tiny.pick.id, 'qwen3-4b')
+  assert.equal(tiny.pick.id, 'qwen3.5-4b')
   assert.match(tiny.pick.why.en, /does not fit/)
   const lowRam = lm.rankModels({ ram: 2, vram: 12 })
   assert.doesNotMatch(lowRam.pick.why.en, /and memory/)
