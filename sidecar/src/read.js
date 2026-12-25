@@ -15,7 +15,8 @@
  * The one size rule (limits.js) applies before anything is read.
  *
  *   readDocument({ file } | { buffer, name }, { ocr }) →
- *     { name, kind, text, chars, pages, ocrPages, tokens, attachments? }
+ *     { name, kind, text, chars, pages, ocrPages, pagesRead?, pagesTotal?, tokens, attachments? }
+ *     (pagesRead/pagesTotal are set for PDFs; pagesTotal is the file's page count)
  */
 
 const fs = require('fs')
@@ -347,6 +348,7 @@ async function readDocument(src = {}, opts = {}) {
   } else limits.checkSize(name, buf.length)
   let text = ''
   let attachments
+  let pdfCounts
   let kind = KINDS[ext] || 'text'
   // The binary parsers throw their own raw errors (pdf.js, zlib, the zip
   // reader). The lawyer gets one coded, plain sentence instead; the original
@@ -354,7 +356,11 @@ async function readDocument(src = {}, opts = {}) {
   const binary = ext === '.docx' || ext === '.pdf' || ext === '.xlsx' || ext === '.eml'
   try {
     if (ext === '.docx') text = require('./docx_text').docxText(buf)
-    else if (ext === '.pdf') text = await require('./pdf_text').pdfText(buf, { ocr: opts.ocr !== false })
+    else if (ext === '.pdf') {
+      const r = await require('./pdf_text').pdfRead(buf, { ocr: opts.ocr !== false })
+      text = r.text
+      pdfCounts = { pagesRead: r.pagesRead, pagesTotal: r.pagesTotal }
+    }
     else if (ext === '.xlsx') text = await xlsxText(buf)
     else if (ext === '.eml') ({ text, attachments } = await emlText(buf, opts))
     else if (ext === '.html' || ext === '.htm') text = htmlText(buf.toString('utf8'))
@@ -393,7 +399,7 @@ async function readDocument(src = {}, opts = {}) {
     throw e
   }
   const ocrPages = (text.match(/\[Page \d+ · OCR\]/g) || []).length
-  return { name, kind, bytes: buf.length, text, chars: text.length, pages: pagesOf(text), ocrPages, tokens: tokensFor(text), ...(attachments ? { attachments } : {}) }
+  return { name, kind, bytes: buf.length, text, chars: text.length, pages: pagesOf(text), ocrPages, ...(pdfCounts || {}), tokens: tokensFor(text), ...(attachments ? { attachments } : {}) }
 }
 
 module.exports = { readDocument, tokensFor, pagesOf, htmlText, rtfText, xlsxText, SUPPORTED, assertContained, defaultRoots }
