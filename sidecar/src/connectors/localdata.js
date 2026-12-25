@@ -150,7 +150,8 @@ async function downloadFile(url, dest, { label = 'The source', onBytes = () => {
     fs.renameSync(tmp, dest)
   } catch (err) {
     out.destroy()
-    try { fs.rmSync(tmp, { force: true }) } catch { /* none */ }
+    await new Promise((resolve) => { if (out.destroyed) resolve(); else out.once('close', resolve) })
+    try { fs.rmSync(tmp, { force: true, maxRetries: 3, retryDelay: 50 }) } catch { /* none */ }
     throw err
   }
   return n
