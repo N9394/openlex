@@ -176,7 +176,7 @@ function rankModels({ ram = ramGb(), vram = null, ollama = [], gguf = [], task =
   let pick = null
   if (taskName === 'legal' && lotus && lotus.installed) pick = lotus
   if (!pick && eligible.length) pick = eligible.reduce((best, o) => (score(o) > score(best) ? o : best), eligible[0])
-  if (!pick) pick = options.find((o) => o.id === 'qwen3-4b') || options[0]
+  if (!pick) pick = options.find((o) => o.id === 'qwen3.5-4b') || options[0]
   const gb = (n) => (n == null ? '?' : String(Math.round(n * 10) / 10))
   let why
   if (pick === lotus && lotus.installed && taskName === 'legal') {
