@@ -218,7 +218,7 @@ export default function MatterPicker() {
   if (!mattersBridge()) return null
   const current = matters.find((m) => m.id === active)
   return (
-    <div className="px-3 py-2 border-b border-tobacco text-xs" data-testid="matter-picker">
+    <div className="p-2 border-b border-tobacco text-xs" data-testid="matter-picker">
       <div className="text-[11px] uppercase tracking-wide text-antique/80 mb-1">{t('matters.label', 'Matter')}</div>
       <button
         type="button"
