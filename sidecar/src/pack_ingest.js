@@ -279,6 +279,30 @@ function untar(packPath, destDir) {
 
 // ── Local Qdrant calls ─────────────────────────────────────────────────────
 
+const MAX_QDRANT_BYTES = 8 * 1024 * 1024
+
+async function readBodyText(res, maxBytes = MAX_QDRANT_BYTES) {
+  const cl = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) { try { await res.body?.cancel() } catch {} throw new Error(`response too large (${n} bytes)`) }
+  }
+  // Real fetch responses expose a byte stream (bounded below). Test doubles
+  // may implement only text(); fall back to it when no stream is available.
+  if (!res.body || typeof res.body[Symbol.asyncIterator] !== 'function') {
+    return typeof res.text === 'function' ? res.text() : ''
+  }
+  const chunks = []
+  let total = 0
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
+
 async function qdrant(method, urlPath, body = null) {
   const url = QDRANT_LOCAL_URL + urlPath
   // Native fetch defaults to ~5 min total + ~30s idle. During US/US-CA
@@ -296,7 +320,7 @@ async function qdrant(method, urlPath, body = null) {
     try {
       const res = await fetch(url, { ...init, signal: ctrl.signal })
       clearTimeout(timer)
-      const text = await res.text()
+      const text = await readBodyText(res)
       let parsed; try { parsed = JSON.parse(text) } catch { parsed = { raw: text } }
       if (!res.ok) throw new Error(`qdrant ${method} ${urlPath} HTTP ${res.status}: ${text.slice(0, 200)}`)
       return parsed
@@ -304,7 +328,7 @@ async function qdrant(method, urlPath, body = null) {
       clearTimeout(timer)
       lastErr = err
       // Retry only on transient network-like errors; 4xx/HTTP errors bubble.
-      if (/HTTP \d+/.test(err.message)) throw err
+      if (/HTTP \d+/.test(err.message) || /response too large/.test(err.message)) throw err
       const wait = 2000 * Math.pow(2, attempt)
       console.warn(`[pack_ingest] qdrant ${method} ${urlPath} attempt ${attempt + 1}/3 failed (${err.message}); retrying in ${wait}ms`)
       await new Promise(r => setTimeout(r, wait))
