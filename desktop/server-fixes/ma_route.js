@@ -15,6 +15,7 @@ const promises_1 = __importDefault(require("fs/promises"));
 const client_1 = require("@prisma/client");
 const auth_1 = require("../middleware/auth");
 const maService = require('../services/maService');
+const { csvSafe } = require('../services/csv_safe');
 
 const router = express_1.default.Router();
 const prisma = new client_1.PrismaClient();
@@ -838,8 +839,7 @@ router.get('/deals/:id/export/:format', auth_1.authenticateToken, async (req, re
             });
             const header = 'Timestamp,Stage,Event,Duration(ms),Input Tokens,Output Tokens,Detail\n';
             const rows = events.map(e => {
-                const detail = (e.detail || '').replace(/"/g, '""');
-                return `${e.createdAt.toISOString()},${e.stage},${e.eventType},${e.durationMs},${e.inputTokens},${e.outputTokens},"${detail}"`;
+                return [e.createdAt.toISOString(), e.stage, e.eventType, e.durationMs, e.inputTokens, e.outputTokens, e.detail || ''].map(csvSafe).join(',');
             }).join('\n');
             res.setHeader('Content-Type', 'text/csv');
             res.setHeader('Content-Disposition', `attachment; filename="${deal.name.replace(/[^a-zA-Z0-9]/g, '_')}_audit.csv"`);

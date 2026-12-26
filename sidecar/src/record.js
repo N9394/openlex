@@ -1,5 +1,5 @@
 "use strict"
-const { csvCellText } = require('./csv_safe')
+const { csvSafe } = require('./csv_safe')
 /**
  * The AI record — what the AI did, in plain words, for a lawyer to show a
  * client, a data protection officer or a bar auditor. Never any client
@@ -723,7 +723,7 @@ function scopeText({ matterId, from, to, left, lang }) {
   ].filter(Boolean).join(' · ')
 }
 
-const csvCell = (s) => { const t = csvCellText(s); return /[",\n;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
+const csvCell = csvSafe
 
 function rowOf(x, lang) {
   // Entries are metadata only (F-11): the `what` cell is the kind of request.
