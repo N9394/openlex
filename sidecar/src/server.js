@@ -1998,6 +1998,16 @@ async function handle(req, res) {
       ws.setBase(load().workspace)
       return sendJson(res, 200, { base: ws.base(), files: ws.listFiles('') })
     }
+    // The user deletes a workspace document. A delete is a delete: the kept
+    // versions go too unless the caller opts in to keeping them for restore.
+    if (req.method === 'POST' && p === '/api/workspace/remove') {
+      const body = await readBody(req, 20)
+      const ws = require('./workspace')
+      ws.setBase(require('./agent-config').load().workspace)
+      try {
+        return sendJson(res, 200, { ok: true, ...ws.remove(String(body.path || ''), { keepVersions: body.keepVersions === true }) })
+      } catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
+    }
     // A working folder before it is used (folder.js): can it be one, is it
     // the whole home folder, how many documents are in it.
     if (req.method === 'GET' && p === '/api/folder') {
