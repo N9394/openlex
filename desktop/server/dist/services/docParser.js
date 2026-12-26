@@ -4,36 +4,85 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.parseDocument = parseDocument;
+// Coded parse errors, mirroring the sidecar readDocument contract
+// (sidecar/src/read.js + limits.js): callers can branch on error.code and
+// read the underlying failure from error.cause.
+exports.PARSE_CODES = Object.freeze(['UNSUPPORTED', 'PARSE_FAILED', 'EMPTY_TEXT', 'FILE_TOO_LARGE']);
 const promises_1 = __importDefault(require("fs/promises"));
 const path_1 = __importDefault(require("path"));
 const mammoth_1 = __importDefault(require("mammoth"));
-async function parseDocument(filepath) {
+const DEFAULT_MAX_MB = 100;
+function maxFileBytes(opts) {
+    const override = Number(opts && opts.maxBytes);
+    if (Number.isFinite(override) && override > 0)
+        return Math.round(override);
+    const env = Number(process.env.OPENLEX_MAX_FILE_MB);
+    if (Number.isFinite(env) && env > 0)
+        return Math.round(env * 1024 * 1024);
+    return DEFAULT_MAX_MB * 1024 * 1024;
+}
+function sizeText(bytes) {
+    const b = +bytes || 0;
+    if (b >= 1024 * 1024)
+        return `${(b / (1024 * 1024)).toFixed(b >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
+    if (b >= 1024)
+        return `${Math.round(b / 1024)} KB`;
+    return `${b} bytes`;
+}
+function parseError(code, message, cause) {
+    const err = new Error(message, { cause });
+    err.code = code;
+    return err;
+}
+function isCoded(error) {
+    return !!error && exports.PARSE_CODES.includes(error.code);
+}
+async function checkSize(filepath, opts) {
+    const st = await promises_1.default.stat(filepath);
+    const limit = maxFileBytes(opts);
+    if (st.size > limit) {
+        const shown = limit >= 1024 * 1024 ? `${Math.round(limit / (1024 * 1024))} MB` : sizeText(limit);
+        throw parseError('FILE_TOO_LARGE', `${path_1.default.basename(filepath)} is ${sizeText(st.size)}; OpenLex reads files up to ${shown}. Split it into smaller files (for example one PDF per volume), or raise the limit with OPENLEX_MAX_FILE_MB.`);
+    }
+}
+async function parseDocument(filepath, opts) {
     const ext = path_1.default.extname(filepath).toLowerCase();
-    if (ext === '.txt') {
-        return parseTxtFile(filepath);
+    if (ext === '.doc') {
+        throw parseError('UNSUPPORTED', 'This is the old Word format (.doc). Open it in Word and save it as .docx, then attach it again.');
+    }
+    else if (ext === '.txt') {
+        return parseTxtFile(filepath, opts);
     }
     else if (ext === '.pdf') {
-        return parsePdfFile(filepath);
+        return parsePdfFile(filepath, opts);
     }
-    else if (ext === '.docx' || ext === '.doc') {
-        return parseDocxFile(filepath);
+    else if (ext === '.docx') {
+        return parseDocxFile(filepath, opts);
     }
     else {
-        throw new Error(`Unsupported file format: ${ext}`);
+        throw parseError('UNSUPPORTED', `Unsupported file format: ${ext}`);
     }
 }
-async function parseTxtFile(filepath) {
+async function parseTxtFile(filepath, opts) {
     try {
-        const content = await promises_1.default.readFile(filepath, 'utf-8');
-        return content;
+        await checkSize(filepath, opts);
+        const buf = await promises_1.default.readFile(filepath);
+        // Binary check: a NUL byte in the first 8 KB is not text (sidecar rule).
+        if (buf.subarray(0, 8192).includes(0)) {
+            throw parseError('UNSUPPORTED', `${path_1.default.basename(filepath)}: this kind of file cannot be read; save it as Word, PDF or text`);
+        }
+        return buf.toString('utf-8').replace(/^\uFEFF/, '');
     }
     catch (error) {
+        if (isCoded(error))
+            throw error;
         console.error(`[PARSER] Failed to read TXT file: ${filepath}`, error);
-        throw new Error('Failed to read text file');
+        throw parseError('PARSE_FAILED', 'Failed to read text file', error);
     }
 }
-async function parsePdfFile(filepath) {
+async function parsePdfFile(filepath, opts) {
     try {
+        await checkSize(filepath, opts);
         console.log(`[PARSER] Parsing PDF file: ${filepath}`);
         const { PDFParse } = require('pdf-parse');
         const dataBuffer = await promises_1.default.readFile(filepath);
@@ -46,23 +95,26 @@ async function parsePdfFile(filepath) {
         }
         if (!text || text.trim().length === 0) {
             console.warn(`[PARSER] No text extracted from PDF - may be scanned image: ${filepath}`);
-            throw new Error('No text extracted from PDF - document may be a scanned image requiring OCR');
+            throw parseError('EMPTY_TEXT', 'No text extracted from PDF - document may be a scanned image requiring OCR');
         }
         console.log(`[PARSER] Successfully extracted ${text.length} characters from PDF`);
         return text.trim();
     }
     catch (error) {
+        if (isCoded(error))
+            throw error;
         console.error(`[PARSER] PDF parsing failed: ${filepath}`, error);
-        throw new Error('Failed to parse PDF file');
+        throw parseError('PARSE_FAILED', 'Failed to parse PDF file', error);
     }
 }
-async function parseDocxFile(filepath) {
+async function parseDocxFile(filepath, opts) {
     try {
+        await checkSize(filepath, opts);
         console.log(`[PARSER] Parsing DOCX file: ${filepath}`);
         const result = await mammoth_1.default.extractRawText({ path: filepath });
         if (!result.value || result.value.trim().length === 0) {
             console.warn(`[PARSER] No text extracted from DOCX: ${filepath}`);
-            throw new Error('No text extracted from DOCX file');
+            throw parseError('EMPTY_TEXT', 'No text extracted from DOCX file');
         }
         if (result.messages.length > 0) {
             console.log(`[PARSER] Mammoth warnings:`, result.messages);
@@ -71,8 +123,10 @@ async function parseDocxFile(filepath) {
         return result.value;
     }
     catch (error) {
+        if (isCoded(error))
+            throw error;
         console.error(`[PARSER] DOCX parsing failed: ${filepath}`, error);
-        throw new Error('Failed to parse DOCX file');
+        throw parseError('PARSE_FAILED', 'Failed to parse DOCX file', error);
     }
 }
 function getMockLegalDocument() {
