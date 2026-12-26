@@ -224,24 +224,24 @@ function ollamaBase() {
   } catch { return 'http://127.0.0.1:11434' }
 }
 
-function searchDirs() {
-  if (process.env.OPENLEX_BIN_DIRS) return process.env.OPENLEX_BIN_DIRS.split(path.delimiter).filter(Boolean)
-  const dirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean)
-  if (process.platform === 'darwin') dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/Applications/Ollama.app/Contents/Resources')
-  if (process.platform === 'win32' && process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Ollama'))
+function searchDirs(platform = process.platform, env = process.env) {
+  if (env.OPENLEX_BIN_DIRS) return env.OPENLEX_BIN_DIRS.split(path.delimiter).filter(Boolean)
+  const dirs = String(env.PATH || '').split(path.delimiter).filter(Boolean)
+  if (platform === 'darwin') dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/Applications/Ollama.app/Contents/Resources')
+  if (platform === 'win32' && env.LOCALAPPDATA) dirs.push(path.join(env.LOCALAPPDATA, 'Programs', 'Ollama'))
   return [...new Set(dirs)]
 }
 
-/** Full path of a program on this computer, or null. */
-function which(name) {
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', ''] : ['']
-  for (const dir of searchDirs()) {
+/** Full path of a program on this computer, or null. `platform` is injectable for the win32 matrix. */
+function which(name, platform = process.platform, env = process.env) {
+  const exts = platform === 'win32' ? ['.exe', '.cmd', ''] : ['']
+  for (const dir of searchDirs(platform, env)) {
     for (const ext of exts) {
       const f = path.join(dir, name + ext)
       try {
         const st = fs.statSync(f)
         if (!st.isFile()) continue
-        if (process.platform !== 'win32') fs.accessSync(f, fs.constants.X_OK)
+        if (platform !== 'win32') fs.accessSync(f, fs.constants.X_OK)
         return f
       } catch { /* not here */ }
     }
