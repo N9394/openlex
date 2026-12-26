@@ -70,6 +70,29 @@ test('seed from a chronology CSV (future dates only, no duplicates) and a review
   assert.throws(() => lists.seedFromFile(l.id, path.join(DATA, 'workspace-evil.csv')), /inside the OpenLex workspace/)
 })
 
+test('seedFromFile refuses absolute traversal strings and symlink escapes (item 231)', () => {
+  const outside = path.join(DATA, 'outside231.csv')
+  fs.writeFileSync(outside, ['date,event,document,quote', `"${future(10)}","OUTSIDE-231","lease.docx","q"`].join('\n'))
+  ws.writeFile('Matter_231/chronology.csv', ['date,event,document,quote', `"${future(12)}","INSIDE-231","lease.docx","q"`].join('\n'))
+  const l = lists.create({ title: 'Escape attempts' })
+  const base = ws.resolve('')
+  // Lexically inside (starts with the base), really outside — the old
+  // startsWith check seeded this file.
+  assert.throws(() => lists.seedFromFile(l.id, `${base}${path.sep}Matter_231${path.sep}..${path.sep}..${path.sep}outside231.csv`), /inside the OpenLex workspace/)
+  for (const bad of ['', null, undefined, 123, {}, []]) {
+    assert.throws(() => lists.seedFromFile(l.id, bad), /inside the OpenLex workspace/)
+  }
+  if (process.platform !== 'win32') {
+    const link = path.join(base, 'link231.csv')
+    fs.symlinkSync(outside, link)
+    assert.throws(() => lists.seedFromFile(l.id, link), /inside the OpenLex workspace/)
+  }
+  assert.strictEqual(lists.get(l.id).items.length, 0, 'nothing was seeded from outside')
+  // Legitimate in-workspace absolute path still seeds afterwards.
+  const r = lists.seedFromFile(l.id, path.join(base, 'Matter_231', 'chronology.csv'))
+  assert.strictEqual(r.added, 1)
+})
+
 test('export: xlsx with audit sheet, csv, and ics with exclusive all-day end dates (open items only)', () => {
   const l = lists.create({ title: 'Export me', items: [{ text: 'File; notice, now', due: '2026-12-31', owner: 'AB' }, { text: 'Done thing', due: '2026-12-01', status: 'done' }] })
   const { files } = lists.exportList(l.id)
