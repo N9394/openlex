@@ -43,7 +43,12 @@ function ensureToken() {
     let existing = null
     try {
       const t = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
-      if (/^[a-f0-9]{64}$/.test(t)) return t
+      if (/^[a-f0-9]{64}$/.test(t)) {
+        // An older version could leave the live token 0644; the mode option is
+        // ignored for an existing file, so tighten it here.
+        try { if (fs.statSync(TOKEN_PATH).mode & 0o077) fs.chmodSync(TOKEN_PATH, 0o600) } catch { /* tightened by the next boot pass */ }
+        return t
+      }
       existing = t // file is there but malformed (corrupt, hand-edited, legacy, empty)
     } catch { /* missing: create below */ }
     const t = crypto.randomBytes(32).toString('hex')
