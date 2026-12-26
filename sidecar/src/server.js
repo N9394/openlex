@@ -21,6 +21,7 @@ if (typeof enableCompileCache === 'function') enableCompileCache()
 const http = require('http')
 const fs = require('fs')
 const path = require('path')
+const { pipeline } = require('stream')
 const crypto = require('crypto')
 const config = require('./config')
 const { ping: llmPing, testProvider, activeProvider } = require('./llm')
@@ -448,7 +449,15 @@ async function handle(req, res) {
       const ext = path.extname(real)
       const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.xml': 'text/xml' }
       res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...(ext === '.html' ? { 'Content-Security-Policy': PANE_FRAME_ANCESTORS } : {}) })
-      return fs.createReadStream(real).pipe(res)
+      // pipeline (not pipe) destroys the read stream when the client socket
+      // dies: a bare pipe left one fd open per aborted download, and the
+      // stream's unhandled 'error' killed the process at the fd limit.
+      // Use `real` (realpath-resolved) so the stream stays confined to the
+      // add-in root even when the request name resolves through a symlink.
+      pipeline(fs.createReadStream(real), res, (err) => {
+        if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.warn('[sidecar] static asset stream failed:', file, safeErrMessage(err))
+      })
+      return
     }
 
     if (req.method === 'GET' && p === '/health') {
