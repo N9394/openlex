@@ -80,6 +80,10 @@ All notable changes to OpenLex are listed here. The format follows [Keep a Chang
 ### Changed
 - **The engine starts a little faster on repeat boots.** It turns on Node's module compile cache, so code compiled on an earlier start is reused instead of recompiled each time. No behaviour change; measured ~11 ms less time-to-health out of ~140 ms (median, 180 paired boots on Linux x86_64, Node 22.23.1).
 
+### Fixed
+- **Provider calls no longer send the API key when a public hostname resolves to a private address at connect time.** Provider fetches now resolve the hostname first and refuse to connect when any resolved address is private, loopback, link-local or a metadata IP (DNS-rebinding guard, item 235). Declared-local loopback endpoints are still allowed. No new dependency.
+
+
 ## [0.3.4] - 2026-10-31
 
 (0.3.1–0.3.3 were built but not published; their changes, listed below, ship with this release.)
