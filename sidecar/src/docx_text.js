@@ -34,12 +34,14 @@ function zipEntry(buf, name) {
     const extraLen = buf.readUInt16LE(p + 30)
     const commentLen = buf.readUInt16LE(p + 32)
     const localOff = buf.readUInt32LE(p + 42)
+    if (p + 46 + nameLen + extraLen + commentLen > buf.length) throw new Error('corrupt zip directory')
     const entryName = buf.toString('utf8', p + 46, p + 46 + nameLen)
     if (entryName === name) {
       if (localOff < 0 || localOff + 30 > buf.length) throw new Error('corrupt zip directory')
       const lNameLen = buf.readUInt16LE(localOff + 26)
       const lExtraLen = buf.readUInt16LE(localOff + 28)
       const start = localOff + 30 + lNameLen + lExtraLen
+      if (start + compSize > buf.length) throw new Error('corrupt zip directory')
       return { method, data: buf.subarray(start, start + compSize), uncompSize }
     }
     p += 46 + nameLen + extraLen + commentLen
