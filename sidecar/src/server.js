@@ -1157,7 +1157,7 @@ async function handle(req, res) {
         })
       }
       const act = list.find((x) => x.id === cur.active)
-      return sendJson(res, 200, { active: cur.active, ...(cur.unreadable ? { unreadable: true } : {}), groups: PROVIDER_GROUPS, providers: list, display: act ? act.display : null })
+      return sendJson(res, 200, { active: cur.active, ...(cur.unreadable ? { unreadable: true, error: cur.error } : {}), groups: PROVIDER_GROUPS, providers: list, display: act ? act.display : null })
     }
 
     // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): read cached state, or switch on / refresh explicitly.
