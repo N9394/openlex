@@ -60,30 +60,7 @@ else {
     }));
 }
 app.use('/uploads', authMiddleware_1.authenticateToken, express_1.default.static(path_1.default.join(__dirname, '../uploads')));
-app.get('/health', async (req, res) => {
-    const [modelHealth, llmHealth] = await Promise.all([
-        (0, modelWarmup_1.checkModelHealth)(),
-        (0, llmAdapter_1.checkLLMHealth)(),
-    ]);
-    const cacheStats = (0, llmCache_1.getCacheStats)();
-    const isHealthy = llmHealth.available || process.env.LLM_PROVIDER === 'mock';
-    res.status(isHealthy ? 200 : 503).json({
-        status: isHealthy ? 'healthy' : 'degraded',
-        timestamp: new Date().toISOString(),
-        uptime: process.uptime(),
-        environment: process.env.NODE_ENV || 'development',
-        ai: {
-            provider: llmHealth.provider,
-            model: llmHealth.model,
-            status: llmHealth.available ? 'ready' : 'unavailable',
-            error: llmHealth.error,
-        },
-        cache: {
-            entries: cacheStats.entries,
-            hitRate: `${(cacheStats.hitRate * 100).toFixed(1)}%`,
-        },
-    });
-});
+app.use('/health', require('./routes/health'));
 app.use('/api/auth', auth_1.default);
 app.use('/api/account', account_1.default);
 app.use('/api/docs', docs_1.default);
