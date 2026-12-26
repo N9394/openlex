@@ -26,6 +26,7 @@
 
 const fs = require('fs')
 const os = require('os')
+const { idleSignal } = require('./idle_fetch')
 const path = require('path')
 
 const OLLAMA_DOWNLOAD = 'https://ollama.com/download'
@@ -380,19 +381,22 @@ async function pull(model, { onProgress = () => {}, signal } = {}) {
   const name = String(model || '').trim()
   if (!MODEL_NAME.test(name)) throw new Error('not a model name Ollama knows (for example qwen3:8b)')
   const base = ollamaBase()
+  // A pull streams for minutes: bound the silence, not the total time.
+  const idle = idleSignal(120000)
   let res
   try {
     res = await fetch(`${base}/api/pull`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: name, stream: true }),
-      signal,
+      signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal,
     })
   } catch (err) {
-    if (signal?.aborted) throw err
+    idle.clear()
+    if (signal?.aborted || idle.signal.aborted) throw err
     throw new Error('Ollama is not running on this computer. Start it, then try again.')
   }
-  if (!res.ok) throw new Error(`Ollama could not download ${name} (HTTP ${res.status})`)
+  if (!res.ok) { idle.clear(); throw new Error(`Ollama could not download ${name} (HTTP ${res.status})`) }
   const parts = new Map() // digest → { total, completed }
   const decoder = new TextDecoder()
   let buf = ''
@@ -409,11 +413,14 @@ async function pull(model, { onProgress = () => {}, signal } = {}) {
     if (ev.status === 'success') ok = true
     onProgress({ status: String(ev.status || ''), completed, total, percent: total ? Math.min(100, Math.floor((completed / total) * 100)) : null })
   }
-  for await (const chunk of res.body) {
-    buf += decoder.decode(chunk, { stream: true })
-    let i
-    while ((i = buf.indexOf('\n')) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 1) }
-  }
+  try {
+    for await (const chunk of res.body) {
+      idle.touch()
+      buf += decoder.decode(chunk, { stream: true })
+      let i
+      while ((i = buf.indexOf('\n')) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 1) }
+    }
+  } finally { idle.clear() }
   handle(buf)
   if (!ok) throw new Error(`Ollama stopped before ${name} was complete`)
   return { model: name, address: base }

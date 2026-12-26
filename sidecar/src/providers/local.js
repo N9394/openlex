@@ -259,6 +259,7 @@ async function chatWithReasoning(messages, opts = {}) {
   const stream = await new Promise((resolve, reject) => {
     const req = http.request(
       { host: url.hostname, port: url.port, method: 'POST', path: chatPath,
+        timeout: opts.timeoutMs || 120000,
         headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } },
       (res) => {
         if (res.statusCode >= 200 && res.statusCode < 300) return resolve(res)
@@ -356,6 +357,7 @@ async function* chatStream(messages, opts = {}) {
   const stream = await new Promise((resolve, reject) => {
     const req = http.request(
       { host: url.hostname, port: url.port, method: 'POST', path: chatPath,
+        timeout: opts.timeoutMs || 120000,
         headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } },
       (res) => {
         if (res.statusCode >= 200 && res.statusCode < 300) return resolve(res)
