@@ -753,6 +753,10 @@ async function handle(req, res) {
         }
         if (req.method === 'POST' && p === '/api/harness/section') {
           const body = await readBody(req)
+          // Hooks run local programs with matter content on stdin: changing them
+          // is a privileged write, not a pane preference. A pane-shaped request
+          // is not enough; the hub token is required.
+          if (body.section === 'hooks' && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
           if (body.value && ['routes', 'hooks', 'agents', 'sources', 'models', 'prompts', 'permissions'].includes(body.section)) { const problems = body.section === 'routes' ? routing.validate(body.value) : body.section === 'hooks' ? require('./hooks').validate(body.value) : body.section === 'sources' ? require('./sources').validate(body.value) : body.section === 'models' ? require('./models').validate(body.value) : body.section === 'prompts' ? require('./prompts').validate(body.value) : body.section === 'permissions' ? require('./permissions').validate(body.value) : require('./agents').validate(body.value); if (problems.length) return sendJson(res, 400, { error: problems.join('; '), problems }) }
           const saved = harness.setUserSection(body.section, body.value ?? null)
           if (body.section === 'permissions') hub.publish('permissions-changed', {}, clientOf(req))
