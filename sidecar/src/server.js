@@ -33,10 +33,12 @@ const localModels = require('./local_models')
 const secrets = require('./secrets')
 const policy = require('./policy')
 const hub = require('./hub')
+const wordAddinSetup = require('./word_addin_setup')
 const matters = require('./matters')
 const library = require('./library')
 const mcpClient = require('./mcp/client')
 const SIDECAR_VERSION = (() => { try { return require('../package.json').version } catch { return '0.0.0' } })()
+let httpsActive = false
 const { ping: qdrantPing } = require('./search')
 const { ensureQdrant, stop: stopQdrant } = require('./qdrant')
 const { ensureLlama, stop: stopLlama, resolveModelPath } = require('./runtime')
@@ -472,6 +474,7 @@ async function handle(req, res) {
         embeddingsAttach: embHealth.ok ? { attached: true, status: embHealth.status } : { attached: false, error: embHealth.error },
         license: watchdog.state,
         packs: packStore.scanPacks().length,
+        wordAddin: wordAddinSetup.wordAddinStatus({ httpsActive }),
       })
     }
 
@@ -2112,13 +2115,23 @@ async function handle(req, res) {
 // HTTPS with the localhost cert when present (Office.js requirement for the
 // add-in SourceLocation); plain HTTP otherwise (dev fallback, localhost-only).
 let httpsServer = null
-if (fs.existsSync(config.HTTPS_CERT) && fs.existsSync(config.HTTPS_KEY)) {
-  httpsServer = require('https').createServer({
-    cert: fs.readFileSync(config.HTTPS_CERT),
-    key: fs.readFileSync(config.HTTPS_KEY),
-  }, handle)
+const certSt = wordAddinSetup.certStatus()
+if (certSt.readable) {
+  try {
+    httpsServer = require('https').createServer({
+      cert: fs.readFileSync(config.HTTPS_CERT),
+      key: fs.readFileSync(config.HTTPS_KEY),
+    }, handle)
+    httpsActive = true
+  } catch (err) {
+    console.error(`[sidecar] localhost cert present but unreadable/invalid (${config.HTTPS_CERT}): ${safeErrMessage(err)}`)
+    console.error('[sidecar] Word add-in will NOT load. Fix or regenerate the cert (openlex word setup), then restart. Serving plain HTTP for CLI/desktop only — NOT Word-ready.')
+  }
 } else {
-  console.warn('[sidecar] no localhost cert — serving plain HTTP. Run scripts/gen-cert.sh + trust-cert-*.sh for Office.js.')
+  const reason = !certSt.present ? 'localhost HTTPS cert missing' : 'localhost HTTPS cert unreadable'
+  console.error(`[sidecar] ${reason}. Word add-in will NOT load until setup completes.`)
+  console.error('[sidecar] Run: openlex word setup   (generates cert, asks to trust it, sideloads Word manifest)')
+  console.error('[sidecar] Serving plain HTTP for CLI/desktop only — NOT Word-ready.')
 }
 
 // Bind to loopback only — the add-in and sidecar are on the same machine.
