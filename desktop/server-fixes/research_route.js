@@ -949,7 +949,8 @@ router.post('/chat/stream', rateLimit_1.strictApiLimiter, auth_1.authenticateTok
                 if (req.file.path) {
                     promises_1.default.unlink(req.file.path).catch(() => {});
                 }
-                return res.status(400).json({ error: 'Failed to parse attached file', message: parseErr.message });
+                const code = parseErr && parseErr.code;
+                return res.status(400).json({ error: 'Failed to parse attached file', code: (typeof code === 'string' ? code : undefined), message: parseErr.message });
             }
         }
 
