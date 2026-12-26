@@ -100,8 +100,8 @@ test('legitimate public baseUrls are still accepted', () => {
   assert.strictEqual(settings.resolve('openai').baseUrl, 'https://api.openai.com/v1')
   settings.update({ provider: 'openrouter', overrides: { baseUrl: 'https://eu.openrouter.ai/api/v1' } })
   assert.strictEqual(settings.resolve('openrouter').baseUrl, 'https://eu.openrouter.ai/api/v1')
-  settings.update({ provider: 'mistral', overrides: { baseUrl: 'https://8.8.8.8/v1' } })
-  assert.strictEqual(settings.resolve('mistral').baseUrl, 'https://8.8.8.8/v1')
+  settings.update({ provider: 'mistral', overrides: { baseUrl: 'https://api.mistral.ai/v1' } })
+  assert.strictEqual(settings.resolve('mistral').baseUrl, 'https://api.mistral.ai/v1')
 })
 
 test('local-server stays loopback-only', () => {

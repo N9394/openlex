@@ -10,7 +10,7 @@ const net = require('net')
 const path = require('path')
 const { DATA_DIR, LLM_BASE } = require('../config')
 const { PROVIDERS, getProvider } = require('./catalog')
-const { assertPublicLiteralUrl, linkLocalIp, isMetadataHost, hasUserinfo } = require('../web/guard')
+const { assertPublicLiteralUrl, linkLocalIp, isMetadataHost, hasUserinfo, privateIp } = require('../web/guard')
 
 const SETTINGS_PATH = path.join(DATA_DIR, 'providers.json')
 
@@ -107,7 +107,14 @@ function assertEndpoint(pid, out, base) {
   const host = out.baseUrl ? hostOf(out.baseUrl) : null
   if (out.local === true) {
     if (!host || !LOOPBACK.has(host)) {
-      throw new Error(`${pid} is marked local but resolves to ${host || out.baseUrl || 'no address'}; a local AI program must use 127.0.0.1, localhost or ::1`)
+      // custom+local may use a private LAN address (PR 166-G1), but never a
+      // public/remote host and never link-local/metadata. local-server is
+      // loopback-only (it runs on this computer).
+      if (pid === 'custom' && host && net.isIP(host) && privateIp(host) && !linkLocalIp(host) && !LOOPBACK.has(host)) {
+        // private LAN is allowed for custom declared local
+      } else {
+        throw new Error(`${pid} is marked local but resolves to ${host || out.baseUrl || 'no address'}; a local AI program must use 127.0.0.1, localhost or ::1`)
+      }
     }
     return
   }
@@ -252,6 +259,7 @@ function resolve(id) {
     out.euProviders = out.euProviders !== false
   }
   if (pid === 'local') out.baseUrl = LLM_BASE
+  assertEndpoint(pid, out, base)
   return out
 }
 
