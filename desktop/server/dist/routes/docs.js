@@ -828,12 +828,15 @@ router.post('/:id/reanalyze/stream', auth_1.authenticateToken, async (req, res) 
 router.get('/', auth_1.authenticateToken, async (req, res, next) => {
     try {
         const userId = req.user.userId;
+        // Bounded list (item 284): most-recent-first, ?limit= clamped to 1000.
+        const listLimit = Math.min(Math.max(parseInt(req.query.limit) || 500, 1), 1000);
         const allDocuments = await prisma.document.findMany({
             where: {
                 userId,
                 status: { in: ['completed', 'processing'] },
             },
             orderBy: { createdAt: 'desc' },
+            take: listLimit,
             select: {
                 id: true,
                 filename: true,
