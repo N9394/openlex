@@ -441,7 +441,10 @@ async function handle(req, res) {
       try { rootReal = fs.realpathSync(root) } catch { /* keep resolved */ }
       let real
       try { real = fs.realpathSync(fp) } catch { return sendJson(res, 404, { error: 'not found' }) }
-      if (!real.startsWith(rootReal + path.sep) && real !== rootReal) return sendJson(res, 403, { error: 'forbidden' }) // symlink escape
+      // Confine and run the dot-file test on the real path: a symlink with a
+      // clean name must not reach outside the root or a dot-file inside it.
+      const rel = path.relative(rootReal, real)
+      if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) || /(^|[\\/])\./.test(rel)) return sendJson(res, 403, { error: 'forbidden' })
       let st
       try { st = fs.statSync(real) } catch { return sendJson(res, 404, { error: 'not found' }) }
       if (!st.isFile()) return sendJson(res, 404, { error: 'not found' })
