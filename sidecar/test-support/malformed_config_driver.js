@@ -156,6 +156,15 @@ function main() {
     out.hashBeforeAttempts = hashBefore
     out.hashAfterAttempts = hash(PROV)
     out.postLoad = prov.load()
+  } else if (ARM === 'huge') {
+    // A config file over the size cap: refused and reported, never read/parsed
+    // (reading + parsing it on the single event loop stalls every other request).
+    fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(WS, { recursive: true })
+    const big = JSON.stringify({ padding: 'A'.repeat(6 * 1024 * 1024) }) // over the 5 MB config cap
+    fs.writeFileSync(USER, big); fs.writeFileSync(PROV, big)
+    out.oversized = snap()
+    out.layersData = { user: harness.layers().user.data, userError: norm(harness.layers().user.error || '') }
+    out.providersLoad = prov.load()
   } else {
     out.fatal = `unknown arm ${ARM}`
   }
