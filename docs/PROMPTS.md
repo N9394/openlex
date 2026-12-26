@@ -13,12 +13,12 @@ A single system prompt with every rule, the whole tool list and the suggestion f
 1. **Stable blocks** (no trigger): who the agent is, grounding, citations, language.
 2. **Model notes** from the model's profile ([HARNESS.md → models](HARNESS.md)).
 3. **Agent profile and skill** instructions, when one is active.
-4. **Tool index:** the tools offered this turn, plus "more tools" by name.
-5. **The document and memory:** document map or full text and pre-read sections (inside an `<<<UNTRUSTED>>>` block, as is every outside tool result), earlier findings, the conversation.
+4. **The document and memory:** document map or full text and pre-read sections (inside an `<<<UNTRUSTED>>>` block, as is every outside tool result), earlier findings, the conversation.
+5. **Tool index:** the tools offered this turn, plus "more tools" by name.
 6. **FOR THIS STEP:** rules triggered by this turn.
 7. **Formats for this step:** the tool-call protocol, the thinking flag, rewrite rules, the suggestion format.
 
-Items 1–4 change rarely, so hosted providers can cache them. Turn-specific text sits next to the question, where the model weighs it most.
+Items 1–4 are the cached prefix: the tool index comes after the document because it changes when the model unlocks a tool with `get_tool_schemas`, and a change before the document would invalidate the cached document text. Turn-specific text sits next to the question, where the model weighs it most.
 
 ## Blocks and triggers
 
