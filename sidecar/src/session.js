@@ -25,6 +25,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const { DATA_DIR } = require('./config')
 
@@ -85,7 +86,7 @@ class Session {
   appendLine(line) {
     let fd = null
     try {
-      fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 })
+      pf.mkdirSync(path.dirname(this.path))
       fd = fs.openSync(this.path, 'a', 0o600)
       fs.writeFileSync(fd, line)
       try { fs.fsyncSync(fd) } catch { /* fsync unsupported on some filesystems */ }
