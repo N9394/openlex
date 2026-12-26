@@ -2121,6 +2121,12 @@ if (fs.existsSync(config.HTTPS_CERT) && fs.existsSync(config.HTTPS_KEY)) {
   console.warn('[sidecar] no localhost cert — serving plain HTTP. Run scripts/gen-cert.sh + trust-cert-*.sh for Office.js.')
 }
 
+// Before serving, tighten client/secret paths an older version may have left
+// group/other-readable (a stale 0644 hub token stays the live auth secret).
+try {
+  const n = require('./private_fs').hardenDataDir(config.DATA_DIR)
+  if (n) console.log(`[modes] tightened ${n} client/secret path(s) under ${config.DATA_DIR}`)
+} catch (err) { console.warn('[modes] could not tighten the data dir:', safeErrMessage(err)) }
 // Bind to loopback only — the add-in and sidecar are on the same machine.
 const server = httpsServer || http.createServer(handle)
 server.listen(config.PORT, '127.0.0.1', () => {
