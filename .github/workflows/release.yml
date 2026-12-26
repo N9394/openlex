@@ -255,8 +255,12 @@ jobs:
             $0 ~ "^## \\[" v "\\]" { on=1; next }
             on && /^## \[/ { exit }
             on { print }
-          ' CHANGELOG.md > notes.md || true
+          ' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "OpenLex $VERSION" > notes.md
+          if [ "$(cat notes.md)" = "OpenLex $VERSION" ] || ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::No release notes extracted from CHANGELOG.md for version $VERSION (section missing, heading drifted, or section empty); refusing to draft a release with placeholder notes." >&2
+            exit 1
+          fi
           cat >> notes.md <<EOF
 
           ---
