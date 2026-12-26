@@ -252,6 +252,10 @@ async function worker(profileName, keep) {
     settings.update({ active: 'local' })
     policy.setRule(null, { mode: 'local-only' })
   } else {
+    // The benchmark talks to a local fake server; the hosted-provider SSRF
+    // guard (item 166-G1) rightly refuses 127.0.0.1, so lift it for this
+    // controlled harness only (never in production code paths).
+    if (typeof settings._setAllowPrivateBaseUrlForTest === 'function') settings._setAllowPrivateBaseUrlForTest(true)
     settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${port}/v1`, model: profile.model, nativeTools: false } })
     settings.update({ active: 'openai' })
     policy.setRule(null, { mode: 'allow-list', providers: ['openai'] })

@@ -58,6 +58,7 @@ test.before(async () => {
 test.after(() => { fake.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 
 const settings = require('../src/providers/settings')
+settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
 const policy = require('../src/policy')
 const llm = require('../src/llm')
 const bedrock = require('../src/providers/bedrock')

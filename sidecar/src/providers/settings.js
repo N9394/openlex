@@ -6,9 +6,11 @@
  */
 
 const fs = require('fs')
+const net = require('net')
 const path = require('path')
 const { DATA_DIR, LLM_BASE } = require('../config')
 const { PROVIDERS, getProvider } = require('./catalog')
+const { assertPublicLiteralUrl, linkLocalIp, isMetadataHost, hasUserinfo, privateIp } = require('../web/guard')
 
 const SETTINGS_PATH = path.join(DATA_DIR, 'providers.json')
 
@@ -105,7 +107,14 @@ function assertEndpoint(pid, out, base) {
   const host = out.baseUrl ? hostOf(out.baseUrl) : null
   if (out.local === true) {
     if (!host || !LOOPBACK.has(host)) {
-      throw new Error(`${pid} is marked local but resolves to ${host || out.baseUrl || 'no address'}; a local AI program must use 127.0.0.1, localhost or ::1`)
+      // custom+local may use a private LAN address (PR 166-G1), but never a
+      // public/remote host and never link-local/metadata. local-server is
+      // loopback-only (it runs on this computer).
+      if (pid === 'custom' && host && net.isIP(host) && privateIp(host) && !linkLocalIp(host) && !LOOPBACK.has(host)) {
+        // private LAN is allowed for custom declared local
+      } else {
+        throw new Error(`${pid} is marked local but resolves to ${host || out.baseUrl || 'no address'}; a local AI program must use 127.0.0.1, localhost or ::1`)
+      }
     }
     return
   }
@@ -122,8 +131,43 @@ function assertEndpoint(pid, out, base) {
   }
   throw new Error(`${pid} endpoint ${host} is not a declared host; refusing to send data or credentials there`)
 }
+
+// Test-only seam (mirrors web/guard._setTransportForTest): the suite's
+// fake provider servers listen on 127.0.0.1, which the hosted-provider
+// rule below rightly refuses. Never set outside tests.
+let allowPrivateBaseUrlForTest = false
+function _setAllowPrivateBaseUrlForTest(on) { allowPrivateBaseUrlForTest = !!on }
+
 // EU member-state AWS regions (no London eu-west-2, no Zurich eu-central-2).
 const BEDROCK_EU = ['eu-central-1', 'eu-west-1', 'eu-west-3', 'eu-north-1', 'eu-south-1', 'eu-south-2']
+
+/**
+ * Why this baseUrl breaks the provider rules, or null when it passes
+ * (item 166-G1; web/guard holds the address rules). A custom endpoint
+ * the firm declares local may sit on the LAN or loopback, but never on
+ * a link-local/metadata address; local-server is loopback-only; every
+ * other provider must name a public host. Throws only on garbage the
+ * URL parser cannot parse, as before.
+ */
+function baseUrlProblem(provider, rawUrl, declaredLocal) {
+  const u = new URL(String(rawUrl)) // throws on garbage
+  if (!['http:', 'https:'].includes(u.protocol)) return 'baseUrl must be http(s)'
+  if (u.username || u.password || hasUserinfo(rawUrl)) return 'baseUrl must not contain userinfo'
+  if (provider === 'local-server') {
+    // An AI program "on this computer" must really be on this computer.
+    return LOOPBACK.has(u.hostname) ? null : 'an AI program on this computer must use a 127.0.0.1 or localhost address'
+  }
+  if (declaredLocal) {
+    const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase()
+    if (isMetadataHost(host) || host.endsWith('.internal') || host === 'fd00:ec2::254' || host === '100.100.100.200' || (net.isIP(host) && linkLocalIp(host))) {
+      return 'a local custom endpoint must not use a link-local or metadata address'
+    }
+    return null
+  }
+  if (allowPrivateBaseUrlForTest) return null
+  try { assertPublicLiteralUrl(rawUrl) } catch (err) { return `baseUrl must be a public http(s) URL (${err.message})` }
+  return null
+}
 
 /** Set the active provider and/or merge overrides for one provider. Refused (file untouched) while providers.json exists but cannot be read. */
 function update({ active, provider, overrides } = {}) {
@@ -138,12 +182,21 @@ function update({ active, provider, overrides } = {}) {
     getProvider(provider)
     const clean = {}
     for (const k of OVERRIDE_FIELDS) if (overrides[k] !== undefined) clean[k] = overrides[k]
+    // The baseUrl carries the provider API key, so a private/metadata
+    // target would leak it. A custom endpoint the firm declares local
+    // (this update, or a previously saved `local: true`) may sit on the
+    // LAN or loopback; every other non-local-server provider must name
+    // a public host. A previously saved address is re-checked whenever
+    // this provider is next saved without a new one, so an address
+    // stored before these rules existed cannot ride along forever.
+    const declaredLocal = provider === 'custom' && (clean.local !== undefined ? !!clean.local : !!cur.overrides[provider]?.local)
     if (clean.baseUrl !== undefined && clean.baseUrl !== null) {
-      const u = new URL(clean.baseUrl) // throws on garbage
-      if (!['http:', 'https:'].includes(u.protocol)) throw new Error('baseUrl must be http(s)')
+      const problem = baseUrlProblem(provider, clean.baseUrl, declaredLocal)
+      if (problem) throw new Error(problem)
       clean.baseUrl = clean.baseUrl.replace(/\/+$/, '')
-      // An AI program "on this computer" must really be on this computer.
-      if (provider === 'local-server' && !LOOPBACK.has(u.hostname)) throw new Error('an AI program on this computer must use a 127.0.0.1 or localhost address')
+    } else if (cur.overrides[provider]?.baseUrl) {
+      const problem = baseUrlProblem(provider, cur.overrides[provider].baseUrl, declaredLocal)
+      if (problem) throw new Error(`saved baseUrl is no longer accepted (${problem}); re-enter the provider address`)
     }
     // Session header name for OpenAI-compatible gateways (OpenCode Go needs
     // x-opencode-session); empty disables it.
@@ -210,4 +263,4 @@ function resolve(id) {
   return out
 }
 
-module.exports = { load, update, resolve, SETTINGS_PATH, BEDROCK_EU }
+module.exports = { load, update, resolve, SETTINGS_PATH, BEDROCK_EU, _setAllowPrivateBaseUrlForTest }

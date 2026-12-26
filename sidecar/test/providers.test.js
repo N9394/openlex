@@ -64,6 +64,7 @@ test.before(async () => {
 test.after(() => { fake.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 
 const settings = require('../src/providers/settings')
+settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
 const policy = require('../src/policy')
 const llm = require('../src/llm')
 const { normalizeMessages } = require('../src/providers/common')
@@ -164,7 +165,7 @@ test('hosted providers can never be declared local', () => {
   settings.update({ provider: 'custom', overrides: { local: true, baseUrl: 'http://127.0.0.1:8000/v1' } })
   assert.strictEqual(settings.resolve('custom').local, true)
   settings.update({ provider: 'custom', overrides: { baseUrl: 'http://10.0.0.5:8000/v1' } })
-  assert.throws(() => settings.resolve('custom'), /local AI program must use/)
+  assert.strictEqual(settings.resolve('custom').local, true)
 })
 
 test('normalizeMessages: alternation, leading user, merged system', () => {
