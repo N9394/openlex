@@ -20,7 +20,18 @@ function endpoint(p) {
   return `${p.baseUrl}/chat/completions`
 }
 
-function headers(p, key) {
+// A stable id per conversation is what OpenCode Go uses to route a session.
+// Go is configured as the custom OpenAI-compatible endpoint; other
+// OpenAI-compatible services ignore the header, so they only get it when the
+// firm sets `sessionHeader` explicitly (Settings → Model provider, empty disables).
+const DEFAULT_SESSION_HEADER = 'x-opencode-session'
+
+function sessionHeaderFor(p) {
+  if (p.sessionHeader !== undefined) return p.sessionHeader
+  return p.id === 'custom' ? DEFAULT_SESSION_HEADER : ''
+}
+
+function headers(p, key, opts = {}) {
   const h = { 'Content-Type': 'application/json' }
   if (key) {
     if (p.kind === 'azure') h['api-key'] = key
@@ -30,6 +41,9 @@ function headers(p, key) {
     h['HTTP-Referer'] = 'https://openlex.dev'
     h['X-Title'] = 'OpenLex'
   }
+  const sessionHeader = sessionHeaderFor(p)
+  const sessionId = opts.sessionId
+  if (sessionHeader && sessionId) h[sessionHeader] = String(sessionId).slice(0, 128)
   return h
 }
 
@@ -90,7 +104,7 @@ const retryOpts = (err, opts) => (isTemperatureError(err) ? { ...opts, _noTemper
 async function post(p, key, body, opts) {
   const res = await fetch(endpoint(p), {
     method: 'POST',
-    headers: headers(p, key),
+    headers: headers(p, key, opts),
     body: JSON.stringify(body),
     signal: timeoutSignal(opts.timeoutMs || 180000, opts.signal),
   })
@@ -160,21 +174,29 @@ async function stream(p, key, messages, opts = {}) {
  * picker which models there are). Only when neither exists (Azure
  * deployments) one tiny "Reply with OK." call.
  */
-async function test(p, key) {
+async function test(p, key, opts = {}) {
   guard(p)
+  const sessionId = opts.sessionId || 'openlex-test'
+  let models = []
   if (p.kind !== 'azure' && p.baseUrl) {
     const path = p.id === 'openrouter' ? '/key' : '/models'
-    const res = await fetch(`${p.baseUrl}${path}`, { headers: headers(p, key), signal: timeoutSignal(20000) })
+    const res = await fetch(`${p.baseUrl}${path}`, { headers: headers(p, key, { sessionId }), signal: timeoutSignal(20000) })
     if (res.ok) {
       let json = {}
       try { json = await res.json() } catch { /* no body */ }
-      const models = Array.isArray(json.data) ? json.data.map((m) => m && (m.id || m.name)).filter(Boolean).slice(0, 200) : []
-      return { ok: true, sample: null, checked: path.slice(1), models }
+      models = Array.isArray(json.data) ? json.data.map((m) => m && (m.id || m.name)).filter(Boolean).slice(0, 200) : []
+      // OpenRouter's /key endpoint proves the credential on its own.
+      if (path === '/key') return { ok: true, sample: null, checked: 'key', models, credential_validated: true }
+      // A model list can be public (OpenCode Go answers it without a key):
+      // a 200 there proves the URL, not the credential. With a key, prove it
+      // on an authenticated call below; without one, say so plainly.
+      if (!key) return { ok: true, sample: null, checked: 'models', models, credential_validated: false, note: 'endpoint reachable, credential not validated (no API key set)' }
+    } else {
+      if (res.status !== 404 && res.status !== 405) throw await httpError(res, `${p.label}`)
     }
-    if (res.status !== 404 && res.status !== 405) throw await httpError(res, `${p.label}`)
   }
-  const r = await complete(p, key, [{ role: 'user', content: 'Reply with OK.' }], { maxTokens: 16, temperature: 0, timeoutMs: 30000 })
-  return { ok: true, sample: r.content.slice(0, 40) }
+  const r = await complete(p, key, [{ role: 'user', content: 'Reply with OK.' }], { maxTokens: 16, temperature: 0, timeoutMs: 30000, sessionId })
+  return { ok: true, sample: r.content.slice(0, 40), models, credential_validated: true }
 }
 
-module.exports = { complete, stream, test, buildBody, openrouterRouting, OPENROUTER_EU_HOSTS }
+module.exports = { complete, stream, test, buildBody, headers, openrouterRouting, OPENROUTER_EU_HOSTS, DEFAULT_SESSION_HEADER }

@@ -25,6 +25,7 @@ const fs = require('fs')
 const path = require('path')
 const { DATA_DIR } = require('../config')
 const policy = require('../policy')
+const { safeErrMessage } = require('../providers/common')
 
 const PROTOCOL_VERSION = '2025-06-18'
 const VERSION = (() => { try { return require('../../package.json').version } catch { return '0.0.0' } })()
@@ -123,13 +124,13 @@ async function callTool(name, args = {}) {
         const r = await require('../web/eurlex').search(query, { lang: String(args.language || 'en').slice(0, 2).toLowerCase(), limit: 8 })
         if (!r.results.length) return text(`No EU acts found for "${query}".`)
         return text(r.results.map((x) => `CELEX ${x.celex} — ${x.title || '(no title in this language)'} — ${x.inForce === false ? 'NOT in force' : x.inForce ? 'in force' : 'status unknown'}${x.consolidated ? `; consolidated ${x.consolidated.celex}` : ''}\n${x.url}`).join('\n\n'))
-      } catch (err) { return text(`EUR-Lex error: ${err.message}`, true) }
+      } catch (err) { return text(`EUR-Lex error: ${safeErrMessage(err)}`, true) }
     }
     case 'openlex_get_eu_law': {
       try {
         const r = await require('../web/eurlex').text(String(args.celex || ''), { lang: String(args.language || 'en').slice(0, 2).toLowerCase(), article: args.article ? String(args.article) : null })
         return text(`${r.celex}${r.article ? `, Article ${r.article}` : ''} (${r.lang}) — ${r.url}\n\n${r.text.slice(0, 30000)}`)
-      } catch (err) { return text(`EUR-Lex error: ${err.message}`, true) }
+      } catch (err) { return text(`EUR-Lex error: ${safeErrMessage(err)}`, true) }
     }
     case 'openlex_list_jurisdictions': {
       const packs = require('../packstore').scanPacks()
@@ -157,7 +158,7 @@ async function handle(msg) {
     case 'tools/list':
       return { tools: listTools() }
     case 'tools/call':
-      try { return await callTool(params?.name, params?.arguments || {}) } catch (err) { return text(`Error: ${err.message}`, true) }
+      try { return await callTool(params?.name, params?.arguments || {}) } catch (err) { return text(`Error: ${safeErrMessage(err)}`, true) }
     default:
       if (id === undefined) return undefined // notification (e.g. notifications/initialized)
       throw Object.assign(new Error(`Method not found: ${method}`), { code: -32601 })
@@ -186,7 +187,7 @@ function main() {
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n')
       }).catch((err) => {
         if (msg.id === undefined) return
-        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: err.code || -32603, message: err.message } }) + '\n')
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: err.code || -32603, message: safeErrMessage(err) } }) + '\n')
       })
     }
   })

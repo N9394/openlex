@@ -23,16 +23,39 @@ const crypto = require('crypto')
 const PACK_INGEST_PATH = require.resolve('../src/pack_ingest')
 const PARQUET_FIXTURE = path.join(__dirname, 'fixtures', 'pack_ingest', 'chunks-string.parquet')
 const PARQUET_MANY_FIXTURE = path.join(__dirname, 'fixtures', 'pack_ingest', 'chunks-many.parquet')
-const QDRANT_URL = 'http://stub-qdrant:16399'
+const QDRANT_URL = 'http://127.0.0.1:16399'
 const COLLECTION = 'legal_chunks_local_test'
 
 let stagedDir = null
 let spawnCalls = 0
 let untarFails = false
 
+function stagedEntries(dir, rel = '') {
+  const out = []
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name
+    if (e.isDirectory()) out.push({ name: r, dir: true, size: 0 }, ...stagedEntries(path.join(dir, e.name), r))
+    else out.push({ name: r, dir: false, size: fs.statSync(path.join(dir, e.name)).size })
+  }
+  return out
+}
+
+// tar is faked, so it must answer every call untar makes: listing (-t/-tv),
+// one member to stdout (-xO) and extraction (-x ... -C).
 function fakeSpawnSync(cmd, args) {
   spawnCalls++
   if (untarFails || cmd !== 'tar') return { status: 1 }
+  const entries = stagedDir ? stagedEntries(stagedDir) : []
+  if (args.includes('-tf') || args.includes('-tvf')) {
+    const verbose = args.includes('-tvf')
+    const text = entries.map((e) => (verbose ? `${e.dir ? 'd' : '-'}rw-r--r-- pod/pod ${e.size} 2026-12-17 00:00 ${e.name}` : e.name)).join('\n')
+    return { status: 0, stdout: Buffer.from(text) }
+  }
+  if (args.includes('-xOf')) {
+    const p = stagedDir && path.join(stagedDir, args[args.indexOf('-xOf') + 2])
+    if (!p || !fs.existsSync(p)) return { status: 2, stderr: Buffer.from('not found') }
+    return { status: 0, stdout: fs.readFileSync(p) }
+  }
   if (args[3] !== '-C') return { status: 1 }
   const dest = args[4]
   fs.mkdirSync(dest, { recursive: true })
@@ -263,6 +286,42 @@ test('ingestPack rejects a checksum-mismatched file', async (t) => {
     /dense\.bin checksum mismatch/
   )
   assert.equal(calls.length, 0)
+})
+
+test('fileAsyncBuffer slices exact ranges from an fd and clamps at EOF', async () => {
+  const mod = loadPackIngest()
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-slice-'))
+  const p = path.join(dir, 'bytes.bin')
+  fs.writeFileSync(p, Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]))
+  const file = mod.fileAsyncBuffer(p)
+  try {
+    assert.equal(file.byteLength, 8)
+    assert.deepEqual(Buffer.from(await file.slice(2, 5)), Buffer.from([2, 3, 4]))
+    assert.deepEqual(Buffer.from(await file.slice(6)), Buffer.from([6, 7]))
+    assert.deepEqual(Buffer.from(await file.slice(6, 99)), Buffer.from([6, 7]))
+    assert.equal((await file.slice(8, 9)).byteLength, 0)
+  } finally {
+    file.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ingestPack rejects a manifest count that disagrees with the parquet before any upsert', async (t) => {
+  const s = stagePack(t, {
+    files: {
+      'dense.bin': Buffer.alloc(128),
+      'sparse.bin': Buffer.from([0, 0, 0, 0]),
+      'chunks.parquet': fs.readFileSync(PARQUET_FIXTURE),
+    },
+    chunkCount: 1,
+  })
+  const mod = loadPackIngest()
+  const calls = stubFetch(t, () => ({ status: 200, body: {} }))
+  await assert.rejects(
+    quiet(() => mod.ingestPack(s.packPath, { workDir: s.workDir })),
+    /parquet rows 4 != manifest count 1/
+  )
+  assert.equal(calls.filter((c) => c.url.includes('/points')).length, 0)
 })
 
 test('ingestPack refuses a pack whose signature does not verify (bad-sig)', async (t) => {

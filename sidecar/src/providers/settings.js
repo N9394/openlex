@@ -7,7 +7,7 @@
 
 const fs = require('fs')
 const path = require('path')
-const { DATA_DIR } = require('../config')
+const { DATA_DIR, LLM_BASE } = require('../config')
 const { PROVIDERS, getProvider } = require('./catalog')
 
 const SETTINGS_PATH = path.join(DATA_DIR, 'providers.json')
@@ -57,13 +57,71 @@ function load() {
 }
 
 function save(next) {
-  fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(next, null, 2), { mode: 0o600 })
+  const dir = path.dirname(SETTINGS_PATH)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  try { fs.chmodSync(dir, 0o700) } catch { /* best-effort: tighten existing dir */ }
+  const tmp = `${SETTINGS_PATH}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 })
+  fs.renameSync(tmp, SETTINGS_PATH)
+  try { fs.chmodSync(SETTINGS_PATH, 0o600) } catch { /* best-effort */ }
   return next
 }
 
-const OVERRIDE_FIELDS = ['baseUrl', 'model', 'ctx', 'local', 'apiVersion', 'nativeTools', 'region', 'project', 'plan', 'euProviders', 'controlUrl']
+const OVERRIDE_FIELDS = ['baseUrl', 'model', 'ctx', 'local', 'apiVersion', 'nativeTools', 'region', 'project', 'plan', 'euProviders', 'controlUrl', 'sessionHeader']
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+function hostOf(raw) {
+  try { return new URL(String(raw)).hostname.toLowerCase() } catch { return null }
+}
+
+// Documented cloud variants that encode the firm's own resource or region.
+const CLOUD_HOST_PATTERNS = {
+  azure: /^[a-z0-9][a-z0-9-]*\.openai\.azure\.com$/,
+  bedrock: /^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/,
+  vertex: /^[a-z0-9-]*aiplatform\.googleapis\.com$/,
+}
+
+function declaredHosts(base) {
+  const hosts = new Set()
+  for (const key of ['baseUrl', 'euBaseUrl']) if (base[key]) hosts.add(hostOf(base[key]))
+  return hosts
+}
+
+/** The region a host itself proves, or null when it proves none. */
+function regionFromHost(pid, host) {
+  if (pid === 'openrouter') return host === 'eu.openrouter.ai' ? 'eu' : null
+  if (pid === 'bedrock') { const m = /^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/.exec(host || ''); return m ? m[1] : null }
+  if (pid === 'vertex') { const m = /^([a-z0-9-]+)-aiplatform\.googleapis\.com$/.exec(host || ''); return m ? m[1] : null }
+  return null
+}
+
+/**
+ * Strict default-deny for the host that will actually receive the request:
+ * a local provider must be loopback, a cloud provider must use a host the
+ * catalog declares (or a documented pattern), and an override must never
+ * keep a static region it cannot prove.
+ */
+function assertEndpoint(pid, out, base) {
+  const host = out.baseUrl ? hostOf(out.baseUrl) : null
+  if (out.local === true) {
+    if (!host || !LOOPBACK.has(host)) {
+      throw new Error(`${pid} is marked local but resolves to ${host || out.baseUrl || 'no address'}; a local AI program must use 127.0.0.1, localhost or ::1`)
+    }
+    return
+  }
+  if (!out.baseUrl) return
+  // A loopback endpoint cannot leave this machine: tests and local proxies may
+  // point any provider at one, and the catalog region stays the intended one.
+  if (host && LOOPBACK.has(host)) return
+  if (pid === 'custom') return // custom without local: a server the firm names itself
+  if (declaredHosts(base).has(host)) return
+  const pattern = CLOUD_HOST_PATTERNS[pid]
+  if (pattern && pattern.test(host)) {
+    out.region = regionFromHost(pid, host)
+    return
+  }
+  throw new Error(`${pid} endpoint ${host} is not a declared host; refusing to send data or credentials there`)
+}
 // EU member-state AWS regions (no London eu-west-2, no Zurich eu-central-2).
 const BEDROCK_EU = ['eu-central-1', 'eu-west-1', 'eu-west-3', 'eu-north-1', 'eu-south-1', 'eu-south-2']
 
@@ -86,6 +144,13 @@ function update({ active, provider, overrides } = {}) {
       clean.baseUrl = clean.baseUrl.replace(/\/+$/, '')
       // An AI program "on this computer" must really be on this computer.
       if (provider === 'local-server' && !LOOPBACK.has(u.hostname)) throw new Error('an AI program on this computer must use a 127.0.0.1 or localhost address')
+    }
+    // Session header name for OpenAI-compatible gateways (OpenCode Go needs
+    // x-opencode-session); empty disables it.
+    if (clean.sessionHeader !== undefined) {
+      if (clean.sessionHeader === null || clean.sessionHeader === '') clean.sessionHeader = ''
+      else if (!/^[A-Za-z0-9-]{1,64}$/.test(String(clean.sessionHeader))) throw new Error('sessionHeader must be a header name (letters, digits, dash) or empty')
+      else clean.sessionHeader = String(clean.sessionHeader)
     }
     // Bedrock: called from an EU member region only, so the "eu." profile
     // stays in EU regions (London or Zurich would add themselves).
@@ -134,10 +199,14 @@ function resolve(id) {
     out.plan = out.plan === 'business' ? 'business' : 'standard'
     if (out.plan === 'business') {
       if (!overrides[pid]?.baseUrl) out.baseUrl = base.euBaseUrl
-      out.region = 'eu'
-    } else out.region = null
+    }
+    // The region is the one the endpoint proves, not the plan's default:
+    // an overridden baseUrl must not stay audited as 'eu'.
+    out.region = hostOf(out.baseUrl) === hostOf(base.euBaseUrl) ? 'eu' : null
     out.euProviders = out.euProviders !== false
   }
+  if (pid === 'local') out.baseUrl = LLM_BASE
+  assertEndpoint(pid, out, base)
   return out
 }
 

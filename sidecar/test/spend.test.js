@@ -43,8 +43,11 @@ test('prices: dated estimates, first match wins, unknown models at a safe high d
   const p = spend.priceFor('anthropic', 'claude-sonnet-5-5')
   assert.deepStrictEqual([p.in, p.out, p.currency, p.known], [2, 10, 'USD', true])
   assert.ok(p.asOf)
-  assert.strictEqual(spend.priceFor('ovhcloud', 'gpt-oss-120b').in, 0.08)
+  assert.strictEqual(spend.priceFor('ovhcloud', 'gpt-oss-120b').in, 0.084)
   assert.strictEqual(spend.priceFor('scaleway', 'gpt-oss-120b').in, 0.15, 'provider-specific entries only for that provider')
+  // Per-model EU entries (Addendum 2) beat the generic family row for their provider only.
+  assert.strictEqual(spend.priceFor('ionos', 'Qwen3.5-397B-A17B').out, 3.734)
+  assert.strictEqual(spend.priceFor('scaleway', 'Qwen3.5-397B-A17B').out, 0.9, 'another provider keeps the generic row')
   const u = spend.priceFor('custom', 'mystery-model')
   assert.strictEqual(u.known, false)
   assert.ok(u.in >= 3)
@@ -54,10 +57,10 @@ test('prices: dated estimates, first match wins, unknown models at a safe high d
 })
 
 test('meter: per model and per matter; reported cost wins; no counts → estimated from text; local is free', () => {
-  // 1M in + 0.1M out on Claude Sonnet 5.5: $2 + $1 = $3 → €2.58 at 0.86
-  close(spend.record({ provider: 'anthropic', model: 'claude-sonnet-5-5', matterId: 'm1', usage: { input_tokens: 1e6, output_tokens: 1e5 } }), 2.58)
+  // 1M in + 0.1M out on Claude Sonnet 5.5: $2 + $1 = $3 → €2.80 at 0.93362
+  close(spend.record({ provider: 'anthropic', model: 'claude-sonnet-5-5', matterId: 'm1', usage: { input_tokens: 1e6, output_tokens: 1e5 } }), 2.80)
   // OpenRouter reports the cost itself (US dollars)
-  close(spend.record({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', matterId: 'm2', usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.5 } }), 0.43)
+  close(spend.record({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', matterId: 'm2', usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.5 } }), 0.47)
   // No usage: 4 characters a token
   spend.record({ provider: 'mistral', model: 'mistral-large-latest', matterId: 'm1', inChars: 4000, outChars: 400 })
   assert.strictEqual(spend.record({ provider: 'local-server', model: 'qwen3:8b', local: true, usage: { prompt_tokens: 1e9 } }), 0)
@@ -67,7 +70,7 @@ test('meter: per model and per matter; reported cost wins; no counts → estimat
   const mis = st.byModel.find((x) => x.provider === 'mistral')
   assert.deepStrictEqual([mis.inTokens, mis.outTokens, mis.estimatedTokens], [1000, 100, true])
   assert.strictEqual(st.byModel.find((x) => x.provider === 'openrouter').reported, true)
-  close(st.byMatter.find((x) => x.matterId === 'm1').cost, 2.58 + mis.cost)
+  close(st.byMatter.find((x) => x.matterId === 'm1').cost, 2.80 + mis.cost)
   assert.strictEqual(st.cap, null)
   assert.strictEqual(st.level, 'ok')
   assert.match(st.estimates.note, /ESTIMATES/)

@@ -15,6 +15,40 @@ const activeCtx = () => effectiveAgent().CTX_BUDGET_TOKENS
 
 const url = new URL(LLM_BASE)
 
+// Silence is the worst failure: a request that never starts answering (model
+// wedged, server half-up) or stops mid-stream must become a typed error, not
+// an endless spinner. Tests shrink these with the env vars.
+const envMs = (name, fallback) => {
+  const n = Number(process.env[`OPENLEX_${name}`] || process.env[`LEXVAULT_${name}`])
+  return Number.isFinite(n) && n > 0 ? n : fallback
+}
+const FIRST_TOKEN_TIMEOUT_MS = envMs('FIRST_TOKEN_TIMEOUT_MS', 120000)
+const STREAM_IDLE_TIMEOUT_MS = envMs('STREAM_IDLE_TIMEOUT_MS', 120000)
+
+/**
+ * Arm a typed inactivity timeout on a streaming request: before the first
+ * byte it is a first-token timeout, afterwards a stream-idle timeout.
+ * `state.sawData` is updated by the reader loop.
+ */
+function armStreamTimeout(req, state) {
+  const arm = (ms) => {
+    req.setTimeout(ms, () => {
+      const idle = state.sawData ? STREAM_IDLE_TIMEOUT_MS : FIRST_TOKEN_TIMEOUT_MS
+      const code = state.sawData ? 'STREAM_IDLE_TIMEOUT' : 'FIRST_TOKEN_TIMEOUT'
+      const message = state.sawData
+        ? `the model stopped answering for ${Math.round(idle / 1000)}s`
+        : `the model did not start answering within ${Math.round(idle / 1000)}s`
+      req.destroy(Object.assign(new Error(message), { code }))
+    })
+  }
+  arm(FIRST_TOKEN_TIMEOUT_MS)
+  return () => {
+    if (state.sawData) return
+    state.sawData = true
+    arm(STREAM_IDLE_TIMEOUT_MS)
+  }
+}
+
 function request(method, pathname, body, timeoutMs = 120000, opts = {}) {
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : null
@@ -43,7 +77,7 @@ function request(method, pathname, body, timeoutMs = 120000, opts = {}) {
         })
       }
     )
-    req.on('timeout', () => req.destroy(new Error('llama.cpp timeout')))
+    req.on('timeout', () => req.destroy(Object.assign(new Error(`llama.cpp ${pathname} did not answer within ${timeoutMs}ms`), { code: 'LLM_TIMEOUT' })))
     req.on('error', reject)
     if (opts.signal) opts.signal.addEventListener('abort', () => req.destroy(new Error('aborted')), { once: true })
     if (payload) req.write(payload)
@@ -221,6 +255,7 @@ async function chatWithReasoning(messages, opts = {}) {
   await detectSurface()
   const payload = JSON.stringify(body)
 
+  let markFirstData = null
   const stream = await new Promise((resolve, reject) => {
     const req = http.request(
       { host: url.hostname, port: url.port, method: 'POST', path: chatPath,
@@ -236,6 +271,7 @@ async function chatWithReasoning(messages, opts = {}) {
       }
     )
     req.on('error', reject)
+    markFirstData = armStreamTimeout(req, { sawData: false })
     if (opts.signal) opts.signal.addEventListener('abort', () => req.destroy(new Error('aborted')), { once: true })
     req.write(payload)
     req.end()
@@ -248,6 +284,7 @@ async function chatWithReasoning(messages, opts = {}) {
   let buffer = ''
 
   for await (const chunk of stream) {
+    markFirstData?.()
     buffer += chunk.toString('utf8')
     let idx
     while ((idx = buffer.indexOf('\n')) >= 0) {
@@ -286,6 +323,11 @@ async function chatWithReasoning(messages, opts = {}) {
       }
     }
   }
+  // A reply with nothing in it is a silent no-response downstream (the agent
+  // would fail on a JSON parse of ""): make it a typed, retryable error.
+  if (!String(content).trim() && !String(reasoning).trim()) {
+    throw Object.assign(new Error('the model returned no content'), { code: 'EMPTY_REPLY' })
+  }
   // Fallback: if control never fired (old server without the endpoint),
   // the budget only caps via max_tokens — the caller sees what it gets.
   return { content, reasoning }
@@ -310,6 +352,7 @@ async function* chatStream(messages, opts = {}) {
   }
   await detectSurface()
   const payload = JSON.stringify(body)
+  let markFirstData = null
   const stream = await new Promise((resolve, reject) => {
     const req = http.request(
       { host: url.hostname, port: url.port, method: 'POST', path: chatPath,
@@ -325,12 +368,14 @@ async function* chatStream(messages, opts = {}) {
       }
     )
     req.on('error', reject)
+    markFirstData = armStreamTimeout(req, { sawData: false })
     if (opts.signal) opts.signal.addEventListener('abort', () => req.destroy(new Error('aborted')), { once: true })
     req.write(payload)
     req.end()
   })
   let buffer = ''
   for await (const chunk of stream) {
+    markFirstData?.()
     buffer += chunk.toString('utf8')
     let idx
     while ((idx = buffer.indexOf('\n')) >= 0) {

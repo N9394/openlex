@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import { BookOpen, CalendarClock, Check, ChevronDown, ChevronRight, Cpu, Download, KeyRound, LifeBuoy } from 'lucide-react'
 import { engine } from '../lib/commands'
 import { friendly } from '../lib/turn'
+import { healthDetail, healthFromStatus, type ModelHealth } from '../lib/modelHealth'
 import { CLOUD_KEY_GUIDE_URL, SETUP_CALL_URL, openLink } from '../lib/links'
 import { CloudNotice, Detect, PickerProvider, ProviderSetup, useLang } from '../components/ModelPicker'
 
@@ -105,12 +106,36 @@ export default function Setup() {
 function LocalWay({ onDone }: { onDone: (text: string) => void }) {
   const { t } = useTranslation()
   const [det, setDet] = useState<Detect | null | undefined>(undefined)
+  const lang = useLang()
+  const [health, setHealth] = useState<ModelHealth | null>(null)
   const [pull, setPull] = useState<{ name: string; percent: number | null; id: string } | null>(null)
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null)
-  const check = useCallback(() => {
+  const check = useCallback(async () => {
     setDet(undefined)
-    engine()?.call('GET', '/api/local/detect').then(setDet).catch(() => setDet(null))
+    const [d, st] = await Promise.all([
+      engine()?.call('GET', '/api/local/detect').then((r) => { setDet(r); return r }).catch(() => { setDet(null); return null }),
+      engine()?.call('GET', '/api/status').catch(() => null),
+    ])
+    setHealth(healthFromStatus(st))
+    return d
   }, [])
+  const [checking, setChecking] = useState(false)
+  const recheck = async () => {
+    setChecking(true)
+    setMsg(null)
+    const d = await check()
+    const result = !d
+      ? t('modelPicker.nothingFound', 'no local AI program found on this computer')
+      : d.port11434Owner === 'openlex' || d.ollama.owner === 'openlex'
+        ? t('modelPicker.portOwnedByOpenLex', 'Port 11434 on this computer is held by OpenLex itself — its own local AI service, not Ollama. The model is already here; nothing needs to be downloaded.')
+        : d.ollama.running
+          ? t('modelPicker.ollamaRunning', 'Ollama is running on this computer.')
+          : d.ollama.installed
+            ? t('modelPicker.ollamaStopped', 'Ollama is installed but not running. Open the Ollama app, then click "Check again".')
+            : t('modelPicker.nothingFound', 'no local AI program found on this computer')
+    setMsg({ text: t('modelPicker.checkedNow', 'Checked just now: {{result}}', { result }) })
+    setChecking(false)
+  }
   useEffect(() => { check() }, [check])
 
   const use = async (name: string, title: string) => {
@@ -142,11 +167,29 @@ function LocalWay({ onDone }: { onDone: (text: string) => void }) {
   if (det === undefined) return <div className="card !p-5 text-antique">{t('setup.checking', 'Looking at this computer…')}</div>
   if (det === null) return <div className="card !p-5 space-y-3"><Recommended onDone={onDone} />{<p className="text-red-400">{t('setup.noDetect', 'OpenLex could not look at this computer. Try again in a moment.')}</p>}</div>
   const rec = det.recommended
+  // Label and switch target must be the SAME model: the GGUF row the
+  // supervisor actually runs, else the supervisor's own named model.
+  const openlexGguf = det.openlexModel ? det.gguf?.find((g) => g.name.replace(/\.gguf$/i, '') === det.openlexModel!.name) : undefined
+  const openlexTarget = openlexGguf
+    ? { name: openlexGguf.name, title: openlexGguf.title }
+    : det.openlexModel
+      ? { name: det.openlexModel.name, title: det.openlexModel.name }
+      : det.gguf?.[0]
+        ? { name: det.gguf[0].name, title: det.gguf[0].title }
+        : null
   return (
     <div className="card !p-5 space-y-3" data-testid="setup-local-panel">
       <Recommended onDone={onDone} />
       <p className="text-parchment">{t('modelPicker.memory', 'This computer has {{gb}} GB of memory. Suggested: {{name}} ({{size}} GB download).', { gb: det.ramGb, name: rec.title, size: rec.sizeGb })}</p>
-      {det.ollama.running ? (
+      {rec.why && <p className="text-antique text-xs">{rec.why[lang] || rec.why.en}</p>}
+      {rec.licence && rec.licence !== 'Apache-2.0' && <p className="text-antique text-xs">{t('modelPicker.licenceCheck', 'Licence: {{licence}} — please check the terms before downloading.', { licence: rec.licence })}</p>}
+      {det.ollama.owner === 'openlex' || det.port11434Owner === 'openlex' ? (
+        <div className="space-y-2">
+          <p className="text-forest">✓ {t('modelPicker.portOwnedByOpenLex', 'Port 11434 on this computer is held by OpenLex itself — its own local AI service, not Ollama. The model is already here; nothing needs to be downloaded.')}</p>
+          {health && <p role="status" className="text-[11px] text-antique">{healthDetail(health, lang)}</p>}
+          {(det.openlexModel || det.gguf?.[0]) && openlexTarget && <button type="button" className="btn-primary !px-5 !py-2 inline-flex items-center gap-2" onClick={() => use(openlexTarget.name, openlexTarget.title)} data-testid="setup-use-installed"><Check size={16} /> {t('setup.useRec', 'Use {{name}}', { name: openlexTarget.title })}</button>}
+        </div>
+      ) : det.ollama.running ? (
         pull ? (
           <div className="space-y-1" aria-live="polite">
             <div className="text-parchment text-sm">{t('modelPicker.downloading', 'Downloading {{name}}…', { name: pull.name })} {pull.percent != null ? `${pull.percent} %` : ''}</div>
@@ -155,6 +198,8 @@ function LocalWay({ onDone }: { onDone: (text: string) => void }) {
           </div>
         ) : rec.installed ? (
           <button type="button" className="btn-primary !px-5 !py-2 inline-flex items-center gap-2" onClick={() => use(rec.name, rec.title)}><Check size={16} /> {t('setup.useRec', 'Use {{name}}', { name: rec.title })}</button>
+        ) : det.gguf?.[0] ? (
+          <button type="button" className="btn-primary !px-5 !py-2 inline-flex items-center gap-2" onClick={() => use(det.gguf![0].name, det.gguf![0].title)} data-testid="setup-use-installed"><Check size={16} /> {t('setup.useRec', 'Use {{name}}', { name: det.gguf![0].title })}</button>
         ) : (
           <button type="button" className="btn-primary !px-5 !py-2 inline-flex items-center gap-2" onClick={() => download(rec.name)} data-testid="setup-download"><Download size={16} /> {t('setup.downloadRec', 'Download and use {{name}}', { name: rec.title })}</button>
         )
@@ -170,7 +215,7 @@ function LocalWay({ onDone }: { onDone: (text: string) => void }) {
           </ol>
         </div>
       )}
-      <button type="button" className="text-sm text-antique underline hover:text-cream px-1 py-1" onClick={check}>{t('modelPicker.checkAgain', 'Check again')}</button>
+      <button type="button" disabled={checking} aria-live="polite" className="text-sm text-antique underline hover:text-cream px-1 py-1 disabled:opacity-50" onClick={recheck}>{checking ? t('modelPicker.checking', 'Checking…') : t('modelPicker.checkAgain', 'Check again')}</button>
       {msg && <p className={`text-sm ${msg.bad ? 'text-red-400' : 'text-forest'}`}>{msg.text}</p>}
     </div>
   )

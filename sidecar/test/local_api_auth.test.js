@@ -151,15 +151,27 @@ test('a foreign Origin is refused before the token gate', async () => {
   assert.strictEqual(r.status, 403)
 })
 
-test('the pane EventSource stream (GET, Sec-Fetch-Site but no Origin) is not token-gated', async () => {
-  // Chromium sends no Origin header on same-origin EventSource GETs; the
-  // pane's hub/events stream must still connect (UI audit regression).
-  const ac = new AbortController()
-  const res = await fetch(`${base}/api/hub/events`, { headers: { 'Sec-Fetch-Site': 'same-origin' }, signal: ac.signal })
-  assert.strictEqual(res.status, 200)
-  ac.abort()
+test('hub GET /api/hub/events requires bearer or trusted pane Origin (owner 3A: no Sec-Fetch-Site bypass)', async () => {
+  // Owner decision 3A: the former GET-only Sec-Fetch-Site same-origin bypass
+  // is removed. Spoofed Sec-Fetch-Site without Origin and without bearer must
+  // NOT reach hub routes (including the EventSource stream).
+  const deniedSpoof = await fetch(`${base}/api/hub/events`, {
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+    signal: AbortSignal.timeout(5000),
+  })
+  assert.strictEqual(deniedSpoof.status, 401, 'spoofed same-origin without bearer must be refused')
+
   const denied = await fetch(`${base}/api/hub/events`, { signal: AbortSignal.timeout(5000) })
   assert.strictEqual(denied.status, 401, 'no pane metadata and no token stays refused')
+
+  // A real pane (trusted Origin + same-origin) is still allowed.
+  const ac = new AbortController()
+  const pane = await fetch(`${base}/api/hub/events`, {
+    headers: { Origin: base, 'Sec-Fetch-Site': 'same-origin' },
+    signal: ac.signal,
+  })
+  assert.strictEqual(pane.status, 200)
+  ac.abort()
 })
 
 test('reads (GET) stay open to local programs', async () => {
@@ -167,10 +179,10 @@ test('reads (GET) stay open to local programs', async () => {
   assert.strictEqual(res.status, 200)
 })
 
-// GET read-back helper for the settings oracles below (unauthenticated by
-// design; named getJson so this file section stands alone at EOF).
-async function getJson(p) {
-  const res = await fetch(`${base}${p}`)
+// GET read-back helper for the settings oracles below. Pass headers when the
+// endpoint is auth-gated (e.g. /api/providers* after PR 389).
+async function getJson(p, headers = {}) {
+  const res = await fetch(`${base}${p}`, { headers })
   return { status: res.status, json: await res.json().catch(() => null) }
 }
 
@@ -180,14 +192,17 @@ test('changing the active provider needs the token', async () => {
   const seeded = await post('/api/providers', { active: 'local-server' }, auth)
   assert.strictEqual(seeded.status, 200, JSON.stringify(seeded.json))
   assert.strictEqual(seeded.json.active, 'local-server')
-  const before = await getJson('/api/providers')
+  // GET /api/providers is also auth-gated (P0: exposes config/hasKey).
+  const beforeDenied = await getJson('/api/providers')
+  assert.strictEqual(beforeDenied.status, 401, JSON.stringify(beforeDenied.json))
+  const before = await getJson('/api/providers', auth)
   assert.strictEqual(before.status, 200, JSON.stringify(before.json))
   assert.strictEqual(before.json.active, 'local-server')
   for (const headers of [{}, wrong]) {
     const refused = await post('/api/providers', { active: 'local' }, headers)
     assert.strictEqual(refused.status, 401, JSON.stringify(refused.json))
   }
-  const after = await getJson('/api/providers')
+  const after = await getJson('/api/providers', auth)
   assert.strictEqual(after.status, 200)
   assert.strictEqual(after.json.active, 'local-server', 'active provider unchanged after refused attempts')
 })

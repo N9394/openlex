@@ -113,6 +113,26 @@ test('suggestion: keywords without a decider; the decider (System One choice) wh
   decide.saveConfig(null)
 })
 
+test('suggestion: remote decider never receives the typed query (PR314 residual b)', async () => {
+  const decide = require('../src/decide')
+  // Remote decider configured (no matter context to redact against). The typed query
+  // may contain client names, so it must never reach the remote endpoint.
+  decide.saveConfig({ url: 'https://decider.remote.example/v1/decide', model: 'm' })
+  const calls = []
+  const orig = decide.systemOne
+  decide.systemOne = async (args) => { calls.push(args); return { answers: { skill: { type: 'choice', choice: 'nda-review', probabilities: { 'nda-review': 0.9, none: 0.1 }, confidence: 0.9 } } } }
+  try {
+    const hit = await skills.suggest('Please review this NDA for Acme GmbH and John Doe')
+    assert.strictEqual(calls.length, 0, 'remote decider must not receive the typed query')
+    // Falls back to local keywords instead (no suggestion lost when keywords match).
+    assert.strictEqual(hit?.name, 'nda-review')
+    assert.strictEqual(hit?.via, 'keywords')
+  } finally {
+    decide.systemOne = orig
+    decide.saveConfig(null)
+  }
+})
+
 test('agent with a skill: instructions in the system prompt, tools outside the allow-list are refused', async () => {
   const { runAction } = require('../src/agent')
   const { Document } = require('../src/doc')

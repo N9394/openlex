@@ -218,7 +218,11 @@ const engine = http.createServer((req, res) => {
 let ink, React, App, paths, h, explain
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const flat = (f) => String(f).replace(/\s+/g, ' ')
-async function waitFor(r, text, ms = 3000) {
+// A loaded CI runner (macOS, Node 20) can take seconds to paint the next
+// frame; 3 s is enough locally but not there (main CI run 50038294958 timed
+// out after 3.7 s). The assertions themselves are unchanged.
+const WAIT_MS = Number(process.env.OPENLEX_TUI_WAIT_MS || (process.env.CI ? 10000 : 3000))
+async function waitFor(r, text, ms = WAIT_MS) {
   const until = Date.now() + ms
   while (Date.now() < until) {
     const f = r.lastFrame() || ''
@@ -229,7 +233,20 @@ async function waitFor(r, text, ms = 3000) {
   throw new Error(`timed out waiting for ${text}; last frame:\n${r.lastFrame()}`)
 }
 const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', esc: '\u001B', tab: '\t' }
-async function press(r, ...keys) { for (const k of keys) { r.stdin.write(KEY[k] ?? k); await sleep(k === 'esc' ? 80 : 30) } }
+// Each key waits for the render it caused (bounded): under load a text write
+// and the following Enter used to reach the app in one batch, before the field
+// the text goes into was mounted, and the text was lost. See the settle note.
+async function settle(r, ms = 400) {
+  let last = r.lastFrame()
+  let changed = false
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    await sleep(10)
+    const f = r.lastFrame()
+    if (f !== last) { changed = true; last = f } else if (changed) return
+  }
+}
+async function press(r, ...keys) { for (const k of keys) { r.stdin.write(KEY[k] ?? k); await settle(r, k === 'esc' ? 80 : 400) } }
 const posted = (p) => seen.filter((x) => x.method === 'POST' && x.path === p)
 /** OPENLEX_TUI_CAPTURE=1 prints the screens (for docs and reviews). */
 const capture = (name, frame) => { if (process.env.OPENLEX_TUI_CAPTURE === '1') console.log(`\n--- ${name} ---\n${frame}\n`) }
@@ -473,7 +490,7 @@ test('add documents: a dragged-in (quoted) file is copied into the matter folder
   await press(r, `${q}${file}${q} `, 'enter')
   const f = await waitFor(r, 'copied into the matter folder')
   assert.match(f, /Lease 2024\.docx/)
-  const dest = path.join(DATA, 'workspace', 'Alpine_share_deal', 'documents')
+  const dest = path.join(DATA, 'workspace', require('../src/matterkey').matterKey('m_1'), 'documents')
   assert.strictEqual(fs.readFileSync(path.join(dest, 'Lease 2024.docx'), 'utf8'), 'lease')
   assert.deepStrictEqual(posted('/api/library/folders').at(-1).body, { path: dest, matterId: 'm_1' })
   fs.rmSync(src, { recursive: true, force: true })
@@ -1107,9 +1124,11 @@ test('recent activity: when, what was asked, what was looked at, where data went
   await press(r, '/activity', 'enter')
   let f = await waitFor(r, 'Looked at:')
   capture('recent activity', f)
-  assert.match(f, /▸ ?✓ Today 14:02 · Question: “Can the seller limit liability to the purchase/)
+  assert.match(f, /▸ ?✓ Today 14:02 · Question\b/)
+  assert.ok(!f.includes('limit liability to the purchase'))
   assert.match(f, /! Today 13:02 · Checklist review/)
-  assert.match(f, /✗ Yesterday 14:02 · Question: “Translate the term sheet”/)
+  assert.match(f, /✗ Yesterday 14:02 · Question\b/)
+  assert.ok(!f.includes('Translate the term sheet'))
   assert.match(f, /Took 34 s/)
   assert.match(flat(f), /Looked at: Reading clause 4 \(Liability\); Searching Austrian law: “Haftungsbeschränkung”/)
   assert.match(f, /Law used: ABGB § 1295, ABGB § 879/)
@@ -1166,7 +1185,7 @@ test('files dropped into the question: chips, Backspace removes, sent with the q
   assert.deepStrictEqual(chat.files, ['SPA draft 3.txt'])
   assert.match(chat.docId, /^tui:m_1:.*SPA draft 3\.txt$/)
   assert.match(flat(f), /SPA draft 3\.txt — copied into the matter folder \(your original is unchanged\)/)
-  const dest = path.join(DATA, 'workspace', 'Alpine_share_deal', 'documents', 'SPA draft 3.txt')
+  const dest = path.join(DATA, 'workspace', require('../src/matterkey').matterKey('m_1'), 'documents', 'SPA draft 3.txt')
   assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'The seller warrants the shares are free of encumbrances.')
   state.finishChat([{ type: 'text', text: 'Yes: the warranty covers all shares.' }])
   // A path typed by hand and sent alone is attached too, not asked.
@@ -1806,7 +1825,7 @@ const RECORD = () => {
   return [
     { id: 'r1', type: 'request', kind: 'question', at: t.toISOString(), title: 'Question: “Can the seller limit liability?”', window: 'Word', left: true, outcome: 'done', calls: 3,
       lines: ['Asked in: Word', 'Matter: Alpine share deal', 'AI: Claude (Anthropic, EU) — sent outside this computer, names and numbers hidden (pseudonymised) · 3 calls', 'Looked up online: RIS (Austria\'s federal law database) — only search words or a web address were sent', 'Permission to save a file: denied — decided by you', 'Result: Answered, 1 proposed change', 'Took 34 s'] },
-    { id: 'r2', type: 'request', kind: 'review', at: new Date(t.getTime() - 3600000).toISOString(), title: 'Checklist review: “spa”', window: 'Terminal app', left: false, outcome: 'done', calls: 24,
+    { id: 'r2', type: 'request', kind: 'review', at: new Date(t.getTime() - 3600000).toISOString(), title: 'Checklist review', window: 'Terminal app', left: false, outcome: 'done', calls: 24,
       lines: ['Asked in: Terminal app', 'AI: on this computer · 24 calls', 'Result: Done, saved review.docx', 'Took 6 min'] },
   ]
 }
@@ -1822,8 +1841,8 @@ test('AI record (/record): summary line, entries with marks and details, only-se
   capture('AI record', f)
   assert.match(f, /OpenLex › AI record/)
   assert.match(flat(f), /2 requests · 1 sent to Claude \(Anthropic, EU\), names and numbers hidden · 1 online lookup · 1 permission denied · record intact ✓/)
-  assert.match(f, /▸ ! \d+ \w+ \d{4} 14:02 · Question: “Can the seller limit liability\?” \(Word\)/)
-  assert.match(f, /✓ \d+ \w+ \d{4} 13:02 · Checklist review: “spa” \(Terminal app\)/)
+  assert.match(f, /▸ ! \d+ \w+ \d{4} 14:02 · Question \(Word\)/)
+  assert.match(f, /✓ \d+ \w+ \d{4} 13:02 · Checklist review \(Terminal app\)/)
   assert.match(f, /! AI: Claude \(Anthropic, EU\) — sent outside this computer, names and numbers\s+hidden \(pseudonymised\)/, 'the meaning is in a mark and words, not only colour')
   assert.match(f, /Permission to save a file: denied — decided by you/)
   assert.match(f, /l only sent outside · p PDF · c CSV · v check · Esc back/)
@@ -1863,7 +1882,8 @@ test('AI record in plain ASCII, and the CLI: openlex record [--left] [--verify] 
     const text = cli.recordText({ matter: { id: 'm_1', title: 'Alpine share deal' }, total: 2, entries: RECORD(), summary: { text: '2 requests · 1 sent to Claude (Anthropic, EU), names and numbers hidden' }, verify: { ok: true } })
     assert.ok(/^[\x20-\x7E\n]*$/.test(text), `ASCII only:\n${text}`)
     assert.match(text, /record intact \+/)
-    assert.match(text, /^! \d+ \w+ \d{4} 14:02 \| Question: "Can the seller limit liability\?" \(Word\)$/m)
+    assert.match(text, /^! \d+ \w+ \d{4} 14:02 \| Question \(Word\)$/m)
+    assert.ok(!text.includes('limit liability'))
   } finally { theme.configure({}, { tty: false }) }
   const run = (...a) => new Promise((ok) => execFile(process.execPath, [path.join(__dirname, '..', 'bin', 'openlex.js'), ...a], { env: { ...process.env, OPENLEX_DATA_DIR: DATA } }, (err, out, errOut) => ok({ out, err: errOut, code: err?.code || 0 })))
   state.record = RECORD()

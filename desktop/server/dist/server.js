@@ -24,6 +24,7 @@ const modelWarmup_1 = require("./services/modelWarmup");
 const llmCache_1 = require("./services/llmCache");
 const llmAdapter_1 = require("./services/llmAdapter");
 const errorHandler_1 = require("./middleware/errorHandler");
+const authMiddleware_1 = require("./middleware/auth");
 dotenv_1.default.config();
 const app = (0, express_1.default)();
 const PORT = process.env.PORT || 8000;
@@ -58,7 +59,7 @@ else {
         skip: (req, res) => res.statusCode < 400
     }));
 }
-app.use('/uploads', express_1.default.static(path_1.default.join(__dirname, '../uploads')));
+app.use('/uploads', authMiddleware_1.authenticateToken, express_1.default.static(path_1.default.join(__dirname, '../uploads')));
 app.get('/health', async (req, res) => {
     const [modelHealth, llmHealth] = await Promise.all([
         (0, modelWarmup_1.checkModelHealth)(),
@@ -96,7 +97,6 @@ app.use('/api/audit', auditDashboard_1.default);
 app.use((req, res) => {
     res.status(404).json({
         error: 'Not Found',
-        message: `Cannot ${req.method} ${req.path}`,
     });
 });
 app.use(errorHandler_1.errorHandler);

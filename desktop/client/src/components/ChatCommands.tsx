@@ -19,8 +19,9 @@ import EmptyState from './EmptyState'
 import { ModelPicker, PickerProvider } from './ModelPicker'
 import AgentEditor from './AgentEditor'
 import { useWordLink } from '../lib/hub'
-import { ChatCommand, PROVIDER_WORDS, agentDescription, agentTitle, didYouMean, engine, filterCommands, loadCommands, matterFolderName, menuQuery, parseCommand } from '../lib/commands'
+import { ChatCommand, PROVIDER_WORDS, agentDescription, agentTitle, effectiveCommands, engine, filterCommands, loadCommands, matterFolderName, menuQuery, resolveIntercept } from '../lib/commands'
 import { Basis, friendly, patternWords, sourcesNote } from '../lib/turn'
+import { download } from '../lib/attach'
 import LawSources from './LawSources'
 import DataRule from './DataRule'
 import { MatterList, useMatters } from './MatterPicker'
@@ -100,8 +101,11 @@ export function useChatCommands(opts: {
   }, [])
   useEffect(() => () => clearTimeout(noticeTimer.current), [])
 
-  const query = commands.length && input !== dismissed ? menuQuery(input) : null
-  const shown = useMemo(() => (query === null ? [] : filterCommands(commands, query)), [commands, query])
+  // The fallback list until the engine's arrives: the "/" menu and typed
+  // commands work from the first keystroke, never gated on the load (F-02).
+  const allCommands = useMemo(() => effectiveCommands(commands, lang), [commands, lang])
+  const query = input !== dismissed ? menuQuery(input) : null
+  const shown = useMemo(() => (query === null ? [] : filterCommands(allCommands, query)), [allCommands, query])
   const menuOpen = query !== null && shown.length > 0
   useEffect(() => { setPick(0) }, [query])
 
@@ -121,9 +125,9 @@ export function useChatCommands(opts: {
       }
       const r = await e.call('POST', '/api/folder/save', { ...req, ...(decision ? { decision } : {}) })
       if (r?.ask) return setDialog({ kind: 'save', summary: r.ask.summary || r.ask.title, body: req })
-      if (r?.error) return say(r.error, 'bad')
+      if (r?.error) return say(friendly(r.error), 'bad')
       say(t('commands.saved', 'Saved the answer as {{file}}.', { file: r.short || r.saved }))
-    } catch (err) { say((err as Error).message, 'bad') }
+    } catch (err) { say(friendly(err), 'bad') }
   }, [lastAnswer, say, t])
 
   /** /save: the last answer is kept with the matter (Saved; the old Vault). */
@@ -136,7 +140,7 @@ export function useChatCommands(opts: {
       const m = await activeMatter()
       await e.call('POST', '/api/saved', { matterId: m?.id || null, kind: 'answer', title: arg, content: text })
       say(t('commands.keptAnswer', 'Saved with {{where}}. Find it under Saved (or type /saved).', { where: m ? m.title : t('commands.noMatterSaved', 'your quick questions') }))
-    } catch (err) { say((err as Error).message, 'bad') }
+    } catch (err) { say(friendly(err), 'bad') }
   }, [lastAnswer, say, t])
 
   const run = useCallback(async (name: string, arg = '') => {
@@ -169,7 +173,7 @@ export function useChatCommands(opts: {
           await e.call('POST', '/api/providers', { active: id })
           window.dispatchEvent(new CustomEvent('openlex:setup-changed'))
           return say(t('commands.nowUsing', 'Now using {{name}}. This applies from your next question.', { name: p.local ? t('commands.thisComputer', 'the AI on this computer') : p.label }))
-        } catch (err) { return say((err as Error).message, 'bad') }
+        } catch (err) { return say(friendly(err), 'bad') }
       }
       case 'data': return setDialog({ kind: 'data' })
       case 'matter': {
@@ -212,7 +216,7 @@ export function useChatCommands(opts: {
             return say(st.enabled ? t('commands.judgeIsOn', 'Answers are checked with a second pass{{lock}}. /judge off switches it off.', { lock: st.locked ? t('commands.judgeFirm', ' (set by your firm)') : '' }) : t('commands.judgeIsOff', 'Answers are not double-checked. /judge on switches the second pass on (recommended).'), st.enabled ? 'ok' : 'warn')
           }
           const st = await e.call('POST', '/api/config/judge', { enabled: on })
-          if (st?.error) return say(st.error, 'warn')
+          if (st?.error) return say(friendly(st.error), 'warn')
           return say(on ? t('commands.judgeOn', 'Answers are checked with a second pass from now on.') : t('commands.judgeOff', 'Second pass off: answers are no longer double-checked. /judge on brings it back.'), on ? 'ok' : 'warn')
         } catch (err) { return say(friendly(err), 'bad') }
       }
@@ -222,7 +226,7 @@ export function useChatCommands(opts: {
         const text = lastAnswer()
         if (!text) return say(t('commands.noAnswer', 'There is no answer yet.'), 'warn')
         if (!word.connected) return say(t('commands.noWord', 'Word is not open with the OpenLex pane. Open it, then try again.'), 'warn')
-        try { await word.sendToWord(text, { source: 'Research' }); return say(t('commands.sentToWord', 'Sent the last answer to Word.')) } catch (err) { return say((err as Error).message, 'bad') }
+        try { await word.sendToWord(text, { source: 'Research' }); return say(t('commands.sentToWord', 'Sent the last answer to Word.')) } catch (err) { return say(friendly(err), 'bad') }
       }
       case 'activity': return setDialog({ kind: 'activity' })
       case 'record': return setDialog({ kind: 'record', all: /^all\b/i.test(arg) })
@@ -260,24 +264,24 @@ export function useChatCommands(opts: {
     }
   }, [keep, lastAnswer, lastBasis, navigate, newConversation, running, say, setInput, setQuickAgent, t, word])
 
-  /** In handleSubmit: true when the text was a command (then it is not sent as a question). */
+  /** In handleSubmit: true when the text was a command (then it is not sent as a question).
+   *  A bare "/" opens the menu; an unknown /word is corrected here — neither ever reaches the chat. */
   const intercept = useCallback((text: string) => {
-    const c = parseCommand(text)
-    if (!c || !commands.length) return false
-    if (commands.some((x) => x.name === c.name)) { run(c.name, c.arg); return true }
-    const guess = didYouMean(c.name, commands.map((x) => x.name))
-    if (guess) setInput(`/${guess}${c.arg ? ` ${c.arg}` : ''}`)
-    say(guess
-      ? t('commands.didYouMean', 'There is no command /{{name}}. Did you mean /{{guess}}? Press Enter to use it.', { name: c.name, guess })
-      : t('commands.unknown', 'There is no command /{{name}}. Type /help to see the commands.', { name: c.name }), 'warn')
+    const r = resolveIntercept(text, commands, lang)
+    if (r.kind === 'chat') return false
+    if (r.kind === 'menu') { setDismissed(null); setInput('/'); focusInput(); return true }
+    if (r.kind === 'command') { run(r.name, r.arg); return true }
+    if (r.guess) setInput(`/${r.guess}${r.arg ? ` ${r.arg}` : ''}`)
+    say(r.guess
+      ? t('commands.didYouMean', 'There is no command /{{name}}. Did you mean /{{guess}}? Press Enter to use it.', { name: r.name, guess: r.guess })
+      : t('commands.unknown', 'There is no command /{{name}}. Type /help to see the commands.', { name: r.name }), 'warn')
     return true
-  }, [commands, run, say, setInput, t])
+  }, [commands, focusInput, lang, run, say, setInput, t])
 
   const openMenu = useCallback(() => {
-    if (!commands.length) return
     if (!input || menuQuery(input) !== null) { setDismissed(null); setInput('/') } else setDialog({ kind: 'help' })
     focusInput()
-  }, [commands.length, focusInput, input, setInput])
+  }, [focusInput, input, setInput])
 
   // Ctrl+K / ⌘K is the App's one search palette everywhere (it lists the commands too); "/" opens this menu.
 
@@ -289,6 +293,9 @@ export function useChatCommands(opts: {
       setPick((i) => (i + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length)
     } else if (e.key === 'Enter') {
       e.preventDefault()
+      // Enter runs the highlighted command (menu hint: "Enter run"); Tab
+      // prefills for details. Argument-needing commands guard themselves
+      // in Research (draft hint, investigate prefill, analyse picker).
       run(shown[pick].name)
     } else if (e.key === 'Tab') {
       e.preventDefault()
@@ -319,7 +326,7 @@ export function useChatCommands(opts: {
     </div>
   ) : null
 
-  const hint = commands.length && !input ? (
+  const hint = !input ? (
     <div className="mt-1.5 text-[11px] text-antique/60" aria-hidden="true">
       {t('commands.hint', 'Type / for commands · {{key}} · /help', { key: isMac ? '⌘K' : 'Ctrl+K' })}
     </div>
@@ -333,7 +340,7 @@ export function useChatCommands(opts: {
   const overlay = dialog ? (
     <CommandDialog
       dialog={dialog}
-      commands={commands}
+      commands={allCommands}
       onClose={close}
       onRun={(n) => { setDialog(null); run(n); focusInput() }}
       onSaveOnce={(body) => { setDialog(null); save('', 'once', body) }}
@@ -470,16 +477,25 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
   useEffect(() => {
     (async () => {
       const m = all ? null : await activeMatter()
-      const q = new URLSearchParams({ limit: recent ? '20' : '100', ...(m ? { matterId: m.id } : {}), ...(recent ? { verify: '0' } : {}) })
+      const lang = /^de/i.test(String(i18n.resolvedLanguage || i18n.language || '')) ? 'de' : 'en'
+      const q = new URLSearchParams({ limit: recent ? '20' : '100', lang, ...(m ? { matterId: m.id } : {}), ...(recent ? { verify: '0' } : {}) })
       const r = await engine()!.call('GET', `/api/record?${q}`)
       setData({ line: r.line, entries: r.entries || [], matterId: m?.id || null })
-    })().catch((err) => setError(String(err.message || err)))
+    })().catch((err) => setError(friendly(err)))
   }, [all, recent])
   const exportAs = async (format: 'pdf' | 'csv') => {
     try {
-      const r = await engine()!.call('POST', '/api/record/export', { matterId: data?.matterId || null, format })
-      say(t('commands.exported', 'Saved the AI record: {{file}}', { file: r.file }))
-    } catch (err) { say((err as Error).message, 'bad') }
+      // F-10/F-26: render only — the save dialog defaults to the records
+      // folder (or the matter folder) and writes only on confirm. The
+      // confirmation shows the exact path the write returned (F-12).
+      const lang = /^de/i.test(String(i18n.resolvedLanguage || i18n.language || '')) ? 'de' : 'en'
+      const r = await engine()!.call('POST', '/api/record/export', { matterId: data?.matterId || null, format, lang, write: false })
+      if (!r?.data || !r?.name) { say(t('export.noFile', 'The export produced no file. Nothing was saved.'), 'bad'); return }
+      const d = await download(r.name, r.mime, r.data, r.file)
+      if (d.cancelled) { say(t('export.cancelled', 'Not saved — you cancelled. Nothing was written.'), 'warn'); return }
+      if (d.error) { say(t('export.failed', 'Export failed: {{error}}', { error: d.error }), 'bad'); return }
+      say(t('commands.exported', 'Saved the AI record: {{file}}', { file: d.saved || r.name }))
+    } catch (err) { say(friendly(err), 'bad') }
   }
   if (error) return <p className="text-red-400">{error}</p>
   if (!data) return <p className="text-antique">{t('common.loading', 'Loading…')}</p>
@@ -493,7 +509,7 @@ export function RecordList({ all, recent, say }: { all: boolean; recent: boolean
             <button type="button" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} className="w-full flex items-baseline gap-2 rounded px-2 py-1.5 text-left hover:bg-leather/40 focus:bg-leather/40">
               <span className={x.outcome === 'failed' ? 'text-red-400' : x.left ? 'text-amber-400' : 'text-forest'}>{x.outcome === 'failed' ? '✗' : x.left ? '!' : '✓'}</span>
               <span className="text-antique tabular-nums shrink-0">{new Date(x.at).toLocaleString(i18n.language || undefined, { dateStyle: 'short', timeStyle: 'short' })}</span>
-              <span className="text-cream truncate">{x.title}{x.window ? <span className="text-antique"> ({x.window})</span> : null}</span>
+              <span className="text-cream truncate">{String(x.title || '').replace(/:\s*[“"].*[”"]$/, '')}{x.window ? <span className="text-antique"> ({x.window})</span> : null}</span>
             </button>
             {open === i && <div className="ml-8 mb-2 space-y-0.5 text-xs text-parchment">{(x.lines || []).map((l, j) => <div key={j}>{l}</div>)}</div>}
           </li>

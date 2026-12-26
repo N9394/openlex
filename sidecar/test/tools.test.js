@@ -167,7 +167,7 @@ test('saved items: per matter, every kind the old Vault refused, tags, search, e
   assert.strictEqual(saved.search('waiver')[0].id, n.id)
 
   const w = saved.exportItem(a.id, 'docx')
-  assert.ok(isDocx(w.data) && fs.existsSync(w.file) && /2026-88_Beta_acquisition[\\/]saved-Notice-periods\.docx$/.test(w.file), w.file)
+  assert.ok(isDocx(w.data) && fs.existsSync(w.file) && w.file.includes(path.join(require('../src/matterpath').folder(matterId), 'saved-Notice-periods.docx')), w.file)
   assert.ok(isPdf(saved.exportItem(a.id, 'pdf').data))
   assert.match(Buffer.from(saved.exportItem(a.id, 'md').data, 'base64').toString(), /^# Notice periods/)
   const csv = Buffer.from(saved.exportList({ matterId, format: 'csv' }).data, 'base64').toString()
@@ -332,6 +332,27 @@ test('draft: written from instructions, a document becomes a draft, fill-ins, re
   const docx = draft.toDocx(d).toString('latin1')
   assert.ok(docx.length > 500)
   assert.strictEqual((await draft.handle('GET', '/api/drafts', new URLSearchParams(`matterId=${matterId}`))).json.drafts.length, 2)
+
+  // No matter: the visible Quick drafts folder under the workspace, not the hidden default folder.
+  const qatt = await require('../src/attachments').add({ name: 'quick-source.txt', buffer: Buffer.from('Quick draft source text.'), matterId: null })
+  const q = await draft.create({ attachments: [qatt.id] })
+  assert.strictEqual(q.matterId, null)
+  const qexp = await draft.handle('POST', '/api/draft/export', null, { id: q.id, format: 'md' })
+  assert.strictEqual(qexp.status, 200)
+  assert.match(qexp.json.file, new RegExp(`[\\\\/]Quick drafts[\\\\/]draft-quick-source\\.md$`), qexp.json.file)
+  assert.ok(fs.existsSync(qexp.json.file), qexp.json.file)
+  // The card's destination: GET exposes dest {folder, path, base}; it is not persisted; list() carries the folder.
+  const qgot = await draft.handle('GET', '/api/draft', new URLSearchParams(`id=${q.id}`))
+  assert.strictEqual(qgot.json.draft.dest.folder, 'Quick drafts')
+  assert.match(qgot.json.draft.dest.path, /[\\/]Quick drafts$/)
+  assert.ok(qgot.json.draft.dest.base)
+  const persisted = JSON.parse(fs.readFileSync(path.join(draft.DIR, `${q.id}.json`), 'utf8'))
+  assert.strictEqual(persisted.dest, undefined, 'dest is computed at the API boundary, never stored')
+  const qlist = (await draft.handle('GET', '/api/drafts', new URLSearchParams('matterId='))).json.drafts.find((x) => x.id === q.id)
+  assert.strictEqual(qlist.folder, 'Quick drafts')
+  // A matter draft names its matter folder.
+  const mlist = (await draft.handle('GET', '/api/drafts', new URLSearchParams(`matterId=${matterId}`))).json.drafts.find((x) => x.id === d.id)
+  assert.strictEqual(mlist.folder, require('../src/matterpath').folder(matterId))
 })
 
 // ── the app's search ─────────────────────────────────────────────────────

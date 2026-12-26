@@ -22,6 +22,7 @@ const path = require('path')
 const { spawn } = require('child_process')
 const { DATA_DIR } = require('../config')
 const policy = require('../policy')
+const { safeErrMessage } = require('../providers/common')
 
 const CONFIG_PATH = path.join(DATA_DIR, 'mcp-servers.json')
 const PROTOCOL_VERSION = '2025-06-18'
@@ -82,7 +83,7 @@ class StdioConnection {
         }
       })
       child.stderr.on('data', () => { /* servers log here; ignore */ })
-      child.on('error', (err) => { this.error = err.message; reject(err) })
+      child.on('error', (err) => { this.error = safeErrMessage(err); reject(err) })
       child.on('exit', (code) => {
         this.error = this.error || `exited (${code})`
         for (const { reject: fail, timer } of this.pending.values()) { clearTimeout(timer); fail(new Error(`MCP server ${this.name} ${this.error}`)) }
@@ -146,7 +147,7 @@ async function connectAll() {
     try {
       await conn.init()
     } catch (err) {
-      conn.error = err.message
+      conn.error = safeErrMessage(err)
       conn.stop()
     }
   }))
@@ -207,8 +208,8 @@ async function callTool(qualified, args) {
     const out = text.length > MAX_RESULT_CHARS ? text.slice(0, MAX_RESULT_CHARS) + '\n…[truncated]' : text
     return { output: r.isError ? `MCP TOOL ERROR: ${out}` : out }
   } catch (err) {
-    policy.audit({ provider: descriptor.id, model: t.name, matter, call: 'mcp', decision: 'allowed', ok: false, ms: Date.now() - t0, error: String(err.message).slice(0, 200) })
-    return { output: `MCP ERROR (${t.server}): ${err.message}` }
+    policy.audit({ provider: descriptor.id, model: t.name, matter, call: 'mcp', decision: 'allowed', ok: false, ms: Date.now() - t0, error: safeErrMessage(err).slice(0, 200) })
+    return { output: `MCP ERROR (${t.server}): ${safeErrMessage(err)}` }
   }
 }
 

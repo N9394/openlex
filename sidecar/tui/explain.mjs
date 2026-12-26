@@ -329,7 +329,9 @@ export function applyEvent(act, ev, now = clock.now()) {
     }
     case 'warning': push(a, `Note from your firm's rules: ${clip(ev.message, 70)}`, now); return a
     case 'withheld': push(a, `Your firm's rules held this answer back: ${clip(ev.message, 60)}`, now, { failed: true }); finish(a, now); return a
-    case 'error': a.failed = true; push(a, errorSentence(ev.message, { partial: a.steps.some((s) => s.phase === 'writing') }), now, { failed: true }); finish(a, now); return a
+    case 'error':
+      if (ev.recoverable) { push(a, 'One part could not be finished; going on with the rest', now, { failed: true }); return a }
+      a.failed = true; push(a, errorSentence(ev.message, { partial: a.steps.some((s) => s.phase === 'writing') }), now, { failed: true }); finish(a, now); return a
     case 'judge': a.judge = { ran: !!ev.ran, ok: ev.ok, reason: ev.reason, notes: Array.isArray(ev.notes) ? ev.notes : [] }; return a
     case 'done': if (ev.stopped) a.stopped = true; finish(a, now); return a
     default: return act // reasoning, compact, agent, skill_suggestion: nothing for the lawyer to act on
@@ -406,7 +408,7 @@ export function doneLines(act, width = 78) {
   const n = act.steps.length
   const j = judgeWords(act.judge)
   return [
-    [{ t: `${act.stopped ? 'Stopped' : act.failed ? 'Ended early' : 'Done'} after ${duration((act.endedAt || act.startedAt) - act.startedAt)} ${sym.sep} ${n} step${n === 1 ? '' : 's'}${j ? ` ${sym.sep} ${j}` : ''}`, dim: true }],
+    [{ t: `${act.failed ? 'Ended early' : act.stopped ? 'Stopped' : 'Done'} after ${duration((act.endedAt || act.startedAt) - act.startedAt)} ${sym.sep} ${n} step${n === 1 ? '' : 's'}${j ? ` ${sym.sep} ${j}` : ''}`, dim: true }],
     ...(act.judge?.notes || []).map((x) => [{ t: `! Second pass: ${clip(x, Math.max(20, width - 16))}`, color: color.warn }]),
     ...dataRows(dataLine(act.models, act.online, { unreported: act.unreported }), width),
   ]
@@ -617,7 +619,9 @@ export function describeRecord(r, now = new Date()) {
     `Result: ${result}`,
   ]
   return {
-    title: `${when(r.at, now)} ${sym.sep} ${KIND_WORDS[r.kind] || 'Request'}${r.asked ? `: “${clip(r.asked, 50)}”` : ''}`,
+    // Metadata only (F-11): the kind of request, never what was asked —
+    // activity records no longer store the question text at all.
+    title: `${when(r.at, now)} ${sym.sep} ${KIND_WORDS[r.kind] || 'Request'}`,
     took: r.ms ? duration(r.ms) : '',
     left: data.left,
     result: r.result,

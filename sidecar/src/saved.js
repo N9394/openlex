@@ -38,7 +38,24 @@ const keyOf = (matterId) => (matterId ? String(matterId).replace(/[^\w-]/g, '').
 const fileOf = (matterId) => path.join(DIR, `${keyOf(matterId)}.json`)
 
 function readAll(matterId) {
-  try { const d = JSON.parse(fs.readFileSync(fileOf(matterId), 'utf8')); return Array.isArray(d.items) ? d.items : [] } catch { return [] }
+  const f = fileOf(matterId)
+  let raw
+  try {
+    raw = fs.readFileSync(f, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return []
+    throw err
+  }
+  let d
+  try { d = JSON.parse(raw) } catch (err) {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = `${f}.corrupt-${ts}`
+    try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+    const e = new Error(`saved store is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+    e.code = 'SAVED_CORRUPT'
+    throw e
+  }
+  return Array.isArray(d.items) ? d.items : []
 }
 function writeAll(matterId, items) {
   fs.mkdirSync(DIR, { recursive: true })
@@ -178,23 +195,23 @@ function reportOf(item) {
   return { title: item.title, subtitle: meta, sections }
 }
 
-function exportItem(id, format) {
+function exportItem(id, format, opts = {}) {
   const item = get(id)
   // A saved tool result exports as that tool's own report.
   if (item.source && ['analysis', 'investigation', 'diligence', 'draft', 'panel'].includes(item.source.kind) && format !== 'md') {
     try {
-      if (item.source.kind === 'analysis') return require('./analysis').exportAnalysis(item.source.id, format)
-      if (item.source.kind === 'investigation') return require('./investigate').exportInvestigation(item.source.id, format)
-      if (item.source.kind === 'diligence') return require('./diligence').exportDiligence(item.source.id, format)
-      if (item.source.kind === 'draft') return require('./draft').exportDraft(item.source.id, format)
-      if (item.source.kind === 'panel') return require('./panel').exportPanel(item.source.id, format)
+      if (item.source.kind === 'analysis') return require('./analysis').exportAnalysis(item.source.id, format, opts)
+      if (item.source.kind === 'investigation') return require('./investigate').exportInvestigation(item.source.id, format, opts)
+      if (item.source.kind === 'diligence') return require('./diligence').exportDiligence(item.source.id, format, opts)
+      if (item.source.kind === 'draft') return require('./draft').exportDraft(item.source.id, format, opts)
+      if (item.source.kind === 'panel') return require('./panel').exportPanel(item.source.id, format, opts)
     } catch { /* the result is gone: export the saved text */ }
   }
-  return require('./report').save({ report: reportOf(item), format, matterId: item.matterId, base: `saved-${item.title}` })
+  return require('./report').save({ report: reportOf(item), format, matterId: item.matterId, base: `saved-${item.title}`, write: !opts || opts.write !== false })
 }
 
 /** The list of saved items as a table (CSV / Excel) or one document with every item (Word / PDF). */
-function exportList({ matterId = null, q = '', kind = null, format = 'csv' } = {}) {
+function exportList({ matterId = null, q = '', kind = null, format = 'csv', write = true } = {}) {
   const items = list({ matterId, q, kind })
   const report = {
     title: 'Saved items',
@@ -202,7 +219,7 @@ function exportList({ matterId = null, q = '', kind = null, format = 'csv' } = {
     sections: items.map((x) => ({ title: `${KIND_WORDS[x.kind] || x.kind}: ${x.title}`, text: x.content.slice(0, 20000) })),
     csv: [['Kind', 'Title', 'Tags', 'Saved', 'Text'], ...items.map((x) => [KIND_WORDS[x.kind] || x.kind, x.title, x.tags.join(', '), x.createdAt.slice(0, 16).replace('T', ' '), x.content.replace(/\s+/g, ' ').slice(0, 30000)])],
   }
-  return require('./report').save({ report, format, matterId, base: 'saved-items' })
+  return require('./report').save({ report, format, matterId, base: 'saved-items', write: write !== false })
 }
 
 /** The local API → { status, json } or null. */
@@ -216,7 +233,7 @@ function handle(method, p, params, body = {}) {
     if (p === '/api/saved') return { status: 200, json: { item: add(body) } }
     if (p === '/api/saved/update') return { status: 200, json: { item: update(body.id, body.patch || {}) } }
     if (p === '/api/saved/delete') return { status: 200, json: remove(body.id) }
-    if (p === '/api/saved/export') return { status: 200, json: body.id ? exportItem(body.id, body.format) : exportList(body) }
+    if (p === '/api/saved/export') return { status: 200, json: body.id ? exportItem(body.id, body.format, { write: body.write !== false }) : exportList(body) }
     return { status: 404, json: { error: 'not found' } }
   } catch (err) {
     return { status: 400, json: { error: err.message } }

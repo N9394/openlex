@@ -33,9 +33,6 @@ function errorHandler(error, req, res, next) {
         message: process.env.NODE_ENV === 'development'
             ? error.message
             : 'An unexpected error occurred',
-        ...(process.env.NODE_ENV === 'development' && {
-            stack: error.stack,
-        }),
     });
 }
 function handlePrismaError(error, res) {
@@ -62,10 +59,6 @@ function handlePrismaError(error, res) {
             res.status(500).json({
                 error: 'Database Error',
                 message: 'A database error occurred',
-                ...(process.env.NODE_ENV === 'development' && {
-                    code: error.code,
-                    details: error.message,
-                }),
             });
     }
 }

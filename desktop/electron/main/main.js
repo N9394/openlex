@@ -29,6 +29,7 @@ const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
 const Supervisor = require('../sidecars/supervisor')
+const { qdrantFailureReasons, portConflict } = require('../sidecars/qdrant-ports')
 const { detect: detectHardware } = require('./hardware-detect')
 const { fetchModel } = require('./model-fetcher')
 const { settleLocalModel, localModelSuggestion, downloadSuggestedModel } = require('./model-setup')
@@ -403,7 +404,7 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
-    minWidth: 900,
+    minWidth: 800,
     minHeight: 600,
     backgroundColor: '#0f0a07',
     title: 'OpenLex',
@@ -493,9 +494,12 @@ function registerIpc(license) {
   // renderer's `URL.createObjectURL + a.click()` pattern silently fails on
   // contextIsolation=true Electron — no save dialog appears, no file
   // lands. This IPC: renderer hands over the bytes + a suggested
-  // filename, main shows showSaveDialog, writes the bytes, returns
-  // the path saved (or null if user cancelled). The suggested name is
-  // basename-sanitised and the bytes size-capped before the dialog.
+  // filename (and, for engine exports, the suggested absolute path:
+  // the matter folder, or the records folder for the AI record),
+  // main shows showSaveDialog defaulting there, writes ONLY on
+  // confirm (Cancel = no file anywhere), and returns the exact path
+  // written. The suggested name is basename-sanitised and the bytes
+  // size-capped before the dialog. See save-file.js (F-10/F-26/F-12).
   ipcMain.handle('lexvault:saveFile', createSaveFileHandler({
     dialog,
     // Getter, not a captured value: the Downloads folder can be relocated
@@ -503,6 +507,52 @@ function registerIpc(license) {
     downloadsDir: () => app.getPath('downloads'),
     getWindow: () => mainWindow || BrowserWindow.getFocusedWindow(),
   }))
+
+  // Keep the Windows title-bar overlay legible when the user switches theme.
+  ipcMain.handle('lexvault:setTitleBarTheme', (_e, opts = {}) => {
+    if (process.platform === 'darwin' || !mainWindow) return { ok: false }
+    try {
+      const dark = !!opts.dark
+      mainWindow.setTitleBarOverlay(dark
+        ? { color: '#0f0a07', symbolColor: '#d4a574', height: 32 }
+        : { color: '#f5f0e8', symbolColor: '#5c3a1e', height: 32 })
+      return { ok: true }
+    } catch (err) { return { ok: false, error: err.message } }
+  })
+
+  // Native open-file dialog for document attachments. The HTML <input type="file">
+  // defaults to the app's install folder on Windows (the process cwd) and shows a
+  // generic filter. This opens at the user's Documents folder (or the last folder
+  // they picked) and labels the accepted types. Returns the picked files as base64
+  // so the renderer can hand them to the engine without a File object.
+  let lastPickDir = null
+  ipcMain.handle('lexvault:pickFiles', async (_e, opts = {}) => {
+    try {
+      const { dialog } = require('electron')
+      const allowMultiple = opts.multiple !== false
+      const dir = lastPickDir || app.getPath('documents')
+      const filters = [
+        { name: 'Documents (Word, PDF, Excel, e-mail, text)', extensions: ['docx', 'pdf', 'xlsx', 'eml', 'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'html', 'htm', 'rtf', 'log'] },
+        { name: 'All files', extensions: ['*'] },
+      ]
+      const res = await dialog.showOpenDialog(mainWindow || BrowserWindow.getFocusedWindow(), {
+        defaultPath: dir,
+        properties: allowMultiple ? ['openFile', 'multiSelections'] : ['openFile'],
+        filters,
+      })
+      if (res.canceled || !res.filePaths?.length) return { ok: false, cancelled: true }
+      lastPickDir = path.dirname(res.filePaths[0])
+      const files = []
+      for (const p of res.filePaths) {
+        const buf = fs.readFileSync(p)
+        files.push({ name: path.basename(p), data: buf.toString('base64'), size: buf.length, path: p })
+      }
+      return { ok: true, files }
+    } catch (err) {
+      console.warn('[pickFiles] failed:', err.message)
+      return { ok: false, error: err.message }
+    }
+  })
 
   // Clipboard via Electron's clipboard module — works regardless of
   // secure-context state or contextIsolation. The Research / Investigate /
@@ -1124,27 +1174,15 @@ async function boot() {
     // diagnosis when we can (port in use / binary missing / AV-quarantined /
     // storage write fail / process crashed).
     let actionable = ''
+    let portConflictDiagnosis = false
     if (/qdrant|16333/i.test(err.message) && supervisor?.diagnoseQdrant) {
       try {
         const d = await supervisor.diagnoseQdrant()
-        const reasons = []
-        if (!d.exists) {
-          reasons.push(`• The Qdrant binary is missing at:\n    ${d.binary}\n  This usually means the install is incomplete. Reinstall from the link below.`)
-        } else if (d.exit && d.exit.code !== null) {
-          reasons.push(`• The Qdrant process started and then exited with code ${d.exit.code}${d.exit.signal ? ` (signal ${d.exit.signal})` : ''}.`)
-          if (process.platform === 'win32' && (d.exit.code === 1 || d.exit.code === 3221225794)) {
-            reasons.push(`• On Windows this often means antivirus / SmartScreen quarantined the binary.\n  Add an exception for:\n    ${d.binary}\n  and the folder ${path.dirname(d.binary)}, then relaunch.`)
-          }
-        } else if (d.portInUse && d.processAlive === false) {
-          reasons.push(`• Port 16333 is being held by another program (not OpenLex).\n  This can be another OpenLex running in the background, or an unrelated tool.\n  Close the other program or restart your machine and try again.`)
-        } else if (d.portInUse && d.processAlive === true) {
-          reasons.push(`• Qdrant is running but didn't answer /healthz in 30 seconds.\n  This usually means your machine is under heavy load. Wait 30 seconds and relaunch.`)
-        } else if (!d.storageWritable) {
-          reasons.push(`• OpenLex can't write to its data folder:\n    ${supervisor.paths?.qdrantData}\n  Error: ${d.storageError}\n  This usually means the folder is on a read-only volume or your user account doesn't have write permission.`)
-        } else {
-          reasons.push(`• Qdrant did not start. Last log lines:\n${(d.logTail || []).slice(-8).map(l => '    ' + l).join('\n') || '    (no output captured)'}`)
-        }
+        // Leads with the real ERROR line and the port's owner when known;
+        // a port conflict never gets reinstall advice (see below).
+        const reasons = qdrantFailureReasons(d, { platform: process.platform, binary: d.binary })
         actionable = '\n\nWhat went wrong:\n' + reasons.join('\n\n') + '\n'
+        if (portConflict(d)) { portConflictDiagnosis = true; actionable += '\nNote: Reinstalling will not fix a port conflict — free the port described above, then relaunch.\n' }
       } catch (diagErr) {
         actionable = `\n\n(Diagnostic probe failed: ${diagErr.message})\n`
       }
@@ -1154,7 +1192,9 @@ async function boot() {
       `Could not start local services.${actionable}\n` +
       (actionable ? '' : `${err.message}\n\n`) +
       (tail && !actionable ? `Last backend log lines:\n${tail}\n\n` : '') +
-      `If this keeps happening, reinstall OpenLex${DISTRIBUTION.downloadUrl ? ` from ${DISTRIBUTION.downloadUrl}` : ''} — your subscription, license, and downloaded models will all survive a reinstall.`)
+      (portConflictDiagnosis
+        ? 'Once the other program is closed, relaunch OpenLex — your subscription, license, and downloaded models are untouched.'
+        : `If this keeps happening, reinstall OpenLex${DISTRIBUTION.downloadUrl ? ` from ${DISTRIBUTION.downloadUrl}` : ''} — your subscription, license, and downloaded models will all survive a reinstall.`))
     app.quit()
     return
   }

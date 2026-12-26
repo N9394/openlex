@@ -12,6 +12,12 @@
  */
 
 require('./tls_policy') // first: fail-closed TLS policy before any client module loads (620c8e778523)
+
+// Reuse V8's compiled code across boots: Node keeps a module compile cache on
+// disk, so a repeat start does not recompile every required file. Feature
+// detected because older Node 20 builds do not have it.
+const { enableCompileCache } = require('module')
+if (typeof enableCompileCache === 'function') enableCompileCache()
 const http = require('http')
 const fs = require('fs')
 const path = require('path')
@@ -21,6 +27,7 @@ const { ping: llmPing, testProvider, activeProvider } = require('./llm')
 const providerSettings = require('./providers/settings')
 const { PROVIDERS, GROUPS: PROVIDER_GROUPS } = require('./providers/catalog')
 const describeProvider = require('./providers/describe')
+const { redactSecrets, safeErrMessage } = require('./providers/common')
 const cloudNotice = require('./cloud_notice')
 const localModels = require('./local_models')
 const secrets = require('./secrets')
@@ -139,7 +146,7 @@ if (process.platform === 'win32' && !process.env.LEXVAULT_KEEPALIVE) {
       if (err) {
         // Command failed (timeout, permission, etc.) — treat as "Word not running"
         // but don't start the exit countdown on transient errors.
-        console.warn('[sidecar] tasklist failed:', err.message)
+        console.warn('[sidecar] tasklist failed:', safeErrMessage(err))
         return
       }
       const outStr = String(out || '').trim()
@@ -205,7 +212,7 @@ function matterIdFor(body, entry) {
 /** Local engine only matters when the active provider is local. */
 async function engineReady() {
   if (!require('./routing').usesLocal()) return { ok: true, reason: `cloud provider ${activeProvider().id}` }
-  try { llamaState = await ensureLlama() } catch { llamaState = { ok: false, reason: 'llama-server failed to start' } }
+  try { llamaState = await ensureLlama() } catch { llamaState = { ok: false, code: 'ENGINE_ERROR', retryable: true, reason: 'llama-server failed to start' } }
   return llamaState
 }
 
@@ -227,6 +234,21 @@ function redactionGate(res, matterId, body) {
   sendSse(res, { type: 'redaction_check', matterId: matterId || null })
   sendSse(res, { type: 'error', code: 'CHECK_NEEDED', message: 'Please check what is hidden before this goes to the online AI (redaction check), then send again.' })
   res.end()
+  return null
+}
+
+/**
+ * Same gate for a plain JSON entry point (plans propose, skills draft,
+ * playbook draft): answers 409 CHECK_NEEDED instead of streaming, else
+ * returns the gate to run the work within. Owner decision 2026-12-16 (b):
+ * a check that is due must be confirmed by a human for the same matter —
+ * automatic redaction alone does not open these calls.
+ */
+function redactionGateJson(res, matterId, body) {
+  const check = require('./redaction_check')
+  const g = check.gate(matterId || null, body.redactionCheck)
+  if (!g.block) return g
+  sendJson(res, 409, { code: 'CHECK_NEEDED', error: 'Please check what is hidden before this goes to the online AI (redaction check), then send again.', matterId: matterId || null, redactionCheck: true })
   return null
 }
 
@@ -287,7 +309,7 @@ async function runPanel(req, res) {
   const panel = require('./panel')
   const matterId = body.matterId || null
   let folderDir
-  try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+  try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
   const question = String(body.question || '').trim()
   // The documents the panel works on: attached (read on this computer) or given as text.
   let docText = typeof body.text === 'string' ? body.text : ''
@@ -297,11 +319,11 @@ async function runPanel(req, res) {
       const att = require('./attachments').combined(body.attachments.filter((x) => typeof x === 'string'))
       docText = att.text
       names = att.names
-    } catch (err) { sendSse(res, { type: 'error', message: `The attached document is no longer available (${err.message}); attach it again.` }); return res.end() }
+    } catch (err) { sendSse(res, { type: 'error', message: `The attached document is no longer available (${safeErrMessage(err)}); attach it again.` }); return res.end() }
   }
   const spec = { mode: body.mode, agents: body.agents, rounds: body.rounds, moderator: body.moderator || null, matterId, docChars: docText.length }
   let est
-  try { est = policy.withMatter(matterId, () => panel.estimate(spec)) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+  try { est = policy.withMatter(matterId, () => panel.estimate(spec)) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
   if (est.cloudCalls && est.capReached) { sendSse(res, { type: 'panel_estimate', estimate: est }); sendSse(res, { type: 'error', message: `This month's limit for online AI is reached (€${est.spending.total.toFixed(2)} of €${est.spending.cap.toFixed(2)}). Use agents on this computer, or raise the limit.` }); return res.end() }
   if (est.needsConfirm && body.confirmed !== true) { sendSse(res, { type: 'panel_estimate', estimate: est }); sendSse(res, { type: 'done', needsConfirm: true }); return res.end() }
   if (!question) { sendSse(res, { type: 'error', message: 'What should the panel answer? Type the question.' }); return res.end() }
@@ -333,14 +355,16 @@ async function runPanel(req, res) {
     out({ type: 'text', text: md })
     if (body.sessionId) {
       const { Session } = require('./session')
-      new Session(String(body.sessionId)).append(asked, md, { matterId, client: clientOf(req), data: turn.data, sources: turn.sources, stopped: !!r.stopped, results: [{ kind: 'panel', id: r.id, name: question.slice(0, 200) }] })
+      const kept = new Session(String(body.sessionId)).append(asked, md, { matterId, client: clientOf(req), data: turn.data, sources: turn.sources, stopped: !!r.stopped, results: [{ kind: 'panel', id: r.id, name: question.slice(0, 200) }] })
+      if (!kept.ok) out({ type: 'warning', message: `This conversation is not being saved (${kept.error}). Copy the answer if you need it.` })
     }
     out({ type: 'done', stopped: !!r.stopped, panelId: r.id })
     const svc = (lane) => (r.usage[lane]?.services || [])
     rec.finish({ aborted: ac.signal.aborted, extra: { panel: { mode: r.mode, rounds: r.rounds, agents: r.members.map((m) => ({ name: m.name, title: m.title, ...(m.skipped ? { skipped: true } : {}), services: svc(m.lane) })), ...(r.moderator ? { moderator: { title: r.moderator.title, services: svc('moderator') } } : {}) } } })
   } catch (err) {
-    out({ type: 'error', message: err.message })
-    rec.finish({ error: err.message })
+    const safe = safeErrMessage(err)
+    out({ type: 'error', message: safe })
+    rec.finish({ error: safe })
   }
   return res.end()
 }
@@ -433,10 +457,13 @@ async function handle(req, res) {
 
     if (req.method === 'GET' && p === '/api/status') {
       const llm = await llmPing()
+      // One health object for chip/chat/dialog/Diagnose (F-04/F-05/F-23):
+      // selected model, size, port owner, reachability and reason.
+      const modelHealth = await localModels.health(llm).catch(() => null)
       const qd = await qdrantPing()
       const embHealth = await embeddings.appHealth()
       return sendJson(res, 200, {
-        model: { loaded: llm.ok, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: activeProvider().id, local: !!activeProvider().local, region: activeProvider().region || null, display: describeProvider.label({ ...activeProvider(), model: activeProvider().model || activeProvider().defaultModel || null }, { localModel: localModels.currentName() }) },
+        model: { loaded: llm.ok, name: llm.models?.[0] || config.LLM_MODEL, error: llm.error || null, provider: activeProvider().id, local: !!activeProvider().local, region: activeProvider().region || null, display: describeProvider.label({ ...activeProvider(), model: activeProvider().model || activeProvider().defaultModel || null }, { localModel: modelHealth?.modelId || localModels.currentName() }), health: modelHealth },
         llamaState,
         modelFile: resolveModelPath(),
         qdrant: qd,
@@ -450,15 +477,12 @@ async function handle(req, res) {
 
     // Setup state for the first-run flow: token, model, packs.
     // ── Hub: offline link with the desktop app ──────────────────────────
-    // Pane (same origin, browser sets Sec-Fetch-Site) or a local process
-    // holding ~/.lexvault/run/hub.token. The hub/events stream is an
-    // EventSource GET: Chromium sends Sec-Fetch-Site but no Origin on
-    // same-origin EventSource connections, so a GET pane is recognised by
-    // the fetch metadata request_guard already validated (a foreign Origin
-    // is refused there, before routing). POSTs keep the full
-    // isPaneRequest test above.
+    // Pane (same origin, browser sets Sec-Fetch-Site + Origin) or a local
+    // process holding ~/.lexvault/run/hub.token. Owner decision 3A: GET and
+    // POST /api/hub/* both require a trusted pane Origin or a valid bearer
+    // token — the former GET-only Sec-Fetch-Site same-origin bypass is gone.
     if (p.startsWith('/api/hub/')) {
-      const pane = isPaneRequest(req) || (req.method === 'GET' && String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'same-origin')
+      const pane = isPaneRequest(req)
       if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const from = pane ? 'word' : String(req.headers['x-openlex-client'] || 'local').slice(0, 20)
       if (req.method === 'GET' && p === '/api/hub/info') {
@@ -472,10 +496,10 @@ async function handle(req, res) {
       if (req.method === 'POST' && p === '/api/hub/events') {
         const body = await readBody(req, 2)
         try { return sendJson(res, 200, { ok: true, event: hub.publish(body.type, body.data || {}, from) }) }
-        catch (err) { return sendJson(res, 400, { error: err.message }) }
+        catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
       }
       if (req.method === 'POST' && p === '/api/hub/ack') {
-        const body = await readBody(req)
+        const body = await readBody(req, 0.25)
         hub.ack(body.id)
         return sendJson(res, 200, { ok: true })
       }
@@ -484,9 +508,9 @@ async function handle(req, res) {
 
     // ── Web: the lawyer signs in to sites in a visible browser window ────
     if (req.method === 'POST' && p === '/api/web/login') {
-      const body = await readBody(req)
+      const body = await readBody(req, 0.25)
       try { return sendJson(res, 200, await require('./web/browser').openForLogin(body.url)) }
-      catch (err) { return sendJson(res, 400, { error: err.message }) }
+      catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
     }
 
     // ── Outlook: file an email into a matter (searchable + in workflows) ─
@@ -500,7 +524,7 @@ async function handle(req, res) {
         const date = String(body.date || new Date().toISOString()).slice(0, 10)
         const subject = String(body.subject || '(no subject)').slice(0, 200)
         const safe = subject.replace(/[^\p{L}\p{N} _.-]+/gu, '_').slice(0, 80).trim() || 'email'
-        const folder = `${ws.matterFolder(m.number ? `${m.number} ${m.title}` : m.title)}/mail`
+        const folder = `${require('./matterpath').folder(m.id)}/mail`
         const md = [`# ${subject}`, '', `From: ${body.from || ''}`, `To: ${body.to || ''}`, `Date: ${body.date || ''}`, '', '---', '', String(body.body || '')].join('\n')
         const file = ws.writeFile(`${folder}/${date} ${safe}.md`, md)
         // Register the matter's mail folder in the firm library once; index now.
@@ -510,7 +534,7 @@ async function handle(req, res) {
         hub.publish('matter-changed', { matterId: m.id }, 'word')
         return sendJson(res, 200, { ok: true, file })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -545,6 +569,8 @@ async function handle(req, res) {
       return sendJson(res, 200, { documents: files, languages: require('./workflows_docs').LANGS })
     }
     if (req.method === 'POST' && p === '/api/workflows/run') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req)
       const wf = require('./workflows')
       const docs = require('./workflows_docs')
@@ -561,29 +587,32 @@ async function handle(req, res) {
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       let folderDir
-      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
       const ready = await engineReady()
       if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       const matterId = body.matterId || matterIdFor(body, null)
+      const rgate = redactionGate(res, matterId, body)
+      if (!rgate) return
       require('./workspace').setBase(require('./agent-config').load().workspace)
       // Activity record + `model` events: what was read and where data went.
       const rec = require('./activity').start({ matterId, kind: body.type, asked: [body.playbook, body.target].filter(Boolean).join(' · '), client: clientOf(req), files: [body.file, body.fileA, body.fileB].filter(Boolean) })
       const out = (e) => { rec.see(e); sendSse(res, e) }
       try {
-        const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterId, () => run({
+        const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => require('./redaction_check').within(rgate, () => policy.withMatter(matterId, () => run({
           matterId, folder: folderDir || undefined, playbook: body.playbook, signal: ac.signal,
           file: body.file, target: body.target, glossary: body.glossary, fileA: body.fileA, fileB: body.fileB, rate: body.rate !== false,
           files: Array.isArray(body.files) ? body.files : undefined, ...(wordDoc || {}),
           onProgress: (ev) => out({ type: 'progress', ...ev }),
-        })))))
+        }))))))
         out({ type: 'done', files: r.files, stats: r.stats, count: r.count ?? (r.findings || r.events || r.changes || r.flags || []).length, ...(r.summary ? { summary: r.summary } : {}), ...(r.analyses ? { analyses: r.analyses } : {}) })
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
         require('./hooks').run('after_workflow', { workflow: body.type, files: r.files, stats: r.stats, matterId }).catch(() => {})
       } catch (err) {
-        out({ type: 'error', message: err.message })
-        rec.finish({ error: err.message })
+        const safe = safeErrMessage(err)
+        out({ type: 'error', message: safe })
+        rec.finish({ error: safe })
       }
       return res.end()
     }
@@ -602,11 +631,15 @@ async function handle(req, res) {
     }
     // The chat commands, one list for the terminal app, Word and the desktop app (commands.js).
     if (p === '/api/commands') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const r = require('./commands').handle(req.method, p, url.searchParams)
       return sendJson(res, r.status, r.json)
     }
     // Agent profiles: the list, and making one in the app (agents.js).
     if (p === '/api/agents' || p.startsWith('/api/agents/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./agents').handle(req.method, p, url.searchParams, body)
@@ -618,7 +651,7 @@ async function handle(req, res) {
       require('./workspace').setBase(require('./agent-config').load().workspace)
       if (req.method === 'GET') return sendJson(res, 200, judge.settings())
       const body = await readBody(req)
-      try { const st = judge.setEnabled(body.enabled !== false); hub.publish('provider-changed', {}, clientOf(req)); return sendJson(res, 200, st) } catch (err) { return sendJson(res, err.code === 'LOCKED' ? 403 : 400, { error: err.message, ...judge.settings() }) }
+      try { const st = judge.setEnabled(body.enabled !== false); hub.publish('provider-changed', {}, clientOf(req)); return sendJson(res, 200, st) } catch (err) { return sendJson(res, err.code === 'LOCKED' ? 403 : 400, { error: safeErrMessage(err), ...judge.settings() }) }
     }
     // Panel: agents working together (panel.js) — estimate, run (streamed), result, export.
     if (p === '/api/panel' || p.startsWith('/api/panel/') || p === '/api/panels') {
@@ -657,19 +690,21 @@ async function handle(req, res) {
         if (p === '/api/sources/law/get') return sendJson(res, 200, await policy.withMatter(matterId, () => law.get(body)))
         if (p === '/api/sources/enable') return sendJson(res, 200, law.setEnabled(body.name, body.on !== false))
         if (p === '/api/sources/test' && isLaw) return sendJson(res, 200, await policy.withMatter(matterId, () => law.test(body.name, body.query)))
-        if (p === '/api/sources/key' && isLaw) return sendJson(res, 200, await law.setKey(body.name, body.key))
-        if (p === '/api/sources/search') return sendJson(res, 200, await policy.withMatter(matterId, () => src.search(body)))
-        if (p === '/api/sources/test') return sendJson(res, 200, await policy.withMatter(matterId, () => src.test(body.name, body.query)))
-        if (p === '/api/sources/add') return sendJson(res, 200, { source: src.add(body.name, body.source) })
-        if (p === '/api/sources/remove') { src.remove(body.name); return sendJson(res, 200, { ok: true }) }
         if (p === '/api/sources/key') {
+          const pane = req.headers['sec-fetch-site'] === 'same-origin'
+          if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+          if (isLaw) return sendJson(res, 200, await law.setKey(body.name, body.key))
           if (body.key === null || body.key === '') await secrets.deleteKey(`source-${body.name}`)
           else await secrets.setKey(`source-${body.name}`, body.key)
           return sendJson(res, 200, { ok: true })
         }
+        if (p === '/api/sources/search') return sendJson(res, 200, await policy.withMatter(matterId, () => src.search(body)))
+        if (p === '/api/sources/test') return sendJson(res, 200, await policy.withMatter(matterId, () => src.test(body.name, body.query)))
+        if (p === '/api/sources/add') return sendJson(res, 200, { source: src.add(body.name, body.source) })
+        if (p === '/api/sources/remove') { src.remove(body.name); return sendJson(res, 200, { ok: true }) }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        return sendJson(res, 400, { error: err.plain || err.message })
+        return sendJson(res, 400, { error: err.plain || safeErrMessage(err) })
       }
     }
     // ── Permissions: what the agent may do without asking ───────────────
@@ -692,7 +727,7 @@ async function handle(req, res) {
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -701,7 +736,7 @@ async function handle(req, res) {
       try {
         require('./workspace').setBase(require('./agent-config').load().workspace)
         return sendJson(res, 200, { features: require('./harness').load().features || {} })
-      } catch (err) { return sendJson(res, 200, { features: {}, error: err.message }) }
+      } catch (err) { return sendJson(res, 200, { features: {}, error: safeErrMessage(err) }) }
     }
 
     // ── Harness map (routes, hooks, agents, features — layered config) ───
@@ -725,7 +760,7 @@ async function handle(req, res) {
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -753,7 +788,7 @@ async function handle(req, res) {
         if (p === '/api/lists/export') return sendJson(res, 200, lists.exportList(body.id))
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -782,7 +817,7 @@ async function handle(req, res) {
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -802,7 +837,9 @@ async function handle(req, res) {
           const ready = await engineReady()
           if (!ready?.ok) return sendJson(res, 503, { error: `model unavailable: ${ready.reason}` })
           const matterId = body.matterId || null
-          return sendJson(res, 200, { plan: await policy.withMatter(matterId, () => planMod.propose({ goal: body.goal, matterId, documents: body.documents })) })
+          const rgate = redactionGateJson(res, matterId, body)
+          if (!rgate) return
+          return sendJson(res, 200, { plan: await policy.withMatter(matterId, () => require('./redaction_check').within(rgate, () => planMod.propose({ goal: body.goal, matterId, documents: body.documents }))) })
         }
         if (p === '/api/plans/update') return sendJson(res, 200, { plan: planMod.update(body.id, body) })
         if (p === '/api/plans/approve') return sendJson(res, 200, { plan: planMod.approve(body.id) })
@@ -811,28 +848,32 @@ async function handle(req, res) {
           const plan = planMod.get(body.id)
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
           let folderDir
-          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
           const ready = await engineReady()
           if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
+          const rgate = redactionGate(res, plan.matterId, body)
+          if (!rgate) return
           const ac = new AbortController()
           res.on('close', () => ac.abort())
           const rec = require('./activity').start({ matterId: plan.matterId, kind: 'plan', asked: plan.goal || '', client: clientOf(req) })
           const out = (e) => { rec.see(e); sendSse(res, e) }
           try {
-            const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(plan.matterId, () => planMod.run(body.id, { signal: ac.signal, onProgress: (ev) => out({ type: 'progress', ...ev }) }))))))
+            const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => policy.observeModels((m) => out({ type: 'model', ...m }), () => require('./redaction_check').within(rgate, () => policy.withMatter(plan.matterId, () => planMod.run(body.id, { signal: ac.signal, onProgress: (ev) => out({ type: 'progress', ...ev }) })))))))
             out({ type: 'done', status: r.status, report: r.report || null, waiting: r.steps.find((x) => x.status === 'waiting') || null })
             rec.finish({ aborted: ac.signal.aborted, files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])] })
             if (r.status === 'done' || r.status === 'failed') require('./hooks').run('after_workflow', { workflow: 'plan', files: [r.report, ...r.steps.flatMap((x) => x.result?.files || [])].filter(Boolean), stats: { status: r.status, steps: r.steps.length }, matterId: plan.matterId }).catch(() => {})
           } catch (err) {
-            out({ type: 'error', message: err.message })
-            rec.finish({ error: err.message })
+            const safe = safeErrMessage(err)
+            out({ type: 'error', message: safe })
+            rec.finish({ error: safe })
           }
           return res.end()
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        if (res.headersSent) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
-        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message })
+        const safe = safeErrMessage(err)
+        if (res.headersSent) { sendSse(res, { type: 'error', message: safe }); return res.end() }
+        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: safe })
       }
     }
 
@@ -858,11 +899,13 @@ async function handle(req, res) {
         if (p === '/api/skills/draft') {
           const ready = await engineReady()
           if (!ready?.ok) return sendJson(res, 503, { error: `model unavailable: ${ready.reason}` })
-          return sendJson(res, 200, await policy.withMatter(body.matterId || null, () => skillsMod.draft(body)))
+          const rgate = redactionGateJson(res, body.matterId || null, body)
+          if (!rgate) return
+          return sendJson(res, 200, await policy.withMatter(body.matterId || null, () => require('./redaction_check').within(rgate, () => skillsMod.draft(body))))
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message })
+        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: safeErrMessage(err) })
       }
     }
     if (req.method === 'POST' && p === '/api/workflows/playbooks/draft') {
@@ -872,14 +915,16 @@ async function handle(req, res) {
         if (!ready?.ok) return sendJson(res, 503, { error: `model unavailable: ${ready.reason}` })
         const matterId = body.matterId || null
         const folderDir = folderFor(body)
-        return sendJson(res, 200, await require('./folder').run(folderDir, () => policy.withMatter(matterId, () => require('./workflows').draftPlaybook({ ...body, matterId }))))
+        const rgate = redactionGateJson(res, matterId, body)
+        if (!rgate) return
+        return sendJson(res, 200, await require('./folder').run(folderDir, () => policy.withMatter(matterId, () => require('./redaction_check').within(rgate, () => require('./workflows').draftPlaybook({ ...body, matterId })))))
       } catch (err) {
-        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message })
+        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: safeErrMessage(err) })
       }
     }
     if (req.method === 'POST' && p === '/api/workflows/playbooks') {
       const body = await readBody(req)
-      try { return sendJson(res, 200, require('./workflows').savePlaybook(body.name, body.playbook)) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      try { return sendJson(res, 200, require('./workflows').savePlaybook(body.name, body.playbook)) } catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
     }
 
     // ── Decision models (System One API: Kev, our own, Jev) ─────────────
@@ -903,7 +948,7 @@ async function handle(req, res) {
           if (body.action === 'remove') return sendJson(res, 200, { model: gowa.remove() })
           if (body.action === 'unload') { gowa.unload(); return sendJson(res, 200, { model: gowa.status() }) }
           if (!gowa.manifest().files.length) return sendJson(res, 409, { error: gowa.MANIFEST.note, code: 'NOT_AVAILABLE', model: gowa.status() })
-          gowa.install().catch((err) => console.warn('[gowa] download failed:', err.message))
+          gowa.install().catch((err) => console.warn('[gowa] download failed:', safeErrMessage(err)))
           return sendJson(res, 202, { model: gowa.status() })
         }
         if (p === '/api/decide/tasks') {
@@ -928,7 +973,7 @@ async function handle(req, res) {
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: err.message, ...(err.code ? { code: err.code } : {}) })
+        return sendJson(res, err.code === 'POLICY_BLOCKED' ? 403 : 400, { error: safeErrMessage(err), ...(err.code ? { code: err.code } : {}) })
       }
     }
 
@@ -958,31 +1003,33 @@ async function handle(req, res) {
           const g = grid.get(body.id)
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
           let folderDir
-          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+          try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
           const ready = await engineReady()
           if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
+          const rgate = redactionGate(res, g.matterId, body)
+          if (!rgate) return
           const ac = new AbortController()
           res.on('close', () => ac.abort())
           const rec = require('./activity').start({ matterId: g.matterId, kind: 'grid', asked: g.title || '', client: clientOf(req) })
           const out = (e) => { rec.see(e); sendSse(res, e) }
           try {
-            const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(g.matterId, () => grid.run(body.id, {
+            const r = await rec.run(() => require('./folder').run(folderDir, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => require('./redaction_check').within(rgate, () => policy.withMatter(g.matterId, () => grid.run(body.id, {
               documents: body.documents, columns: body.columns, force: !!body.force, signal: ac.signal,
               onProgress: (ev) => out({ type: 'progress', ...ev }),
-            })))))
+            }))))))
             out({ type: 'done', stats: r.stats })
             rec.finish({ aborted: ac.signal.aborted })
             require('./hooks').run('after_workflow', { workflow: 'grid', files: [], stats: r.stats, matterId: g.matterId }).catch(() => {})
           } catch (err) {
-            out({ type: 'error', message: err.message })
-            rec.finish({ error: err.message })
+            out({ type: 'error', message: safeErrMessage(err) })
+            rec.finish({ error: safeErrMessage(err) })
           }
           return res.end()
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        if (res.headersSent) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
-        return sendJson(res, 400, { error: err.message })
+        if (res.headersSent) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -998,7 +1045,7 @@ async function handle(req, res) {
         else if (p !== '/api/mcp/reconnect') return sendJson(res, 404, { error: 'not found' })
         return sendJson(res, 200, { ok: true, servers: await mcpClient.connectAll() })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -1016,7 +1063,7 @@ async function handle(req, res) {
         const result = await runLibrarySync()
         return sendJson(res, 200, { ok: true, ...library.status(), result })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -1046,6 +1093,8 @@ async function handle(req, res) {
     }
     // The AI record (record.js): what the AI did, merged from the audit and activity logs; check, export, retention.
     if (p === '/api/record' || p.startsWith('/api/record/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const body = req.method === 'POST' ? await readBody(req) : {}
       const r = await require('./record').handle(req.method, p, url.searchParams, body)
@@ -1054,6 +1103,14 @@ async function handle(req, res) {
     if (req.method === 'POST' && p.startsWith('/api/matters')) {
       const body = await readBody(req)
       try {
+        // Purging is its own shape (a manifest, not a matter): dry-run unless
+        // the caller sends yes: true.
+        if (p === '/api/matters/purge') {
+          require('./workspace').setBase(require('./agent-config').load().workspace)
+          const r = require('./matter_purge').purge(body.id, { yes: body.yes === true })
+          if (r.purged) hub.publish('matter-changed', { matterId: body.id }, clientOf(req))
+          return sendJson(res, 200, r)
+        }
         let out
         if (p === '/api/matters') out = matters.create(body)
         else if (p === '/api/matters/update') out = matters.update(body.id, body.patch || {})
@@ -1067,11 +1124,19 @@ async function handle(req, res) {
         hub.publish('matter-changed', { matterId: out?.id || null }, clientOf(req))
         return sendJson(res, 200, { ok: true, matter: out })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
     // ── Model providers (bring your own model / key) ────────────────────
+    // Auth gate: provider config and secrets must not be readable or mutable
+    // by an unauthenticated local caller (pane or hub token). Only the
+    // /api/providers* surface is gated here; /api/local/* and /api/spend
+    // keep their own handling.
+    if (p === '/api/providers' || p.startsWith('/api/providers/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+    }
     if (req.method === 'GET' && p === '/api/providers') {
       const cur = providerSettings.load()
       const list = []
@@ -1095,24 +1160,34 @@ async function handle(req, res) {
       return sendJson(res, 200, { active: cur.active, ...(cur.unreadable ? { unreadable: true } : {}), groups: PROVIDER_GROUPS, providers: list, display: act ? act.display : null })
     }
 
-    // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): check, or switch on.
-    if (p === '/api/providers/retention') {
+    // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): read cached state, or switch on / refresh explicitly.
+    if (p === '/api/providers/retention' || p === '/api/providers/retention/refresh') {
+      let key = ''
       try {
         const retention = require('./providers/bedrock_retention')
+        const isRefresh = p === '/api/providers/retention/refresh'
         const id = req.method === 'GET' ? (url.searchParams.get('provider') || 'bedrock') : ((await readBody(req)).provider || 'bedrock')
         if (id !== 'bedrock') return sendJson(res, 400, { error: 'zero retention can be set here only for AWS Bedrock' })
         const d = providerSettings.resolve('bedrock')
-        const key = await secrets.getKey('bedrock')
+        key = await secrets.getKey('bedrock')
         if (!key) return sendJson(res, 400, { error: 'AWS Bedrock: no API key set yet', code: 'NO_KEY' })
-        if (req.method === 'GET') return sendJson(res, 200, { ok: true, ...(await retention.check(d, key)) })
-        if (req.method === 'POST') {
+        if (req.method === 'GET' && !isRefresh) {
+          // Read-only: return cached state only. No outbound network, no disk write.
+          const cached = retention.remembered(d.region || 'eu-central-1')
+          return sendJson(res, 200, { ok: true, mode: cached?.mode ?? null, confirmed: !!cached?.confirmed, checkedAt: cached?.checkedAt ?? null })
+        }
+        if (req.method === 'POST' && isRefresh) {
+          const st = await retention.check(d, key)
+          return sendJson(res, 200, { ok: true, ...st })
+        }
+        if (req.method === 'POST' && !isRefresh) {
           const r = await retention.setNone(d, key)
           hub.publish('provider-changed', { provider: 'bedrock' }, clientOf(req))
           return sendJson(res, 200, r)
         }
         return sendJson(res, 405, { error: 'use GET or POST' })
       } catch (err) {
-        return sendJson(res, 200, { ok: false, error: err.message })
+        return sendJson(res, 200, { ok: false, error: redactSecrets(String(err && err.message || ''), [key]) })
       }
     }
 
@@ -1132,28 +1207,33 @@ async function handle(req, res) {
         }
         return sendJson(res, 405, { error: 'use GET or POST' })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
     // Spending meter + monthly limit for online AI (spend.js).
-    if (req.method === 'GET' && p === '/api/spend') {
-      return sendJson(res, 200, require('./spend').status())
-    }
-    if (req.method === 'POST' && p === '/api/spend/cap') {
-      const body = await readBody(req)
-      try {
-        const st = require('./spend').setCap(body.cap === null || body.cap === '' || body.cap === undefined ? null : Number(body.cap))
-        hub.publish('provider-changed', {}, clientOf(req))
-        return sendJson(res, 200, st)
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+    if (p === '/api/spend' || p === '/api/spend/cap') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+      if (req.method === 'GET' && p === '/api/spend') {
+        return sendJson(res, 200, require('./spend').status())
       }
+      if (req.method === 'POST' && p === '/api/spend/cap') {
+        const body = await readBody(req)
+        try {
+          const st = require('./spend').setCap(body.cap === null || body.cap === '' || body.cap === undefined ? null : Number(body.cap))
+          hub.publish('provider-changed', {}, clientOf(req))
+          return sendJson(res, 200, st)
+        } catch (err) {
+          return sendJson(res, 400, { error: safeErrMessage(err) })
+        }
+      }
+      return sendJson(res, 405, { error: 'method not allowed' })
     }
 
     // "Download a local model": Ollama / llama.cpp on this computer (local_models.js).
     if (req.method === 'GET' && p === '/api/local/detect') {
-      return sendJson(res, 200, await localModels.detect())
+      return sendJson(res, 200, await localModels.detect(new URL(req.url, 'http://127.0.0.1').searchParams.get('task')))
     }
     if (req.method === 'GET' && p === '/api/local/models') {
       return sendJson(res, 200, await localModels.installed())
@@ -1166,7 +1246,7 @@ async function handle(req, res) {
         hub.publish('provider-changed', { provider: providerSettings.load().active }, clientOf(req))
         return sendJson(res, 200, r)
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
     if (req.method === 'POST' && p === '/api/local/pull') {
@@ -1182,7 +1262,7 @@ async function handle(req, res) {
         hub.publish('provider-changed', { provider: 'local-server' }, clientOf(req))
         sendSse(res, { type: 'done', model: r.model, active: body.use !== false ? 'local-server' : providerSettings.load().active })
       } catch (err) {
-        if (!ac.signal.aborted) sendSse(res, { type: 'error', message: err.message })
+        if (!ac.signal.aborted) sendSse(res, { type: 'error', message: safeErrMessage(err) })
       }
       return res.end()
     }
@@ -1202,12 +1282,12 @@ async function handle(req, res) {
         hub.publish('provider-changed', {}, clientOf(req))
         return sendJson(res, 200, { ok: true, ...providerSettings.load() })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
     if (req.method === 'POST' && p === '/api/providers/key') {
-      const body = await readBody(req)
+      const body = await readBody(req, 0.25)
       try {
         if (!PROVIDERS[body.provider]) throw new Error(`unknown provider: ${body.provider}`)
         if (body.key === null || body.key === '') await secrets.deleteKey(body.provider)
@@ -1215,22 +1295,26 @@ async function handle(req, res) {
         hub.publish('provider-changed', { provider: body.provider }, clientOf(req))
         return sendJson(res, 200, { ok: true, provider: body.provider, hasKey: await secrets.hasKey(body.provider) })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
     if (req.method === 'POST' && p === '/api/providers/test') {
-      const body = await readBody(req)
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+      const body = await readBody(req, 0.25)
       try {
         const r = await policy.withMatter(body.matterId, () => testProvider(body.provider || providerSettings.load().active))
         return sendJson(res, 200, r)
       } catch (err) {
-        return sendJson(res, 200, { ok: false, error: err.message, code: err.code || null })
+        return sendJson(res, 200, { ok: false, error: safeErrMessage(err), code: err.code || null })
       }
     }
 
     // ── Redaction check (redaction_check.js): what is hidden before online AI ──
     if (p === '/api/redaction' || p.startsWith('/api/redaction/')) {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (req.method === 'POST' && !pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const check = require('./redaction_check')
       const ner = require('./pii_ner')
       try {
@@ -1255,7 +1339,7 @@ async function handle(req, res) {
           for (const f of (Array.isArray(body.files) ? body.files : []).filter((x) => typeof x === 'string').slice(0, 50)) {
             try {
               require('./workspace').setBase(require('./agent-config').load().workspace)
-              const r = await require('./read').readDocument({ file: require('./workflows_docs').resolveDoc(matterId, f), name: path.basename(f) }, { ocr: false })
+              const r = await require('./read').readDocument({ file: require('./workflows_docs').resolveDoc(matterId, f, { strict: true }), name: path.basename(f) }, { ocr: false })
               items.push({ name: r.name, text: r.text })
             } catch { /* not readable here: the run reports it */ }
           }
@@ -1270,43 +1354,69 @@ async function handle(req, res) {
           // No ONNX runtime here (CLI tarball, Homebrew): nothing to download that could run.
           const st = ner.status()
           if (!st.available) return sendJson(res, 409, { error: st.runtime?.reason === 'not-bundled' ? 'The name finder needs the desktop app.' : `The name finder cannot run on this computer: ${st.runtime?.error || 'the ONNX runtime does not load'}`, code: 'ONNX_UNAVAILABLE', model: st })
-          ner.install().catch((err) => console.warn('[redaction] model download failed:', err.message))
+          ner.install().catch((err) => console.warn('[redaction] model download failed:', safeErrMessage(err)))
           return sendJson(res, 200, { model: ner.status() })
         }
         return sendJson(res, 404, { error: 'not found' })
       } catch (err) {
-        return sendJson(res, err.code === 'CHECK_EXPIRED' ? 410 : 400, { error: err.message, ...(err.code ? { code: err.code } : {}) })
+        return sendJson(res, err.code === 'CHECK_EXPIRED' ? 410 : 400, { error: safeErrMessage(err), ...(err.code ? { code: err.code } : {}) })
       }
     }
 
     // ── Data policy (where client data may go, per matter) ──────────────
-    if (req.method === 'GET' && p === '/api/policy') {
-      return sendJson(res, 200, { ...policy.load(), modes: policy.MODES, auditLog: policy.AUDIT_PATH })
-    }
-
-    if (req.method === 'POST' && p === '/api/policy') {
-      const body = await readBody(req)
-      try {
-        const saved = policy.setRule(body.matterId || null, body.rule)
-        hub.publish('policy-changed', {}, clientOf(req))
-        return sendJson(res, 200, { ok: true, ...saved })
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+    if (p === '/api/policy') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+      if (req.method === 'GET') {
+        return sendJson(res, 200, { ...policy.load(), modes: policy.MODES, auditLog: policy.AUDIT_PATH })
       }
+      if (req.method === 'POST') {
+        const body = await readBody(req)
+        try {
+          const saved = policy.setRule(body.matterId || null, body.rule)
+          hub.publish('policy-changed', {}, clientOf(req))
+          return sendJson(res, 200, { ok: true, ...saved })
+        } catch (err) {
+          return sendJson(res, 400, { error: safeErrMessage(err) })
+        }
+      }
+      return sendJson(res, 405, { error: 'method not allowed' })
     }
 
+    // Cache-only: no network, no tiers.json write. Use POST /api/setup/status/refresh
+    // (hub/pane token gated by global POST guard) to fetch the remote registry.
     if (req.method === 'GET' && p === '/api/setup/status') {
+      const cached = downloads.readRegistryCache()
       return sendJson(res, 200, {
         token: !!loadToken(),
         model: resolveModelPath() ? config.LLM_MODEL : null,
         models: await downloads.installedModels(),
         packs: packStore.installedJurisdictions(),
-        available: await downloads.fetchRegistry().then((r) => r.models ? Object.keys(r.models) : []).catch(() => []),
+        available: cached?.models ? Object.keys(cached.models) : [],
       })
+    }
+
+    if (req.method === 'POST' && p === '/api/setup/status/refresh') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
+      try {
+        const reg = await downloads.fetchRegistry(true)
+        return sendJson(res, 200, {
+          token: !!loadToken(),
+          model: resolveModelPath() ? config.LLM_MODEL : null,
+          models: await downloads.installedModels(),
+          packs: packStore.installedJurisdictions(),
+          available: reg?.models ? Object.keys(reg.models) : [],
+        })
+      } catch (err) {
+        return sendJson(res, 502, { error: safeErrMessage(err) })
+      }
     }
 
     // Save the login token (the one paste-out-of-website token).
     if (req.method === 'POST' && p === '/api/config/token') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req)
       if (!body.token) return sendJson(res, 400, { error: 'missing token' })
       saveToken(body.token)
@@ -1323,9 +1433,12 @@ async function handle(req, res) {
         await downloads.downloadModel(variant, { onProgress: (e) => sendSse(res, e) })
         const s = await ensureLlama()
         llamaState = s
-        sendSse(res, { type: 'done', model: variant, llama: s })
+        // A downloaded model that does not start is not "done": the user would
+        // see success and then a silent chat.
+        if (!s.ok) sendSse(res, { type: 'error', code: s.code || 'ENGINE_UNAVAILABLE', retryable: s.retryable !== false, message: `model downloaded but the local AI did not start: ${s.reason}` })
+        else sendSse(res, { type: 'done', model: variant, llama: s })
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeErrMessage(err) })
       }
       return res.end()
     }
@@ -1346,7 +1459,7 @@ async function handle(req, res) {
         watchdog.check().catch(() => {})
         sendSse(res, { type: 'done', result })
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeErrMessage(err) })
       }
       return res.end()
     }
@@ -1372,7 +1485,7 @@ async function handle(req, res) {
         const saved = agentCfg.save({ depth: body.depth, applyMode: body.applyMode, autopilot: body.autopilot, answerLang: body.answerLang, uiLang: body.uiLang })
         return sendJson(res, 200, { ok: true, ...saved })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -1384,6 +1497,8 @@ async function handle(req, res) {
     // Manual "check now" — forces a manifest poll (used by the pane's
     // Check-again button; the 6h timer also polls automatically).
     if (req.method === 'POST' && p === '/api/update/check') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       try {
         const r = await updater.check({ silent: false })
         return sendJson(res, 200, updater.getState())
@@ -1394,25 +1509,29 @@ async function handle(req, res) {
 
     // Download the available update — SSE progress.
     if (req.method === 'POST' && p === '/api/update/download') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       try {
         const path = await updater.download()
         sendSse(res, { type: 'done', artifactPath: path, version: updater.pendingVersion })
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeErrMessage(err) })
       }
       return res.end()
     }
 
     // Apply the downloaded update + restart the sidecar.
     if (req.method === 'POST' && p === '/api/update/apply') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       try {
         const backup = await updater.apply()
         sendSse(res, { type: 'done', version: updater.pendingVersion, backup })
         setTimeout(() => updater.restart(), 1500)
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeErrMessage(err) })
       }
       return res.end()
     }
@@ -1448,7 +1567,7 @@ async function handle(req, res) {
         const result = await packStore.removePack(body.jurisdiction)
         return sendJson(res, 200, result)
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
@@ -1464,7 +1583,7 @@ async function handle(req, res) {
         })
         sendSse(res, { type: 'done', result })
       } catch (err) {
-        sendSse(res, { type: 'error', message: err.message })
+        sendSse(res, { type: 'error', message: safeErrMessage(err) })
       }
       return res.end()
     }
@@ -1488,6 +1607,8 @@ async function handle(req, res) {
 
     // Full analyze: map → per-section agent analysis → suggestions → SSE
     if (req.method === 'POST' && p === '/api/document/analyze') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       // Contract review, clause by clause. Optional: side (whom we act
       // for), playbook (a firm checklist), focus (topics), interactive
       // (permission cards). Streams `step` (kind: clause, position,
@@ -1513,7 +1634,7 @@ async function handle(req, res) {
         try {
           require('./workspace').setBase(require('./agent-config').load().workspace)
           checks = require('./workflows').loadPlaybook(opts.playbook).checks
-        } catch (err) { sendSse(res, { type: 'warning', message: `The firm checklist could not be loaded (${err.message}); reviewing without it.` }) }
+        } catch (err) { sendSse(res, { type: 'warning', message: `The firm checklist could not be loaded (${safeErrMessage(err)}); reviewing without it.` }) }
       }
       const map = entry.doc.map()
       const context = {
@@ -1537,7 +1658,7 @@ async function handle(req, res) {
             const r = await policy.withMatter(mid, () => runAction(context, review.clausePrompt({ section: s, position, total: sections.length, opts, checks }), (e) => { if (e.type !== 'done' && e.type !== 'text') sendSse(res, e) }, { signal: ac.signal }))
             for (const sug of r.suggestions) { comments++; sendSse(res, { type: 'suggestion', suggestion: { ...sug, clause: { index: s.index, heading: s.heading || '', position } } }) }
           } catch (err) {
-            sendSse(res, { type: 'error', message: `section ${s.index}: ${err.message}`, clause: { index: s.index, heading: s.heading || '' }, recoverable: true })
+            sendSse(res, { type: 'error', message: `section ${s.index}: ${safeErrMessage(err)}`, clause: { index: s.index, heading: s.heading || '' }, recoverable: true })
             if (err.code === 'CHECK_NEEDED') break
           }
         }
@@ -1553,15 +1674,17 @@ async function handle(req, res) {
         require('./workspace').setBase(require('./agent-config').load().workspace)
         const entry = body.docId ? getDoc(body) : null
         const matterId = body.matterId || (entry ? matterIdFor(body, entry) : null)
-        const file = require('./review').exportReview({ title: body.title, side: body.side, findings: body.findings, format: body.format, matterLabel: require('./workflows').matterLabel(matterId) })
+        const file = require('./review').exportReview({ title: body.title, side: body.side, findings: body.findings, format: body.format, matterId })
         return sendJson(res, 200, { file })
       } catch (err) {
-        return sendJson(res, 400, { error: err.message })
+        return sendJson(res, 400, { error: safeErrMessage(err) })
       }
     }
 
     // What OpenLex did per request (activity.js): asked, looked at, where data went, result.
     if (req.method === 'GET' && p === '/api/activity') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       return sendJson(res, 200, { activity: require('./activity').list(url.searchParams.get('matterId') || null, +(url.searchParams.get('limit') || 20)) })
     }
     // ── documents: attach (read on this computer), analyse, export ──────────
@@ -1572,7 +1695,7 @@ async function handle(req, res) {
       const limits = require('./limits')
       let body
       try { body = await readBody(req, limits.maxFileMB() * 1.37 + 1) } catch (err) {
-        return sendJson(res, 413, { error: /too large/.test(err.message) ? limits.tooLargeMessage('This file', +(req.headers['content-length'] || 0) / 1.37) : err.message, code: 'FILE_TOO_LARGE' })
+        return sendJson(res, 413, { error: /too large/.test(err.message) ? limits.tooLargeMessage('This file', +(req.headers['content-length'] || 0) / 1.37) : safeErrMessage(err), code: 'FILE_TOO_LARGE' })
       }
       try {
         require('./workspace').setBase(require('./agent-config').load().workspace)
@@ -1583,7 +1706,7 @@ async function handle(req, res) {
         }))
         return sendJson(res, 200, { attachment: att })
       } catch (err) {
-        return sendJson(res, err.code === 'FILE_TOO_LARGE' ? 413 : 400, { error: err.message, ...(err.code ? { code: err.code } : {}) })
+        return sendJson(res, err.code === 'FILE_TOO_LARGE' ? 413 : 400, { error: safeErrMessage(err), ...(err.code ? { code: err.code } : {}) })
       }
     }
     // An attached document's text (DocumentView): ?id=&offset=&limit= (characters).
@@ -1595,18 +1718,18 @@ async function handle(req, res) {
         const offset = Math.max(0, +(url.searchParams.get('offset') || 0))
         const limit = Math.min(2000000, Math.max(1000, +(url.searchParams.get('limit') || 400000)))
         return sendJson(res, 200, { attachment: at.meta(id), text: text.slice(offset, offset + limit), offset, total: text.length, more: offset + limit < text.length })
-      } catch (err) { return sendJson(res, 404, { error: err.message }) }
+      } catch (err) { return sendJson(res, 404, { error: safeErrMessage(err) }) }
     }
     // The full document analysis as a chat turn (the app's /analyse and
     // drop-a-document): live steps, then an `analysis` event with the
     // result; the turn is kept in the matter's conversation.
     if (req.method === 'POST' && p === '/api/analyse') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req, 20)
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       let folderDir
-      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
-      const ready = await engineReady()
-      if (!ready?.ok) { sendSse(res, { type: 'error', message: `model unavailable: ${ready.reason}` }); return res.end() }
+      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       const matterId = body.matterId || null
@@ -1614,7 +1737,7 @@ async function handle(req, res) {
       const attachments = Array.isArray(body.attachments) ? body.attachments.filter((x) => typeof x === 'string').slice(0, 20) : []
       const files = Array.isArray(body.files) ? body.files : body.file ? [body.file] : []
       let names = []
-      try { names = [...attachments.map((id) => require('./attachments').meta(id).name), ...files.map((f) => path.basename(String(f)))] } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      try { names = [...attachments.map((id) => require('./attachments').meta(id).name), ...files.map((f) => path.basename(String(f)))] } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
       if (!names.length && !body.text) { sendSse(res, { type: 'error', message: 'Attach a document (or name one of the matter) to analyse.' }); return res.end() }
       const asked = String(body.message || `/analyse ${names.join(', ')}`).slice(0, 2000)
       const rgate = redactionGate(res, matterId, body)
@@ -1631,34 +1754,53 @@ async function handle(req, res) {
         sendSse(res, e)
       }
       const steps = require('./analysis').stepWords
+      // The record starts before the engine check so a dead engine lands
+      // in it as failed — panel and KI-Protokoll must agree (F-06).
+      const ready = await engineReady()
+      if (!ready?.ok) {
+        const msg = `model unavailable: ${ready.reason}`
+        out({ type: 'error', message: msg })
+        rec.finish({ error: msg })
+        return res.end()
+      }
       try {
         const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterId, () => require('./analysis').runAnalyse({
-          matterId, attachments, files, text: body.text, name: body.name, focus: body.focus, signal: ac.signal,
+          matterId, attachments, files, text: body.text, name: body.name, focus: body.focus, signal: ac.signal, strict: true,
           onProgress: (ev) => out({ type: 'step', kind: 'analyse', plain: steps(ev), ...ev }),
         })))))))
         for (const a of r.analyses) out({ type: 'analysis', analysis: a })
+        // Zero analyses rendered ⇒ honest failure, never a bare `done` (F-06).
+        if (!r.analyses.length && !ac.signal.aborted) {
+          const msg = 'The analysis produced no findings — the model gave no usable answer. No report was written.'
+          out({ type: 'error', message: msg })
+          rec.finish({ error: msg })
+          return res.end()
+        }
         const text = r.analyses.map((a) => require('./analysis').brief(a)).join('\n\n')
         if (body.sessionId && r.analyses.length) {
           const { Session } = require('./session')
-          new Session(String(body.sessionId)).append(asked, text, { matterId, client: clientOf(req), data: turn.data, stopped: ac.signal.aborted, results: r.analyses.map((a) => ({ kind: 'analysis', id: a.id, name: a.document.name })) })
+          const kept = new Session(String(body.sessionId)).append(asked, text, { matterId, client: clientOf(req), data: turn.data, stopped: ac.signal.aborted, results: r.analyses.map((a) => ({ kind: 'analysis', id: a.id, name: a.document.name })) })
+          if (!kept.ok) out({ type: 'warning', message: `This conversation is not being saved (${kept.error}). Copy the answer if you need it.` })
         }
         out({ type: 'done', stopped: ac.signal.aborted, files: r.files, stats: r.stats })
         rec.finish({ aborted: ac.signal.aborted, files: r.files || [] })
       } catch (err) {
-        out({ type: 'error', message: err.message })
-        rec.finish({ error: err.message })
+        // User stop mid-analysis is 'stopped' in panel and record alike —
+        // never reclassify it as a failure (F-06 review major).
+        if (ac.signal.aborted) rec.finish({ aborted: true })
+        else { out({ type: 'error', message: safeErrMessage(err) }); rec.finish({ error: safeErrMessage(err) }) }
       }
       return res.end()
     }
     if (req.method === 'GET' && p === '/api/analysis') {
-      try { return sendJson(res, 200, { analysis: require('./analysis').get(url.searchParams.get('id')) }) } catch (err) { return sendJson(res, 404, { error: err.message }) }
+      try { return sendJson(res, 200, { analysis: require('./analysis').get(url.searchParams.get('id')) }) } catch (err) { return sendJson(res, 404, { error: safeErrMessage(err) }) }
     }
     if (req.method === 'POST' && p === '/api/analysis/export') {
       const body = await readBody(req)
       try {
         require('./workspace').setBase(require('./agent-config').load().workspace)
-        return sendJson(res, 200, require('./analysis').exportAnalysis(body.id, body.format))
-      } catch (err) { return sendJson(res, 400, { error: err.message }) }
+        return sendJson(res, 200, require('./analysis').exportAnalysis(body.id, body.format, { write: body.write !== false }))
+      } catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
     }
     if (p === '/api/config/local-memory') {
       const body = req.method === 'POST' ? await readBody(req) : {}
@@ -1673,7 +1815,7 @@ async function handle(req, res) {
       require('./workspace').setBase(require('./agent-config').load().workspace)
       const mod = p === '/api/find' ? require('./find') : p.startsWith('/api/saved') ? require('./saved') : p.startsWith('/api/investigat') ? require('./investigate') : p.startsWith('/api/diligence') ? require('./diligence') : require('./draft')
       let folderDir = null
-      try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
       const r = await require('./folder').run(folderDir, () => mod.handle(req.method, p, url.searchParams, body))
       if (r) return sendJson(res, r.status, r.json)
     }
@@ -1681,12 +1823,14 @@ async function handle(req, res) {
       const body = req.method === 'POST' ? await readBody(req) : {}
       require('./workspace').setBase(require('./agent-config').load().workspace)
       let folderDir = null
-      try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      try { folderDir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
       const r = await require('./folder').run(folderDir, () => require('./batch').handle(req.method, p, url.searchParams, body))
       if (r) return sendJson(res, r.status, r.json)
     }
 
     if (req.method === 'POST' && p === '/api/chat') {
+      const pane = req.headers['sec-fetch-site'] === 'same-origin'
+      if (!pane && !hub.tokenOk(req)) return sendJson(res, 401, { error: 'hub token required' })
       const body = await readBody(req, 20)
       const entry = getDoc(body)
       // Attached documents (POST /api/document/read): their text becomes the
@@ -1700,7 +1844,7 @@ async function handle(req, res) {
           body.files = [...new Set([...(Array.isArray(body.files) ? body.files : []), ...attached.names])]
         } catch (err) {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
-          sendSse(res, { type: 'error', message: `The attached document is no longer available (${err.message}); attach it again.` })
+          sendSse(res, { type: 'error', message: `The attached document is no longer available (${safeErrMessage(err)}); attach it again.` })
           return res.end()
         }
       }
@@ -1711,16 +1855,12 @@ async function handle(req, res) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
       // The working folder (folder.js): checked before anything runs.
       let folderDir
-      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
-      // Llama may have died since startup (crash, model reload, tunnel
-      // flap) — the chat path must recover instead of surfacing raw
-      // ECONNREFUSED. ensureLlama probes (fast when a server is up) and
-      // respawns the local one when nothing answers.
-      const ready = await engineReady()
-      if (!ready?.ok) {
-        sendSse(res, { type: 'error', message: `local engine unavailable: ${ready.reason || 'unknown'} — Settings → Download model, then retry` })
-        return res.end()
-      }
+      try { folderDir = folderFor(body) } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
+      // The local engine is brought up only when a local candidate is actually
+      // tried (llm.routed → opts.ensureLocal): a broken local must not block a
+      // cloud answer, and a broken cloud must not block the local model.
+      // Its typed failure and the "Preparing the local AI…" status (#546) are
+      // reported by ensureLocal below.
       // The conversation: the window's own (sessionId: the terminal app and
       // the desktop app, one per matter conversation), else this document's.
       const { Session } = require('./session')
@@ -1749,7 +1889,7 @@ async function handle(req, res) {
           const inv = skillsMod.parseInvocation(body.message)
           if (inv) { skill = inv.skill; body.message = inv.message || `Apply the "${inv.skill.title}" skill to this document.` }
         }
-      } catch (err) { sendSse(res, { type: 'error', message: err.message }); return res.end() }
+      } catch (err) { sendSse(res, { type: 'error', message: safeErrMessage(err) }); return res.end() }
       // The redaction check: before anything goes to an online AI, the lawyer saw what is hidden.
       const rgate = redactionGate(res, matterIdFor(body, entry), body)
       if (!rgate) return
@@ -1788,12 +1928,30 @@ async function handle(req, res) {
       const ac = new AbortController()
       res.on('close', () => ac.abort())
       // The turn in the conversation every window shows (stopped ones too).
-      const keep = (text, stopped) => session.append(body.message, text, { matterId: matterIdFor(body, entry), client: clientOf(req), agent: agent && agent.name !== 'associate' ? agent.name : null, ...turn, stopped })
+      const keepMeta = { matterId: matterIdFor(body, entry), client: clientOf(req), agent: agent && agent.name !== 'associate' ? agent.name : null }
+      const notSaved = (error) => out({ type: 'warning', message: `This conversation is not being saved (${error}). Copy the answer if you need it.` })
+      // Save the question BEFORE inference: a crash, a hang or a provider error
+      // must not lose the turn (owner-found: conversations disappeared).
+      const asked = session.appendUser(body.message, { ...keepMeta, ...turn })
+      if (!asked.ok) notSaved(asked.error)
+      let kept = false
+      const keep = (text, stopped, extra = {}) => {
+        kept = true
+        const r = session.appendAssistant(text, { ...keepMeta, ...turn, stopped, ...extra })
+        if (!r.ok) notSaved(r.error)
+      }
+      // Called by llm.routed before a local candidate runs: recovers a dead
+      // llama-server and reports a typed failure the router can fall through.
+      const ensureLocal = async () => {
+        out({ type: 'status', phase: 'engine', message: 'Preparing the local AI…' })
+        const s = await engineReady()
+        if (!s?.ok) throw Object.assign(new Error(`local engine unavailable: ${s?.reason || 'unknown'}`), { code: s?.code || 'ENGINE_UNAVAILABLE' })
+      }
       try {
         // Permissions: an interactive front end answers "may OpenLex …?"
         // questions on this stream; anything else fails closed (deny).
-        const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterIdFor(body, entry), () => agentsMod.run(agent, () => runAction(context, body.message, out, { signal: ac.signal, skill, agent }))))))))
-        // Conversation memory: persist the exchange (best-effort; the
+        const r = await rec.run(() => require('./folder').run(folderDir, () => require('./permissions').session(permissionSession(body, res, ac.signal), () => require('./redaction_check').within(rgate, () => policy.observeModels((m) => out({ type: 'model', ...m }), () => policy.withMatter(matterIdFor(body, entry), () => agentsMod.run(agent, () => runAction(context, body.message, out, { signal: ac.signal, skill, agent, sessionId: session.id, ensureLocal }))))))))
+        // Conversation memory: the answer for the question saved above (the
         // model's streamed prose already went out token-by-token).
         keep(ac.signal.aborted ? shown : r.text, ac.signal.aborted || !!r.stopped)
         // Firm hooks at the answer (hooks.js): warn → note; deny → withheld.
@@ -1806,12 +1964,12 @@ async function handle(req, res) {
           // streamed=true → the write phase already streamed the prose token
           // by token; skip the duplicate final event.
           if (!r.streamed) out({ type: 'text', text: r.text + '\n' })
-          for (const w of gate.warnings) out({ type: 'warning', message: w })
+          for (const w of gate.warnings) out({ type: 'warning', firm: true, message: w })
         }
         for (const sug of r.suggestions) {
           if (hooks.has('on_suggestion')) {
             const g = await rec.run(() => hooks.run('on_suggestion', { text: sug.proposed_text || '', summary: sug.summary || '', severity: sug.severity, matterId: mid }))
-            if (g.decision === 'deny') { out({ type: 'warning', message: `A suggestion was removed by a firm rule: ${g.reason}` }); continue }
+            if (g.decision === 'deny') { out({ type: 'warning', firm: true, message: `A suggestion was removed by a firm rule: ${g.reason}` }); continue }
             if (g.flags.length || g.warnings.length) sug.flags = [...g.flags, ...g.warnings]
           }
           out({ type: 'suggestion', suggestion: sug })
@@ -1819,9 +1977,16 @@ async function handle(req, res) {
         out({ type: 'done' })
         rec.finish({ aborted: ac.signal.aborted })
       } catch (err) {
-        if (ac.signal.aborted) keep(shown, true)
-        out({ type: 'error', message: err.message })
-        rec.finish({ error: err.message })
+        // The question is already on disk; record what happened so reopening the
+        // conversation does not show a question that silently lost its answer.
+        if (!kept) {
+          if (ac.signal.aborted) keep(shown, true)
+          else keep(`(no answer: ${safeErrMessage(err)})`, false, { error: true })
+        }
+        let retryable = true
+        try { retryable = require('./llm').retryable(err.message) } catch { /* keep true */ }
+        out({ type: 'error', message: safeErrMessage(err), retryable })
+        rec.finish({ error: safeErrMessage(err) })
       }
       return res.end()
     }
@@ -1850,8 +2015,9 @@ async function handle(req, res) {
       const fo = require('./folder')
       const perms = require('./permissions')
       require('./workspace').setBase(require('./agent-config').load().workspace)
+      if (body.matterId) body.path = require('./matterpath').normaliseSavePath(body.matterId, body.path)
       let dir
-      try { dir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: err.message }) }
+      try { dir = folderFor(body) } catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
       return fo.run(dir, () => {
         const args = { path: String(body.path || ''), content: '' }
         const ev = perms.evaluate('write_file', args, { matterId: body.matterId || null })
@@ -1866,7 +2032,7 @@ async function handle(req, res) {
           const loc = fo.write(args.path, String(body.content ?? ''))
           require('./policy').audit({ provider: 'permissions', model: null, call: 'write_file', decision: 'allowed', by: ev.decision === 'allow' ? `rule:${ev.source}` : 'lawyer', client: clientOf(req) })
           return sendJson(res, 200, { saved: loc.abs, short: fo.tilde(loc.abs) })
-        } catch (err) { return sendJson(res, 400, { error: err.message }) }
+        } catch (err) { return sendJson(res, 400, { error: safeErrMessage(err) }) }
       })
     }
     if (req.method === 'POST' && p === '/api/workspace/reveal') {
@@ -1878,6 +2044,8 @@ async function handle(req, res) {
       if (body.path) {
         try { target = ws.resolve(body.path) } catch { /* keep base */ }
       }
+      // A draft's folder may not exist yet (nothing exported): create it so Open folder lands somewhere real.
+      try { require('fs').mkdirSync(target, { recursive: true }) } catch { /* the reveal below is best-effort */ }
       const { execFile } = require('child_process')
       if (process.platform === 'darwin') execFile('open', ['-R', target], () => {})
       else execFile('explorer.exe', ['/select,', target], () => {})
@@ -1933,9 +2101,9 @@ async function handle(req, res) {
       return sendJson(res, r.status, r.json)
     }
 
-    return sendJson(res, 404, { error: 'not found', path: p })
+    return sendJson(res, 404, { error: 'not found' })
   } catch (err) {
-    if (!res.headersSent) sendJson(res, err.status || 500, { error: err.message })
+    if (!res.headersSent) sendJson(res, err.status || 500, { error: safeErrMessage(err) })
     else res.end()
   }
 }
@@ -1964,7 +2132,7 @@ server.listen(config.PORT, '127.0.0.1', () => {
     const keep = () => { for (const r of record.applyRetention()) console.log('[record] retention:', r.name, r.error || `${r.removed.count} old entries removed`) }
     keep()
     setInterval(keep, 24 * 3600 * 1000).unref()
-  } catch (err) { console.warn('[record] startup failed:', err.message) }
+  } catch (err) { console.warn('[record] startup failed:', safeErrMessage(err)) }
   // Monitors (Phase 7.4): check due watches every 15 minutes while the engine runs.
   if (process.env.OPENLEX_MONITORS !== '0') require('./monitors').startScheduler()
   if (process.env.OPENLEX_MONITORS !== '0') require('./web/ris').startNightly() // RIS local copy, only in the hours the RIS terms allow (opt-in)
@@ -1976,11 +2144,11 @@ server.listen(config.PORT, '127.0.0.1', () => {
   // Connectors: start configured MCP servers (their tools join the agent).
   mcpClient.connectAll().then((st) => {
     for (const sv of st) console.log(`[mcp] ${sv.name}: ${sv.connected ? `${sv.tools.length} tools` : `not connected (${sv.error || 'disabled'})`}`)
-  }).catch((err) => console.warn('[mcp] connect failed:', err.message))
+  }).catch((err) => console.warn('[mcp] connect failed:', safeErrMessage(err)))
   process.on('exit', () => mcpClient.stopAll())
   // Firm library: catch up on changes made while we were down, then watch.
   if (library.status().folders.length) {
-    runLibrarySync().then(logLibrarySync).catch((err) => console.warn('[library] startup sync failed:', err.message))
+    runLibrarySync().then(logLibrarySync).catch((err) => console.warn('[library] startup sync failed:', safeErrMessage(err)))
     library.watchAll({ onSync: logLibrarySync })
   }
   // Announce ourselves to the desktop app (offline discovery via file).

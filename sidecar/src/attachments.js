@@ -27,7 +27,10 @@ const KEEP_DAYS = 30
 const ID_RE = /^att_[a-f0-9]{16}$/
 
 const file = (id, ext) => path.join(DIR, `${id}.${ext}`)
-function validId(id) { if (!ID_RE.test(String(id || ''))) throw new Error('unknown attachment'); return String(id) }
+function validId(id) { if (!ID_RE.test(String(id || ''))) { const e = new Error('unknown attachment'); e.code = 'ATTACHMENT_UNKNOWN'; throw e } return String(id) }
+
+function missingError(id) { const e = new Error(`attachment not found: ${id}`); e.code = 'ATTACHMENT_MISSING'; return e }
+function corruptError(id, why) { const e = new Error(`attachment corrupt: ${id}${why ? ' (' + why + ')' : ''}`); e.code = 'ATTACHMENT_CORRUPT'; return e }
 
 /** Where this matter's documents may go, in words (the data policy). */
 function where(matterId) {
@@ -66,7 +69,7 @@ async function add({ name, buffer, file: f, matterId = null, sessionId = null, o
   if (!gate.allowed) { const e = new Error(`Attaching ${label} is not allowed by your firm's rules.`); e.code = 'NOT_ALLOWED'; throw e }
   let src
   if (buffer) src = { buffer: Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer), name: label }
-  else if (f) src = { file: require('./workflows_docs').resolveDoc(matterId, String(f)), name: label }
+  else if (f) src = { file: require('./workflows_docs').resolveDoc(matterId, String(f), {strict: true}), name: label }
   else throw new Error('nothing to attach: send the file (name + data) or a document of the matter (file)')
   const r = await require('./read').readDocument(src, { ocr })
   if (!r.text.trim()) { const e = new Error(`${label}: no text found${r.kind === 'pdf' ? ' (a scan where text recognition found nothing?)' : ''}`); e.code = 'EMPTY'; throw e }
@@ -96,11 +99,25 @@ function describe(meta, text) {
 }
 
 function meta(id) {
-  return JSON.parse(fs.readFileSync(file(validId(id), 'json'), 'utf8'))
+  const v = validId(id)
+  const p = file(v, 'json')
+  if (!fs.existsSync(p)) throw missingError(v)
+  let raw
+  try { raw = fs.readFileSync(p, 'utf8') } catch (e) { throw missingError(v) }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (e) { throw corruptError(v, 'bad json') }
+  if (!parsed || typeof parsed !== 'object') throw corruptError(v, 'not an object')
+  return parsed
 }
 
 function text(id) {
-  return fs.readFileSync(file(validId(id), 'txt'), 'utf8')
+  const v = validId(id)
+  const p = file(v, 'txt')
+  if (!fs.existsSync(p)) throw missingError(v)
+  let raw
+  try { raw = fs.readFileSync(p, 'utf8') } catch (e) { throw missingError(v) }
+  if (raw.trim() === '') throw corruptError(v, 'empty text')
+  return raw
 }
 
 /** { name, text } for each id (unknown ids throw). */

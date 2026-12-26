@@ -21,6 +21,7 @@ const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
+const { icsOneLine } = require('./csv_safe')
 
 const LIST_DIR = path.join(DATA_DIR, 'lists')
 const STATUSES = ['open', 'done', 'blocked', 'n/a']
@@ -203,14 +204,14 @@ function seedFromFile(id, csvPath, opts = {}, by) {
 /** Workflow CSVs in a matter's folder that can seed a list (newest first). */
 function sources(matterId) {
   const ws = require('./workspace')
-  const folder = ws.matterFolder(require('./workflows').matterLabel(matterId))
+  const folder = require('./matterpath').readFolder(matterId)
   return ws.listFiles(folder).filter((f) => /(^|\/)(chronology|review)-[^/]*\.csv$/.test(f.path))
     .map((f) => ({ file: path.join(folder, path.basename(f.path)), name: path.basename(f.path), kind: path.basename(f.path).startsWith('review') ? 'review' : 'chronology' }))
     .sort((a, b) => ((b.name.match(/\d{4}-\d{2}-\d{2}/) || [''])[0]).localeCompare((a.name.match(/\d{4}-\d{2}-\d{2}/) || [''])[0]) || a.name.localeCompare(b.name))
 }
 
 // ── export ───────────────────────────────────────────────────────────────
-const icsText = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n').slice(0, 200)
+const icsText = (s) => icsOneLine(s).replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => `\\${c}`).slice(0, 200)
 
 function toICS(list) {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'
@@ -234,7 +235,7 @@ function exportList(id) {
   const rows = [['Item', 'Owner', 'Due', 'Status', 'Note', 'Source document', 'Quote'], ...list.items.map((i) => [i.text, i.owner, i.due || '', i.status, i.note, i.source?.document || '', i.source?.quote || ''])]
   const audit = [['When', 'Who', 'Action', 'Item', 'Field', 'From', 'To'], ...list.audit.map((a) => [a.at, a.by, a.action, a.text || a.item || '', a.field || '', a.from ?? '', a.to ?? ''])]
   const slug = list.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 50) || list.id
-  const base = `${ws.matterFolder(wf.matterLabel(list.matterId))}/list-${slug}-${today()}`
+  const base = `${require('./matterpath').folder(list.matterId)}/list-${slug}-${today()}`
   return {
     files: [
       ws.writeFileBinary(`${base}.xlsx`, xlsxBuffer([{ name: 'Items', rows }, { name: 'Audit trail', rows: audit }])),

@@ -1,6 +1,9 @@
 # Tests on every push and pull request to main.
 #
-#   - engine + CLI tests (sidecar/test) on Linux, macOS and Windows, Node 20 and 22
+#   - engine + CLI tests (sidecar/test) on Linux and Windows, Node 20 and 22;
+#     macOS runs on workflow_dispatch only (GitHub macOS runners queue-starve
+#     and cancel queued jobs after ~15 min; evidence runs 51568667728, 51383799)
+#   - desktop electron tests, client build/UI audit, packaging smoke
 #   - desktop shell tests (desktop/electron/test, no Electron needed)
 #   - desktop client: build and layout check in headless Chromium
 #   - desktop client UI audit (quick) on macOS and Windows: 24 px targets,
@@ -36,8 +39,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest","windows-latest"]') }}
         node: [20, 22]
+        exclude:
+          # macOS runners queue-starve (0 steps started, cancelled ~15-20 min
+          # with no runner). Keep Node 22 on macOS; Node 20 is covered on
+          # ubuntu + windows. Evidence: run 51325439179 jobs 158559007022/7216.
+          - os: macos-latest
+            node: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +67,11 @@ jobs:
       - name: Desktop shell tests
         shell: bash
         run: node --test desktop/electron/test/*.test.js
+      - name: Sidecar inference acceptance (stub, fresh profile)
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        working-directory: .
+        shell: bash
+        run: node scripts/check_openlex_sidecar_inference_acceptance.cjs --json
 
   desktop-server:
     name: desktop server tests (docParser)
@@ -110,6 +124,8 @@ jobs:
         run: bash scripts/package-cli.sh
       - name: Check the tarball (unpack, no symlinks, all bin/*.js, ./openlex help)
         run: bash scripts/check-cli-tarball.sh
+      - name: Smoke-test the tarball runtime (PDF text layer, DOCX, EML)
+        run: bash scripts/smoke-cli-tarball.sh
       - name: Rebuild and compare (reproducible build)
         run: |
           first=$(cut -d' ' -f1 dist/*.tar.gz.sha256)
@@ -117,6 +133,21 @@ jobs:
           second=$(cut -d' ' -f1 dist/*.tar.gz.sha256)
           echo "first $first"; echo "second $second"
           [ "$first" = "$second" ] || { echo "::error::the CLI tarball is not reproducible"; exit 1; }
+      - name: Generate CLI SBOM (CycloneDX, npm sbom)
+        run: |
+          VERSION=$(node -p "require('./sidecar/package.json').version")
+          # package-cli.sh deletes the lockfile from the staged sidecar (it is not
+          # shipped) and npm sbom --package-lock-only needs one. Read the lockfile
+          # at the source; package.json there is the staged one.
+          (cd sidecar && npm sbom --sbom-format cyclonedx --omit dev --omit optional --package-lock-only) > "dist/openlex-$VERSION.cdx.json"
+          node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('dist/openlex-'+process.argv[1]+'.cdx.json','utf8'));if(!s||!Array.isArray(s.components)||s.components.length===0){console.error('CLI SBOM unparseable or empty');process.exit(1);}console.log('CLI SBOM: '+s.components.length+' components (specVersion '+(s.specVersion||'?')+')');" "$VERSION"
+      - name: Upload CLI SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-sbom
+          path: dist/openlex-*.cdx.json
+          if-no-files-found: error
+          retention-days: 7
 
   # The desktop app's screens: TypeScript build, the client tests (answers
   # load nothing remote, the page's Content-Security-Policy), then a layout check in
@@ -175,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-latest","windows-latest"]' || '["windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,10 +230,12 @@ jobs:
       - name: Install Chromium for the audit
         working-directory: sidecar
         shell: bash
+        timeout-minutes: 3
         run: npx playwright-core install chromium
       - name: UI audit (quick - gated, fake model)
         working-directory: desktop/client
         shell: bash
+        timeout-minutes: 8
         run: node e2e/ui-audit.mjs --quick --shots ui-audit-shots
       - name: Upload UI audit screenshots and report
         if: always()
@@ -247,6 +280,28 @@ jobs:
         run: node scripts/prepare-resources.js --linux --x64
       - name: Build the AppImage (unsigned, not published)
         run: npx electron-builder --linux --x64 --publish never
+      - name: Prepare desktop SBOM output dir
+        working-directory: desktop/electron
+        run: mkdir -p desktop-out
+      - name: Generate desktop SBOM (CycloneDX, syft via anchore/sbom-action)
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          path: desktop/electron/dist/linux-unpacked
+          format: cyclonedx-json
+          output-file: desktop/electron/desktop-out/OpenLex-linux-x64.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Validate desktop SBOM (parse + non-empty)
+        working-directory: desktop/electron
+        run: |
+          node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('desktop-out/OpenLex-linux-x64.cdx.json','utf8'));if(!s||!Array.isArray(s.components)||s.components.length===0){console.error('desktop SBOM unparseable or empty');process.exit(1);}console.log('desktop SBOM: '+s.components.length+' components (specVersion '+(s.specVersion||'?')+')');"
+      - name: Upload desktop SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-sbom-linux-x64
+          path: desktop/electron/desktop-out/OpenLex-linux-x64.cdx.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Smoke test (packaged files, bundled engine, the whole app under Xvfb)
         run: xvfb-run -a node scripts/smoke-packaged.js --launch
       - name: Size
@@ -263,7 +318,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -307,6 +362,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install-cli.ps1
+      - name: install.ps1 403 fallback (synthetic, pinned version)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install-403-fallback.ps1
       - name: install.ps1 (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell

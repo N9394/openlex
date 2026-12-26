@@ -59,7 +59,7 @@ if (process.env.NODE_ENV !== 'production') {
 else {
     app.use((0, morgan_1.default)('combined'));
 }
-app.use('/uploads', express_1.default.static(path_1.default.join(__dirname, '../uploads')));
+app.use('/uploads', authMiddleware_1.authenticateToken, express_1.default.static(path_1.default.join(__dirname, '../uploads')));
 app.get('/health', async (req, res) => {
     const [modelHealth, llmHealth] = await Promise.all([
         (0, modelWarmup_1.checkModelHealth)(),
@@ -131,7 +131,6 @@ if (process.env.LEXVAULT_LOCAL_MODE === '1') {
 app.use((req, res) => {
     res.status(404).json({
         error: 'Not Found',
-        message: `Cannot ${req.method} ${req.path}`,
     });
 });
 app.use(errorHandler_1.errorHandler);

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { scrollToElement } from '../lib/motion'
 import {
   FileText,
   ArrowLeft,
@@ -791,7 +792,7 @@ export default function DocumentView() {
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     const riskIdx = riskFlags.indexOf(worstRisk)
-                                    document.getElementById(`risk-${riskIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                    scrollToElement(document.getElementById(`risk-${riskIdx}`), { block: 'center' })
                                     setExpandedRisk(riskIdx)
                                   }}
                                   className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
@@ -828,7 +829,7 @@ export default function DocumentView() {
                                         key={ri}
                                         onClick={() => {
                                           const riskIdx = riskFlags.indexOf(r)
-                                          document.getElementById(`risk-${riskIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                          scrollToElement(document.getElementById(`risk-${riskIdx}`), { block: 'center' })
                                           setExpandedRisk(riskIdx)
                                         }}
                                         className={`text-[10px] px-2 py-0.5 rounded-full ${
@@ -869,7 +870,7 @@ export default function DocumentView() {
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     const riskIdx = riskFlags.indexOf(worstRisk)
-                                    document.getElementById(`risk-${riskIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                    scrollToElement(document.getElementById(`risk-${riskIdx}`), { block: 'center' })
                                     setExpandedRisk(riskIdx)
                                   }}
                                   className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
@@ -906,7 +907,7 @@ export default function DocumentView() {
                                         key={ri}
                                         onClick={() => {
                                           const riskIdx = riskFlags.indexOf(r)
-                                          document.getElementById(`risk-${riskIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                          scrollToElement(document.getElementById(`risk-${riskIdx}`), { block: 'center' })
                                           setExpandedRisk(riskIdx)
                                         }}
                                         className={`text-[10px] px-2 py-0.5 rounded-full ${
@@ -983,7 +984,7 @@ export default function DocumentView() {
                               {matchingClauseIdx >= 0 && (
                                 <button
                                   onClick={() => {
-                                    document.getElementById(`clause-${matchingClauseIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                    scrollToElement(document.getElementById(`clause-${matchingClauseIdx}`), { block: 'center' })
                                     setExpandedClause(matchingClauseIdx)
                                   }}
                                   className="text-[10px] text-accent ml-5 mt-1 hover:underline"
@@ -1030,7 +1031,7 @@ export default function DocumentView() {
                               {matchingClauseIdx >= 0 && (
                                 <button
                                   onClick={() => {
-                                    document.getElementById(`clause-${matchingClauseIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                    scrollToElement(document.getElementById(`clause-${matchingClauseIdx}`), { block: 'center' })
                                     setExpandedClause(matchingClauseIdx)
                                   }}
                                   className="text-[10px] text-accent ml-5 mt-1 hover:underline"
@@ -1080,7 +1081,7 @@ export default function DocumentView() {
                               {matchingClauseIdx >= 0 && (
                                 <button
                                   onClick={() => {
-                                    document.getElementById(`clause-${matchingClauseIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                    scrollToElement(document.getElementById(`clause-${matchingClauseIdx}`), { block: 'center' })
                                     setExpandedClause(matchingClauseIdx)
                                   }}
                                   className="text-[10px] text-accent ml-5 mt-1 hover:underline"

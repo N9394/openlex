@@ -40,16 +40,29 @@ try { require('fs').mkdirSync(DATA_DIR_RESOLVED, { recursive: true, mode: 0o700 
  * positive signal that the App (not a stranger) owns llmProxy.
  * LEXVAULT_LLM_URL_STRICT=1 disables the switch.
  */
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+/** A local model address must be on this computer: refuse anything else before it is used. */
+function loopbackLlmBase(raw, what) {
+  let u
+  try { u = new URL(String(raw)) } catch { throw new Error(`${what} is not a valid URL: ${raw}`) }
+  if (!['http:', 'https:'].includes(u.protocol) || !LOOPBACK_HOSTS.has(u.hostname)) {
+    throw new Error(`${what} must be a loopback address (127.0.0.1, localhost or ::1), not ${u.host}`)
+  }
+  return raw
+}
+
 function resolveLlmBase() {
-  const pinned = ENV.LEXVAULT_LLM_URL || 'http://127.0.0.1:11434'
+  const pinned = loopbackLlmBase(ENV.LEXVAULT_LLM_URL || 'http://127.0.0.1:11434', 'LEXVAULT_LLM_URL')
   if (ENV.LEXVAULT_LLM_URL_STRICT === '1') return pinned
+  let proxy = null
   try {
     const reg = JSON.parse(require('fs').readFileSync(path.join(DATA_DIR_RESOLVED, 'run', 'app.json'), 'utf8'))
     let alive = false
     try { process.kill(reg.pid, 0); alive = true } catch (e) { alive = e.code === 'EPERM' }
-    if (alive && reg.llmProxy) return reg.llmProxy
+    if (alive && reg.llmProxy) proxy = reg.llmProxy
   } catch { /* App not running */ }
-  return pinned
+  return proxy ? loopbackLlmBase(proxy, 'the App LLM proxy in run/app.json') : pinned
 }
 
 module.exports = {

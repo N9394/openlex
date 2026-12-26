@@ -45,16 +45,54 @@ function save(plan) {
   fs.renameSync(file(plan.id) + '.tmp', file(plan.id))
   return plan
 }
-function get(id) {
-  try { return JSON.parse(fs.readFileSync(file(id), 'utf8')) } catch { throw new Error(`no plan "${id}"`) }
+function isPlan(p) {
+  return !!p && typeof p === 'object' && !Array.isArray(p) && typeof p.id === 'string' && p.id.length > 0
 }
+
+function backupCorrupt(f, err) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = `${f}.corrupt-${ts}`
+  try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+  const e = new Error(`plan store is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+  e.code = 'PLAN_CORRUPT'
+  return e
+}
+
+function get(id) {
+  const f = file(id)
+  let raw
+  try { raw = fs.readFileSync(f, 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') throw new Error(`no plan "${id}"`)
+    throw err
+  }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (err) { throw backupCorrupt(f, err) }
+  if (!isPlan(parsed)) {
+    const e = new Error(`plan store is corrupt: ${path.basename(f)} (not a plan)`)
+    e.code = 'PLAN_CORRUPT'
+    try { fs.copyFileSync(f, `${f}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+    throw e
+  }
+  return parsed
+}
+
 function list(matterId) {
   let names = []
   try { names = fs.readdirSync(PLAN_DIR).filter((f) => f.endsWith('.json')) } catch { return [] }
-  return names.map((f) => { try { return JSON.parse(fs.readFileSync(path.join(PLAN_DIR, f), 'utf8')) } catch { return null } })
-    .filter((p) => p && (matterId === undefined || (p.matterId || null) === (matterId || null)))
-    .map((p) => ({ id: p.id, goal: p.goal, status: p.status, steps: p.steps.length, updatedAt: p.updatedAt }))
-    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  const out = []
+  for (const name of names) {
+    const f = path.join(PLAN_DIR, name)
+    let parsed
+    try { parsed = JSON.parse(fs.readFileSync(f, 'utf8')) } catch (err) { throw backupCorrupt(f, err) }
+    if (!isPlan(parsed)) {
+      const e = new Error(`plan store is corrupt: ${path.basename(f)} (not a plan)`)
+      e.code = 'PLAN_CORRUPT'
+      try { fs.copyFileSync(f, `${f}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+      throw e
+    }
+    if (matterId === undefined || (parsed.matterId || null) === (matterId || null)) out.push({ id: parsed.id, goal: parsed.goal, status: parsed.status, steps: Array.isArray(parsed.steps) ? parsed.steps.length : 0, updatedAt: parsed.updatedAt })
+  }
+  return out.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 }
 
 // ── validation ───────────────────────────────────────────────────────────
@@ -203,7 +241,7 @@ async function runStep(plan, step, { signal, onProgress }) {
       const ws = require('./workspace')
       const lines = [`# ${step.title}`, '', question, '', r.text || '']
       for (const s of r.suggestions || []) lines.push('', `- **[${s.severity}] ${s.summary}**`, s.anchor ? `  > ${String(s.anchor).replace(/\n/g, ' ')}` : '', s.proposed_text ? `  → ${s.proposed_text}` : '')
-      const out = ws.writeFile(`${ws.matterFolder(wf.matterLabel(plan.matterId))}/plan-${plan.id}-${step.id}.md`, lines.join('\n'))
+      const out = ws.writeFile(`${require('./matterpath').folder(plan.matterId)}/plan-${plan.id}-${step.id}.md`, lines.join('\n'))
       return { summary: String(r.text || '').replace(/\s+/g, ' ').slice(0, 300) || `${(r.suggestions || []).length} suggestions`, files: [out] }
     }
     default:
@@ -314,7 +352,7 @@ function writeReport(plan) {
     md.push('')
   }
   if (plan.notes?.length) md.push('## Planner notes', '', ...plan.notes.map((n) => `- ${n}`))
-  return ws.writeFile(`${ws.matterFolder(wf.matterLabel(plan.matterId))}/plan-${plan.id}.md`, md.join('\n'))
+  return ws.writeFile(`${require('./matterpath').folder(plan.matterId)}/plan-${plan.id}.md`, md.join('\n'))
 }
 
 module.exports = { propose, update, approve, run, decide, get, list, cleanSteps, KINDS, PLAN_DIR }

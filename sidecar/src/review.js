@@ -99,16 +99,16 @@ function pdfBlocks({ title, side, findings, date }) {
 
 /**
  * Write the review into the matter's folder (Word or PDF). Returns the
- * absolute path. `matterLabel` names the folder (workflows.matterLabel).
+ * absolute path. `matterId` selects the folder (matterpath.folder).
  */
-function exportReview({ title, side, findings, format = 'docx', matterLabel = 'default', now = new Date() }) {
+function exportReview({ title, side, findings, format = 'docx', matterId = null, now = new Date() }) {
   const ws = require('./workspace')
   const fmt = format === 'pdf' ? 'pdf' : 'docx'
   const list = cleanFindings(findings)
   const date = now.toISOString().slice(0, 10)
   const data = { title: clean(title, 120), side: clean(side, 60), findings: list, date }
   const base = `review-${clean(title, 40).replace(/[^\w\-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'contract'}-${date}`
-  const rel = `${ws.matterFolder(matterLabel)}/${base}.${fmt}`
+  const rel = `${require('./matterpath').folder(matterId)}/${base}.${fmt}`
   const buf = fmt === 'pdf' ? require('./pdf').renderPdf(pdfBlocks(data)) : require('./docx_write').docxBuffer(docxBlocks(data))
   return ws.writeFileBinary(rel, buf)
 }

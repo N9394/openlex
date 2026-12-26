@@ -183,7 +183,18 @@ function latinize(text) {
  * OCR the given pages (1-based) of a PDF (path or Buffer).
  * @returns {Promise<Object<number,string>>} page number → text
  */
-async function ocrPdf(input, pages) {
+function realOf(p) { try { return fs.realpathSync(p) } catch { return path.resolve(p) } }
+function inside(child, root) { const r = path.relative(path.resolve(root), path.resolve(child)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)) }
+function assertContained(file, roots, label) {
+  if (!roots || !roots.length) return
+  const abs = path.resolve(file)
+  const real = realOf(abs)
+  const ok = roots.some((root) => { const rr = path.resolve(root); return inside(abs, rr) && inside(real, realOf(rr)) })
+  if (!ok) throw new Error(`"${label || path.basename(String(file))}" is outside the allowed folders, so OpenLex may not read it`)
+}
+
+async function ocrPdf(input, pages, opts = {}) {
+  if (!Buffer.isBuffer(input)) assertContained(input, opts.roots)
   const data = Buffer.isBuffer(input) ? input : fs.readFileSync(input)
   const hash = crypto.createHash('sha256').update(data).digest('hex')
   const key = path.join(CACHE_DIR, `${hash}.json`)

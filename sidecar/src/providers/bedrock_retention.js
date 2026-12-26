@@ -38,10 +38,19 @@ async function request(p, key, method, body) {
 
 function remember(region, mode) {
   let all = {}
-  try { all = JSON.parse(fs.readFileSync(STATE, 'utf8')) || {} } catch { all = {} }
+  try { all = JSON.parse(fs.readFileSync(STATE, 'utf8')) || {} } catch (err) {
+    // A damaged cache is kept aside, never overwritten in place: the next
+    // check still saves its result and the old bytes stay inspectable.
+    if (err.code !== 'ENOENT') {
+      try { fs.renameSync(STATE, `${STATE}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* read-only dir: skip */ }
+    }
+    all = {}
+  }
   all[region] = { mode, confirmed: mode === 'none', checkedAt: new Date().toISOString() }
   fs.mkdirSync(path.dirname(STATE), { recursive: true })
-  fs.writeFileSync(STATE, JSON.stringify(all, null, 2))
+  const tmp = `${STATE}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 2))
+  fs.renameSync(tmp, STATE)
   return all[region]
 }
 

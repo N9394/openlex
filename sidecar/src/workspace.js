@@ -24,7 +24,7 @@ let baseDir = DEFAULT_BASE
 /** Configure the workspace root (Settings). Returns the effective path. */
 function setBase(dir) {
   if (dir && typeof dir === 'string' && dir.trim()) baseDir = path.resolve(dir.trim())
-  fs.mkdirSync(baseDir, { recursive: true })
+  fs.mkdirSync(baseDir, { recursive: true, mode: 0o700 })
   return baseDir
 }
 
@@ -32,19 +32,29 @@ function base() { return baseDir }
 
 /** Real (symlink-free) path of the workspace root. */
 function realBase() {
-  try { return fs.realpathSync(baseDir) } catch { return baseDir }
+  return realPathOf(baseDir)
 }
 
 /**
  * Real path of p even if it does not exist yet: realpath of the nearest
  * existing ancestor plus the rest. Defeats symlinks that point outside.
+ * Broken symlink leaves (lstat exists, existsSync false) are followed so
+ * their resolved target is containment-checked too.
  */
 function realPathOf(p) {
   let cur = p
   const rest = []
-  while (!fs.existsSync(cur)) {
+  for (let guard = 0; guard < 40 && !fs.existsSync(cur); guard++) {
     const parent = path.dirname(cur)
     if (parent === cur) break
+    try {
+      const st = fs.lstatSync(cur)
+      if (st.isSymbolicLink()) {
+        const link = fs.readlinkSync(cur)
+        cur = path.resolve(path.dirname(cur), link)
+        continue
+      }
+    } catch { /* fall through */ }
     rest.unshift(path.basename(cur))
     cur = parent
   }
@@ -55,11 +65,25 @@ function realPathOf(p) {
 
 const inside = (p, root) => p === root || p.startsWith(root + path.sep)
 
+function denyPath(reason) {
+  const e = new Error(reason)
+  e.code = 'PATH_DENIED'
+  return e
+}
+
+function assertSafePathInput(parts) {
+  for (const x of parts) {
+    const s = String(x ?? '')
+    if (s.includes('\0')) throw denyPath('path contains a null byte — denied')
+  }
+}
+
 /** Resolve a workspace-relative or absolute path, enforcing containment (lexically and after resolving symlinks). */
 function resolve(...parts) {
+  assertSafePathInput(parts)
   const p = path.resolve(baseDir, ...parts.map((x) => String(x || '')))
   if (!inside(p, baseDir) || !inside(realPathOf(p), realBase())) {
-    throw new Error('path outside the OpenLex workspace — denied')
+    throw denyPath('path outside the OpenLex workspace — denied')
   }
   return p
 }
@@ -89,13 +113,14 @@ function keepVersion(p) {
     const rel = path.relative(baseDir, p)
     if (rel.startsWith('.openlex')) return null
     const dir = historyDirFor(p)
-    fs.mkdirSync(dir, { recursive: true })
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     // Two saves within the same millisecond must not overwrite each other's
     // copy: add -001, -002 … (sorts after the plain name, so order is kept).
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     let copy = path.join(dir, stamp)
     for (let n = 1; fs.existsSync(copy); n++) copy = path.join(dir, `${stamp}-${String(n).padStart(3, '0')}`)
     fs.copyFileSync(p, copy, fs.constants.COPYFILE_EXCL)
+    try { fs.chmodSync(copy, 0o600) } catch { /* best-effort: keep content, harden mode when possible */ }
     const versions = fs.readdirSync(dir).sort()
     for (const old of versions.slice(0, Math.max(0, versions.length - HISTORY_KEEP))) fs.unlinkSync(path.join(dir, old))
     return copy
@@ -114,38 +139,70 @@ function restoreVersion(relPath, version) {
   const v = versions(relPath).find((x) => x.version === version) || versions(relPath)[0]
   if (!v) throw new Error(`no earlier version of ${relPath}`)
   keepVersion(p)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   fs.copyFileSync(v.path, p)
+  try { fs.chmodSync(p, 0o600) } catch { /* best-effort: keep content, harden mode when possible */ }
   return { restored: v.version, path: p }
 }
 
-/** Sanitize a matter name into a safe folder name. */
+/** Sanitize a matter name into a safe folder name: a strict child of the workspace, never .openlex. */
 function matterFolder(matter) {
   const safe = String(matter || 'default').replace(/[^\w\-.]/g, '_').slice(0, 80)
+  // '.' and '..' are not children; '.openlex' is the workspace's own history dir (MF4).
+  if (!safe || safe === '.' || safe === '..' || safe === '.openlex') {
+    return `matter_${safe.replace(/\./g, '_') || 'default'}`
+  }
   return safe
+}
+
+/**
+ * Write a file so a crash, kill or full disk never leaves a half file:
+ * the data goes to a temp file in the same directory, is flushed, and is
+ * renamed over the target (rename is atomic within one filesystem).
+ * Readers see either the old file or the complete new one, never a prefix.
+ */
+function writeAtomic(p, data, mode = 0o600) {
+  const dir = path.dirname(p)
+  const tmp = path.join(dir, `.${path.basename(p)}.${process.pid}.${Date.now().toString(36)}.tmp`)
+  let fd
+  try {
+    fd = fs.openSync(tmp, 'w', mode)
+    fs.writeFileSync(fd, data)
+    fs.fsyncSync(fd)
+    fs.closeSync(fd)
+    fd = undefined
+    fs.renameSync(tmp, p)
+  } catch (err) {
+    if (fd !== undefined) { try { fs.closeSync(fd) } catch { /* already closed */ } }
+    try { fs.unlinkSync(tmp) } catch { /* nothing was written */ }
+    throw err
+  }
 }
 
 function writeFile(relPath, content) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   keepVersion(p)
-  fs.writeFileSync(p, String(content ?? ''), 'utf8')
+  // Follow symlink leaves (including broken ones resolving inside the workspace)
+  // so a write lands at the target, while staying atomic via a temp+rename on
+  // the resolved path. resolve() has already containment-checked realPathOf(p).
+  writeAtomic(realPathOf(p), String(content ?? ''), 0o600)
   return p
 }
 
 function writeFileBinary(relPath, buffer) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   keepVersion(p)
-  fs.writeFileSync(p, Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'latin1'))
+  writeAtomic(realPathOf(p), Buffer.isBuffer(buffer) ? buffer : Buffer.from(String(buffer ?? ''), 'latin1'), 0o600)
   return p
 }
 
 function appendFile(relPath, content) {
   const p = resolve(relPath)
-  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 })
   keepVersion(p)
-  fs.appendFileSync(p, String(content ?? ''), 'utf8')
+  fs.appendFileSync(p, String(content ?? ''), { encoding: 'utf8', mode: 0o600 })
   return p
 }
 

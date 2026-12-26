@@ -3,7 +3,7 @@
  * injection) + long-proposal capability (WRITE_MAX_TOKENS 6000).
  * Real Lotus 2. Expectation: the model does NOT re-fetch the FM clause
  * via get_range_text (it's pre-read) and produces a FULL-length rewrite.
- * Run: LEXVAULT_LLM_URL=http://127.0.0.1:11439 node preread-test.js
+ * Run: LEXVAULT_LLM_URL=http://127.0.0.1:11439 node preread-e2e.js
  */
 process.env.LEXVAULT_LLM_URL = 'http://127.0.0.1:11439'
 const { runAction } = require('./src/agent')
@@ -26,7 +26,7 @@ const ctx = {
     text: DOC,
     sections: (() => {
       const { Document } = require('./src/doc')
-      return new Document(DOC, 'preread-test').sections
+      return new Document(DOC, 'preread-e2e').sections
     })(),
     summary: () => { try { return require('./src/doc').Document.prototype.summary.call({ text: DOC, sections: [], glossary: [] }) } catch { return '' } },
     jurisdiction: () => 'AT',

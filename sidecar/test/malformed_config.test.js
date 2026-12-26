@@ -31,7 +31,7 @@ const path = require('path')
 const { execFileSync } = require('child_process')
 
 const SRC = path.join(__dirname, '..', 'src')
-const DRIVER = path.join(__dirname, 'fixtures', 'malformed_config_driver.js')
+const DRIVER = path.join(__dirname, '..', 'test-support', 'malformed_config_driver.js')
 
 function drive(arm) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), `openlex-malformed-${arm}-`))

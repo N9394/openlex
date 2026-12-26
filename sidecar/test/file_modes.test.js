@@ -25,8 +25,11 @@ const path = require('path')
 const { execFileSync } = require('child_process')
 
 const SRC = path.join(__dirname, '..', 'src')
-const DRIVER = path.join(__dirname, 'fixtures', 'file_modes_driver.js')
+const DRIVER = path.join(__dirname, '..', 'test-support', 'file_modes_driver.js')
 const skipPosix = process.platform === 'win32' ? 'POSIX file modes only (Windows: user-profile ACLs)' : false
+// The sqlite arm needs the optional native dep; without it the driver writes no
+// sqlite file and the arm fails on "no file exercised", not on a mode violation.
+const noSqlite = (() => { try { require.resolve('better-sqlite3'); return false } catch { return 'better-sqlite3 not installed' } })()
 
 const STORE_DIRS = ['attachments', 'sessions', 'memory', 'drafts', 'batches', 'investigations', 'diligence', 'analyses', 'lists', 'plans']
 // file-name patterns per sensitive class; every class must be exercised (>=1 file)
@@ -104,7 +107,7 @@ function drive(label, { env = {}, argv = [], memoryFile, ftsFile }) {
   }
 }
 
-test('Table A stores are owner-only under umask 022 (sqlite memory + sqlite fts)', { skip: skipPosix }, () => {
+test('Table A stores are owner-only under umask 022 (sqlite memory + sqlite fts)', { skip: skipPosix || noSqlite }, () => {
   drive('sqlite', { env: { OPENLEX_FTS: '' }, memoryFile: 'sqlite', ftsFile: 'sqlite' })
 })
 

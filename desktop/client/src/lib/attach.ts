@@ -64,6 +64,15 @@ export async function attachFile(file: File, ctx: { matterId?: string | null; se
   return r.attachment as Attachment
 }
 
+/** Attach a file already read as base64 (from the native file picker). */
+export async function attachPicked(file: { name: string; data: string; size: number }, ctx: { matterId?: string | null; sessionId?: string | null }): Promise<Attachment> {
+  const e = engine()
+  if (!e) throw new Error('engine is not running')
+  const r = await e.call('POST', '/api/document/read', { name: file.name, data: file.data, matterId: ctx.matterId || undefined, sessionId: ctx.sessionId || undefined })
+  if (!r?.attachment) throw new Error(r?.error || 'the file could not be read')
+  return r.attachment as Attachment
+}
+
 /** One line under the chip: "34 pages · read in full by Claude (EU)". */
 export function chipDetail(a: Attachment) {
   const parts = [a.pages ? `${a.pages} page${a.pages === 1 ? '' : 's'}` : '', a.ocrPages ? `${a.ocrPages} scanned (text recognised on this computer)` : '']
@@ -72,17 +81,24 @@ export function chipDetail(a: Attachment) {
 
 /**
  * Offer bytes from the engine as a file to save: the App's native save
- * dialog (preload saveFile), else the browser's download.
- * → { saved: path | null, cancelled }
+ * dialog (preload saveFile), else the browser's download. `defaultPath`
+ * is the engine-suggested absolute path (matter/records folder): the
+ * dialog defaults there and the file is written only on confirm —
+ * Cancel writes nothing (F-10/F-26). Result: `saved` is the exact path
+ * the write returned (F-12); `error` carries a failed write so callers
+ * explain it instead of claiming success.
+ * → { saved: path | null, cancelled, error?: string }
  */
-export async function download(name: string, mime: string, base64: string): Promise<{ saved: string | null; cancelled: boolean }> {
+export async function download(name: string, mime: string, base64: string, defaultPath?: string): Promise<{ saved: string | null; cancelled: boolean; error?: string }> {
   const bin = atob(base64)
   const bytes = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   const native = typeof window !== 'undefined' ? (window as any).lexvault?.saveFile : null
   if (native) {
-    const r = await native({ suggestedName: name, bytes: bytes.buffer })
-    return { saved: r?.ok ? r.path : null, cancelled: !!r?.cancelled }
+    const r = await native({ suggestedName: name, bytes: bytes.buffer, defaultPath })
+    if (r?.cancelled) return { saved: null, cancelled: true }
+    if (!r?.ok) return { saved: null, cancelled: false, error: r?.error || 'save failed' }
+    return { saved: r.path, cancelled: false }
   }
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }))
   const a = document.createElement('a')

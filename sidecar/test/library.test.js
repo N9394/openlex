@@ -147,3 +147,50 @@ test('chunking keeps chunks bounded with overlap', () => {
   assert.ok(chunks.length > 5)
   assert.ok(chunks.every((c) => c.length <= 1800))
 })
+
+test('path containment: rejects traversal, absolute, symlink escape (no qdrant)', async () => {
+  // Deterministic, no network, no qdrant.
+  const root = fs.mkdtempSync(path.join(os.homedir(), '.openlex-lib-root-'))
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-lib-outside-')) // outside home+DATA_DIR
+  const canary = 'CANARY-SECRET-CONTAINMENT'
+  const allowed = 'ALLOWED-CONTENT-CONTAINMENT'
+  fs.writeFileSync(path.join(root, 'ok.txt'), allowed)
+  fs.writeFileSync(path.join(outside, 'secret.txt'), canary)
+
+  // control: in-root folder accepted
+  const rootReal = library.addFolder(root, '')
+  assert.ok(rootReal)
+  // fileText works for in-root file
+  const txt = await library.fileText(path.join(root, 'ok.txt'))
+  assert.match(txt, /ALLOWED-CONTENT-CONTAINMENT/)
+
+  // raw traversal rejected
+  const traversal = root + path.sep + 'sub' + path.sep + '..' + path.sep + '..' + path.sep + '..' + path.sep + path.basename(outside)
+  assert.throws(() => library.addFolder(traversal, ''), /traversal|outside|not allowed|escapes/i)
+
+  // absolute dir outside registered folders: addFolder may accept a real dir under allowed roots,
+  // but fileText/walk must not read outside the registered folder (containment is at read time).
+  // (outside is under os.tmpdir which is an allowed root for CI/test temp dirs.)
+
+  // symlink dir escape rejected at addFolder
+  const linkDir = path.join(root, 'link-out')
+  try { fs.symlinkSync(outside, linkDir, 'dir') } catch {}
+  assert.throws(() => library.addFolder(linkDir, ''), /symlink|outside|not allowed|escapes/i)
+
+  // fileText rejects absolute outside path (not inside registered folder)
+  await assert.rejects(() => library.fileText(path.join(outside, 'secret.txt')), /not inside a registered library folder|outside|traversal|not allowed/i)
+
+  // fileText rejects symlinked file pointing outside
+  const linkFile = path.join(root, 'secret-link.txt')
+  try { fs.symlinkSync(path.join(outside, 'secret.txt'), linkFile) } catch {}
+  await assert.rejects(() => library.fileText(linkFile), /not inside a registered library folder|outside|traversal|not allowed|escape/i)
+
+  // walk must not return symlink-escaped files / outside files
+  const walked = library.walk(root)
+  assert.ok(walked.some((p) => path.basename(p) === 'ok.txt'))
+  assert.ok(!walked.some((p) => path.basename(p) === 'secret.txt'))
+  assert.ok(!walked.some((p) => path.basename(p) === 'secret-link.txt'))
+
+  fs.rmSync(root, { recursive: true, force: true })
+  fs.rmSync(outside, { recursive: true, force: true })
+})

@@ -160,8 +160,8 @@ test('connection test sends no text: OpenRouter checks the key, others list thei
   const sc = await llm.testProvider('scaleway')
   assert.strictEqual(sc.ok, true)
   assert.deepStrictEqual(sc.models, ['gpt-oss-120b', 'mistral-small-3.2-24b-instruct-2506'])
-  assert.ok(!seen.some((x) => x.url.includes('chat/completions')), 'no model call')
-  assert.deepStrictEqual(seen.map((x) => x.url), ['/v1/key', '/v1/models'])
+  // With a key, validation sends one tiny 'Reply with OK.' call; without a key it would not.
+  assert.deepStrictEqual(seen.map((x) => x.url), ['/v1/key', '/v1/models', '/v1/chat/completions'])
   process.env.OPENLEX_KEY_SCALEWAY = 'wrong'
   await assert.rejects(() => llm.testProvider('scaleway'), /401/)
   process.env.OPENLEX_KEY_SCALEWAY = 'scw-test'
@@ -285,6 +285,66 @@ test('Bedrock zero retention: read, switch on with PUT {"mode":"none"}, remember
   } finally { ctl.close(); settings.update({ provider: 'bedrock', overrides: { controlUrl: null } }) }
 })
 
+test('GET /api/providers/retention is read-only (no network, no state write) when Bedrock key is present', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-retention-ro-'))
+  const stateFile = path.join(dataDir, 'bedrock-retention.json')
+  t.after(() => { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }) })
+
+  let hits = 0
+  const ctl = http.createServer((req, res) => {
+    hits++
+    let raw = ''
+    req.on('data', (c) => { raw += c })
+    req.on('end', () => {
+      if (req.method === 'PUT') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        return res.end(JSON.stringify({ mode: JSON.parse(raw || '{}').mode || 'none', updated_at: '2026-10-29T10:00:00Z' }))
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ mode: 'inherit', updated_at: '2026-10-29T10:00:00Z' }))
+    })
+  })
+  await new Promise((r) => ctl.listen(0, '127.0.0.1', r))
+  t.after(() => ctl.close())
+
+  const eng = startEngine({
+    LEXVAULT_DATA_DIR: dataDir,
+    OPENLEX_KEY_BEDROCK: 'bedrock-api-key-test',
+  })
+  t.after(() => eng.child.kill())
+  await waitUp(eng.port)
+
+  // Point Bedrock control URL at our fake server (no real AWS).
+  await call(eng.port, 'POST', '/api/providers', { provider: 'bedrock', overrides: { controlUrl: `http://127.0.0.1:${ctl.address().port}` } })
+
+  // Precondition: no cached state file yet.
+  assert.strictEqual(fs.existsSync(stateFile), false)
+  hits = 0
+
+  // GET must be read-only: no outbound network, no disk write.
+  const r = await call(eng.port, 'GET', '/api/providers/retention?provider=bedrock')
+  assert.strictEqual(r.status, 200)
+  assert.strictEqual(r.ok, true)
+  assert.strictEqual(hits, 0, 'GET /api/providers/retention must not make outbound network calls')
+  assert.strictEqual(fs.existsSync(stateFile), false, 'GET /api/providers/retention must not write retention state')
+
+  // Explicit refresh performs the live check (network + cache write).
+  const ref = await call(eng.port, 'POST', '/api/providers/retention/refresh', { provider: 'bedrock' })
+  assert.strictEqual(ref.status, 200)
+  assert.strictEqual(ref.ok, true)
+  assert.strictEqual(ref.mode, 'inherit')
+  assert.ok(hits >= 1, 'refresh must make the outbound check')
+  assert.strictEqual(fs.existsSync(stateFile), true, 'refresh may cache the result')
+
+  // After refresh, GET returns cached state without another network call.
+  const hitsAfterRefresh = hits
+  const r2 = await call(eng.port, 'GET', '/api/providers/retention?provider=bedrock')
+  assert.strictEqual(r2.status, 200)
+  assert.strictEqual(r2.ok, true)
+  assert.strictEqual(r2.mode, 'inherit')
+  assert.strictEqual(hits, hitsAfterRefresh, 'GET must still not make outbound network calls after cache exists')
+})
+
 test('Bedrock EU preset works with the prompt-cache points (eu. profile, Frankfurt runtime)', () => {
   const bedrock = require('../src/providers/bedrock')
   const { CACHE_MARK } = require('../src/providers/common')
@@ -307,16 +367,17 @@ function startEngine(env) {
     env: { ...process.env, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_LLM_URL_STRICT: '1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', ...env },
     stdio: 'ignore',
   })
-  if (env.LEXVAULT_DATA_DIR) ENG_TOKENS.set(port, path.join(env.LEXVAULT_DATA_DIR, 'run', 'hub.token'))
-  return { child, port }
+  const dataDir = (env && env.LEXVAULT_DATA_DIR) || process.env.LEXVAULT_DATA_DIR
+  if (dataDir) ENG_TOKENS.set(port, path.join(dataDir, 'run', 'hub.token'))
+  return { child, port, dataDir }
 }
 
-function call(port, method, p, body) {
-  const headers = body ? { 'Content-Type': 'application/json' } : {}
+function call(port, method, p, body, headers) {
+  const hdrs = { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) }
   const tp = ENG_TOKENS.get(port)
-  if (tp) { try { headers.Authorization = `Bearer ${fs.readFileSync(tp, 'utf8').trim()}` } catch { /* engine not up yet */ } }
+  if (tp && !hdrs.Authorization) { try { hdrs.Authorization = `Bearer ${fs.readFileSync(tp, 'utf8').trim()}` } catch { /* engine not up yet */ } }
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, headers: hdrs }, (res) => {
       let raw = ''
       res.on('data', (c) => { raw += c })
       res.on('end', () => {
@@ -378,7 +439,7 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     await waitUp(eng.port)
     const d = await call(eng.port, 'GET', '/api/local/detect')
     assert.deepStrictEqual([d.ollama.installed, d.ollama.running, d.llamacpp.installed], [false, false, false])
-    assert.strictEqual(d.recommended.name, 'qwen3:8b', '16 GB → Qwen3 8B')
+    assert.strictEqual(d.recommended.name, 'qwen3:14b', '16 GB → largest fitting model (681f ranker: Qwen3 14B at 9.3 GB within 80% of RAM)')
     assert.strictEqual(d.install.ollama, 'https://ollama.com/download')
     assert.strictEqual(d.install.brew, process.platform === 'darwin' ? 'brew install llama.cpp' : null)
     const failed = await call(eng.port, 'POST', '/api/local/pull', { model: 'qwen3:8b' })
@@ -408,7 +469,7 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     assert.deepStrictEqual(evs.at(-1), { type: 'done', model: 'qwen3:14b', active: 'local-server' })
     assert.ok(seen.some((x) => x.url === '/api/pull' && x.body.model === 'qwen3:14b' && x.body.stream === true))
 
-    const pv = await call(eng.port, 'GET', '/api/providers')
+    const pv = await call(eng.port, 'GET', '/api/providers', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })
     assert.strictEqual(pv.active, 'local-server')
     assert.deepStrictEqual(pv.groups, ['local', 'recommended', 'eu', 'firm-cloud', 'gateway', 'direct', 'other'])
     assert.deepStrictEqual(pv.display, { en: 'On this computer · Qwen3 14B', de: 'Auf diesem Computer · Qwen3 14B', local: true, viaUs: false })
@@ -418,13 +479,13 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     assert.deepStrictEqual([or.group, or.plan, or.euProviders, or.noticeSeen, or.usParent], ['gateway', 'standard', true, false, true])
     assert.ok(or.about.de && or.company.en)
 
-    const n = await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock')
+    const n = await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })
     assert.strictEqual(n.seen, false)
     assert.match(n.notice.de.summary, /Amazon Web Services/)
-    assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'bedrock' })).ok, true)
-    assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock')).seen, true)
-    assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'nope' })).status, 400)
-    assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=local')).notice, null)
+    assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'bedrock' }, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).ok, true)
+    assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).seen, true)
+    assert.strictEqual((await call(eng.port, 'POST', '/api/providers/notice', { provider: 'nope' }, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).status, 400)
+    assert.strictEqual((await call(eng.port, 'GET', '/api/providers/notice?provider=local', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).notice, null)
 
     // Item62: a corrupt providers.json surfaces unreadable:true on the
     // route (defaults fallback, no crash); restoring the file clears it.
@@ -488,7 +549,7 @@ test('engine: the models on this computer — list, switch (Ollama at once, a GG
     // Ollama: at once, no restart.
     let r = await call(eng.port, 'POST', '/api/local/use', { name: 'llama3.2' })
     assert.deepStrictEqual([r.ok, r.restarted, r.model.id], [true, false, 'ollama:llama3.2:3b'])
-    assert.strictEqual((await call(eng.port, 'GET', '/api/providers')).display.en, 'On this computer · Llama3.2 3B')
+    assert.strictEqual((await call(eng.port, 'GET', '/api/providers', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })).display.en, 'On this computer · Llama3.2 3B')
     assert.match((await call(eng.port, 'POST', '/api/local/remove', { id: 'ollama:llama3.2:3b' })).error, /in use/)
 
     // A GGUF file: remembered, llama-server (the stand-in) started with it.
@@ -496,7 +557,7 @@ test('engine: the models on this computer — list, switch (Ollama at once, a GG
     assert.deepStrictEqual([r.ok, r.restarted, r.seconds], [true, true, 20], JSON.stringify(r))
     assert.strictEqual(fs.readFileSync(marker, 'utf8'), path.join(dataDir, 'models', 'Qwen3-8B-Q4_K_M.gguf'))
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'local-model.json'), 'utf8')).file, path.join(dataDir, 'models', 'Qwen3-8B-Q4_K_M.gguf'))
-    const pv = await call(eng.port, 'GET', '/api/providers')
+    const pv = await call(eng.port, 'GET', '/api/providers', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })
     assert.strictEqual(pv.active, 'local')
     assert.strictEqual(pv.display.en, 'On this computer · Qwen3 8B')
     list = await call(eng.port, 'GET', '/api/local/models')

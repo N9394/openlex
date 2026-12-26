@@ -68,9 +68,17 @@ function expandHome(p) {
 function realOf(p) {
   let cur = p
   const rest = []
-  while (!fs.existsSync(cur)) {
+  for (let guard = 0; guard < 40 && !fs.existsSync(cur); guard++) {
     const parent = path.dirname(cur)
     if (parent === cur) break
+    try {
+      const st = fs.lstatSync(cur)
+      if (st.isSymbolicLink()) {
+        const link = fs.readlinkSync(cur)
+        cur = path.resolve(path.dirname(cur), link)
+        continue
+      }
+    } catch { /* fall through */ }
     rest.unshift(path.basename(cur))
     cur = parent
   }
@@ -101,8 +109,14 @@ function systemDirs() {
   return [...common, '/var', '/run', '/srv']
 }
 
-class FolderError extends Error {}
-const fail = (m) => { throw new FolderError(m) }
+class FolderError extends Error {
+  constructor(m, code = 'PATH_DENIED') { super(m); this.code = code }
+}
+const fail = (m, code = 'PATH_DENIED') => { throw new FolderError(m, code) }
+const denyBadPath = (raw) => {
+  const s = String(raw ?? '')
+  if (s.includes('\0')) fail('path contains a null byte — denied', 'PATH_DENIED')
+}
 
 /**
  * Can `dir` be a working folder? { ok, path, real, short, broad, error }.
@@ -110,7 +124,9 @@ const fail = (m) => { throw new FolderError(m) }
  * a folder above the home folder): allowed only after the lawyer confirms.
  */
 function check(dir) {
-  const raw = String(dir ?? '').trim()
+  const rawInput = String(dir ?? '')
+  if (rawInput.includes('\0')) return { ok: false, error: 'path contains a null byte — denied' }
+  const raw = rawInput.trim()
   if (!raw) return { ok: false, error: 'No folder given.' }
   const p = path.resolve(expandHome(raw))
   let st
@@ -169,6 +185,7 @@ function protectedReason(abs, rel, { write = false, area, root }) {
  * @returns {{ abs, rel, area: 'folder'|'workspace', root }}
  */
 function locate(p, { write = false } = {}) {
+  denyBadPath(p)
   const cur = current()
   const ws = require('./workspace')
   const base = ws.base()

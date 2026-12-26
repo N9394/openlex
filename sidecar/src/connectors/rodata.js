@@ -56,9 +56,16 @@ async function latestRelease() {
   const list = await paced('rodata', 1000, () => getJson(`${API()}/releases?per_page=10`, { label: 'GitHub' }))
   for (const r of Array.isArray(list) ? list : []) {
     const a = (r.assets || []).find((x) => x.name === FILE)
-    if (a) return { tag: r.tag_name, published: iso(r.published_at), url: a.browser_download_url, bytes: a.size }
+    // GitHub publishes a per-asset digest ("sha256:<hex>"); pin the download to it.
+    if (a) return { tag: r.tag_name, published: iso(r.published_at), url: a.browser_download_url, bytes: a.size, digest: a.digest || null }
   }
   throw new SourceError('The Romanian community data has no release to download right now', 'notfound')
+}
+
+/** "sha256:<hex>" → "<hex>", anything else → null (no check rather than a wrong one). */
+const sha256OfDigest = (digest) => {
+  const m = /^sha256:([0-9a-f]{64})$/i.exec(String(digest || ''))
+  return m ? m[1].toLowerCase() : null
 }
 
 function stale(info) {
@@ -118,7 +125,7 @@ const local = {
     const r = await latestRelease()
     const file = path.join(into, FILE)
     progress({ total: r.bytes, done: 0, bytes: 0, message: `Downloading ${localdata.sizeWords(r.bytes)} from GitHub…` })
-    await localdata.downloadFile(r.url, file, { label: 'GitHub', signal, onBytes: (_, n) => progress({ done: n, bytes: n }) })
+    await localdata.downloadFile(r.url, file, { label: 'GitHub', signal, expectedSha256: sha256OfDigest(r.digest), onBytes: (_, n) => progress({ done: n, bytes: n }) })
     try { fs.rmSync(readyFile(), { force: true }) } catch { /* none */ }
     const rows = await buildIndex(file, { progress, signal })
     fs.writeFileSync(readyFile(), JSON.stringify({ tag: r.tag, published: r.published, rows, at: new Date().toISOString() }))

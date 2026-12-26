@@ -60,7 +60,12 @@ function allowedPath(matterId, file) {
   if (path.isAbsolute(file)) {
     const abs = path.resolve(file)
     const target = real(abs)
-    if (wf.matterFolders(matterId).some((d) => inside(abs, path.resolve(d)) && inside(target, real(d)))) return abs
+    if (wf.matterFolders(matterId).some((d) => {
+      const dRes = path.resolve(d)
+      const dReal = real(d)
+      // Accept when the real target is inside the real folder root (handles macOS /var <-> /private/var).
+      return inside(target, dReal) || (inside(abs, dRes) && inside(target, dReal))
+    })) return abs
   }
   throw new Error(`"${file}" is not in this matter's folders, the working folder or the workspace — OpenLex may not read it`)
 }
@@ -200,7 +205,7 @@ async function runTranslate({ matterId, file, target = 'en', glossary: glossaryN
   })
 
   const ws = require('./workspace')
-  const folder = ws.matterFolder(wf.matterLabel(matterId))
+  const folder = require('./matterpath').folder(matterId)
   const base = `${safeBase(name)}.${target}`
   const translated = docxBuffer(paras.map((p, i) => ({
     text: out[i] || `[NOT TRANSLATED] ${p}`,
@@ -325,7 +330,7 @@ async function runCompare({ matterId, fileA, fileB, rate = true, onProgress, sig
   const counts = rows.reduce((c, r) => { c[r.materiality || 'unrated'] = (c[r.materiality || 'unrated'] || 0) + 1; return c }, {})
 
   const ws = require('./workspace')
-  const folder = ws.matterFolder(wf.matterLabel(matterId))
+  const folder = require('./matterpath').folder(matterId)
   const base = `compare-${safeBase(nameA)}-vs-${safeBase(nameB)}-${stamp()}`
   const blocks = [
     { text: `${nameA} → ${nameB}`, style: 'Title' },

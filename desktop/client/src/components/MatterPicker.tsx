@@ -16,6 +16,8 @@ export interface Matter {
   client?: string
   number?: string
   privileged?: boolean
+  agent?: string | null
+  path?: string
   docs?: { docId: string; title?: string }[]
   policy?: { mode: 'local-only' | 'allow-list'; providers?: string[] }
 }
@@ -32,7 +34,16 @@ export const mattersBridge = (): MattersBridge | null =>
 
 export const matterName = (m: Matter) => `${m.number ? `${m.number} · ` : ''}${m.title}`
 
+/** Middle-ellipsis for long paths; full path stays in the title attribute. */
+export const shortenPath = (p: string, max = 46): string => {
+  if (!p || p.length <= max) return p
+  const keep = Math.floor((max - 1) / 2)
+  return `${p.slice(0, keep)}…${p.slice(-keep)}`
+}
+
 /** The matters and the active one, kept fresh (Word, /matter, the palette). */
+const LAST_MATTER_KEY = 'openlex:lastMatterId'
+
 export function useMatters() {
   const [matters, setMatters] = useState<Matter[]>([])
   const [active, setActive] = useState<string>('')
@@ -41,8 +52,14 @@ export function useMatters() {
     if (!b) return
     try {
       const r = await b.list()
-      setMatters(r.matters || [])
-      setActive(r.active || '')
+      const list = r.matters || []
+      setMatters(list)
+      // Single source of truth: the engine's active matter. Do not resurrect a
+      // stale id from localStorage (that drifted from the engine and made the
+      // selector disagree with the conversation header).
+      let next = r.active || ''
+      if (next) { try { localStorage.setItem(LAST_MATTER_KEY, next) } catch { /* ignore */ } }
+      setActive(next)
     } catch { /* engine not ready */ }
   }, [])
   useEffect(() => {
@@ -53,6 +70,7 @@ export function useMatters() {
   }, [refresh])
   const choose = useCallback(async (id: string | null) => {
     setActive(id || '')
+    try { if (id) localStorage.setItem(LAST_MATTER_KEY, id); else localStorage.removeItem(LAST_MATTER_KEY) } catch { /* ignore */ }
     await mattersBridge()?.setActive(id)
     window.dispatchEvent(new CustomEvent('openlex:matter-changed'))
   }, [])
@@ -151,7 +169,7 @@ export function NewMatterForm({ onDone, onCancel }: { onDone: (m: Matter) => voi
   const field = 'input w-full !py-2 text-sm'
   return (
     <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); create() }} data-testid="new-matter-form">
-      <input autoFocus className={field} placeholder={t('matters.name', 'Name of the matter')} aria-label={t('matters.name', 'Name of the matter')} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+      <input autoFocus className={field} placeholder={t('matters.name', 'Name of the matter')} aria-label={t('matters.name', 'Name of the matter')} value={form.title} onChange={(e) => { setForm({ ...form, title: e.target.value }); if (error) setError('') }} />
       <input className={field} placeholder={t('matters.client', 'Client (optional)')} aria-label={t('matters.client', 'Client (optional)')} value={form.client} onChange={(e) => setForm({ ...form, client: e.target.value })} />
       <input className={field} placeholder={t('matters.number', 'Matter number (optional)')} aria-label={t('matters.number', 'Matter number (optional)')} value={form.number} onChange={(e) => setForm({ ...form, number: e.target.value })} />
       <input className={field} placeholder={t('matters.hide', 'Names to hide from online AI (optional, comma-separated)')} aria-label={t('matters.hide', 'Names to hide from online AI (optional, comma-separated)')} value={form.hide} onChange={(e) => setForm({ ...form, hide: e.target.value })} />
@@ -200,7 +218,7 @@ export default function MatterPicker() {
   if (!mattersBridge()) return null
   const current = matters.find((m) => m.id === active)
   return (
-    <div className="px-3 py-2 border-b border-tobacco text-xs" data-testid="matter-picker">
+    <div className="p-2 border-b border-tobacco text-xs" data-testid="matter-picker">
       <div className="text-[11px] uppercase tracking-wide text-antique/80 mb-1">{t('matters.label', 'Matter')}</div>
       <button
         type="button"
@@ -214,6 +232,9 @@ export default function MatterPicker() {
         <span className="flex-1 min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{current ? matterName(current) : t('matters.noneChosen', 'No matter (quick questions)')}</span>
         <ChevronDown size={13} className="text-antique shrink-0" />
       </button>
+      <div className="mt-1 min-w-0 text-[11px] text-antique/80 break-all" data-testid="matter-path" title={current?.path || ''}>
+        {current?.path ? shortenPath(current.path) : t('matters.noPath', 'No matter path')}
+      </div>
       <div className="mt-1 flex items-center gap-2 text-antique">
         {current && (current.privileged || current.policy?.mode === 'local-only'
           ? <span className="flex items-center gap-1 text-forest"><Lock size={11} /> {t('matters.localOnly', 'stays on this computer')}</span>
