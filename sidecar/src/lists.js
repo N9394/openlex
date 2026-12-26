@@ -189,7 +189,14 @@ function seedFromFile(id, csvPath, opts = {}, by) {
   const abs = path.isAbsolute(csvPath) ? csvPath : ws.resolve(csvPath)
   const base = ws.resolve('')
   if (abs !== base && !abs.startsWith(base + path.sep)) throw new Error('the file must be inside the OpenLex workspace')
-  const [header, ...rows] = parseCsv(fs.readFileSync(abs, 'utf8'))
+  // Report a read failure by file name only: fs errors embed the absolute path.
+  const name = path.basename(String(csvPath))
+  let csv
+  try { csv = fs.readFileSync(abs, 'utf8') } catch (err) {
+    if (err.code === 'ENOENT') throw new Error(`file not found: ${name}`)
+    throw new Error(`cannot read ${name} (${err.code || 'read error'})`)
+  }
+  const [header, ...rows] = parseCsv(csv)
   const h = (header || []).map((x) => x.trim().toLowerCase())
   const col = (r, name) => r[h.indexOf(name)] ?? ''
   if (h.includes('event') && h.includes('date')) {
