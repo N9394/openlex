@@ -685,9 +685,18 @@ async function runAction(ctx, userMessage, onEvent, opts = {}) {
           // A broken tool (no law packs, embeddings service down, network)
           // must not end the run: the model gets the error and carries on.
           console.warn(`[agent] tool ${toolName} failed:`, err.message)
-          const why = /ECONNREFUSED|ENOTFOUND|fetch failed/.test(String(err.message)) ? 'the service it needs is not available on this machine' : String(err.message).slice(0, 200)
+          const msg = String(err && err.message || '')
+          const network = /ECONNREFUSED|ENOTFOUND|fetch failed|EAI_AGAIN|ETIMEDOUT|ECONNRESET|socket hang up/i.test(msg)
+          let why = 'the service it needs is not available on this machine'
+          if (!network) {
+            const status = err && Number.isFinite(err.status) ? err.status : null
+            const code = err && typeof err.code === 'string' ? err.code.trim() : ''
+            if (status) why = `HTTP ${status}`
+            else if (code && /^[A-Z0-9_]{2,32}$/.test(code)) why = code
+            else why = (err && err.name && err.name !== 'Error') ? String(err.name) : 'request failed'
+          }
           r = { output: `ERROR: ${toolName} failed (${why}). Do not retry it; continue with the other tools or explain what could not be checked.` }
-          emit('step', { text: `failed: ${toolName}`, kind: 'tool_failed', tool: toolName, detail: stepDetail, offline: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|timed? ?out/i.test(String(err.message)) })
+          emit('step', { text: `failed: ${toolName}`, kind: 'tool_failed', tool: toolName, detail: stepDetail, offline: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|timed? ?out/i.test(msg) })
         }
         if (hooks.has('after_tool')) hooks.run('after_tool', { tool: toolName, args: call.args || {}, ok: !/^ERROR|BLOCKED/.test(String(r.output || '')), chars: String(r.output || '').length, matterId: require('./policy').currentMatter() }).catch(() => {})
       }
