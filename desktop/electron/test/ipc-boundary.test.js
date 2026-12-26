@@ -62,6 +62,33 @@ const ACCEPT = [
   '/api/sources/enable',
   '/api/decide/config',
   '/api/permissions/rules',
+  // renderer features wired after the first boundary matrix: the pre-send
+  // redaction check (F-01), judge setting, agent editor, Panel, law downloads,
+  // feature switches. Missing these broke every desktop chat before any model call.
+  '/api/redaction',
+  '/api/redaction?matterId=m1',
+  '/api/redaction/check',
+  '/api/redaction/confirm',
+  '/api/redaction/cancel',
+  '/api/redaction/settings',
+  '/api/redaction/model',
+  '/api/config/judge',
+  '/api/agents/save',
+  '/api/agents/delete',
+  '/api/agents/propose',
+  '/api/panel',
+  '/api/panel/estimate',
+  '/api/panel/run',
+  '/api/panel/export',
+  '/api/panels',
+  '/api/features',
+  '/api/sources/law',
+  '/api/sources/law?matterId=m1',
+  '/api/sources/law/download',
+  '/api/sources/law/download/remove',
+  '/api/sources/law/offline',
+  '/api/sources/law/signin?name=ris',
+  '/api/sources/law/nightcopy',
 ]
 
 const REJECT = [
@@ -85,6 +112,13 @@ const REJECT = [
   '/api/../admin', '/api/status/../admin', '/api/%2e%2e/admin',
   '/api/status%00', '/api/web%2flogin', '/api\\status',
   '/api/status\n/api/admin', '/api/status#frag', '/api/status ?x',
+  // near-misses on the added renderer routes
+  '/api/redaction/checks', '/api/redaction/check/extra', '/api/redactions',
+  '/api/config/judges', '/api/config/judge/extra',
+  '/api/agents/saves', '/api/agents/delete/extra', '/api/agents/propose/extra',
+  '/api/panel/panic', '/api/panel/run/extra', '/api/panels/extra',
+  '/api/features/extra', '/api/features2',
+  '/api/sources/law/offline/extra', '/api/sources/law/signin/extra', '/api/sources/law/download/extra',
 ]
 
 test('ENGINE_PATHS accepts the allowlisted routes, sensitive ones included', () => {

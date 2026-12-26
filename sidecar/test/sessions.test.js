@@ -110,7 +110,67 @@ test('local API: GET /api/sessions, GET /api/session, POST /api/session/clear', 
 test('server.js: chat keeps the turn in the window\'s conversation; the routes are served', () => {
   const server = fs.readFileSync(path.join(ROOT, 'sidecar', 'src', 'server.js'), 'utf8')
   assert.match(server, /new Session\(typeof body\.sessionId === 'string'/, 'POST /api/chat takes a sessionId')
-  assert.match(server, /const keep = \(text, stopped\) => session\.append\(body\.message, text, \{ matterId: matterIdFor\(body, entry\), client: clientOf\(req\)/, 'the turn is kept with its matter and window')
+  assert.match(server, /const asked = session\.appendUser\(body\.message, \{ \.\.\.keepMeta, \.\.\.turn \}\)/, 'the question is saved before inference')
+  assert.match(server, /session\.appendAssistant\(text, \{ \.\.\.keepMeta, \.\.\.turn, stopped, \.\.\.extra \}\)/, 'the answer is kept with its matter and window')
   assert.match(server, /keep\(ac\.signal\.aborted \? shown : r\.text/, 'a stopped answer keeps only what the window showed')
   assert.match(server, /p === '\/api\/sessions'[\s\S]{0,300}require\('\.\/session'\)\.handle/, 'the routes are served')
+})
+
+test('R4 persistence: fresh profile, two conversations survive switch and reopen (separate process)', async () => {
+  const { spawnSync } = require('child_process')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-r4-'))
+  const root = path.join(__dirname, '..', 'src', 'session.js')
+  const script = `
+    const dir=process.env.D;
+    process.env.LEXVAULT_DATA_DIR=dir;
+    const s=require(process.env.S);
+    const mode=process.env.MODE;
+    if (mode==='write') {
+      const a=new s.Session('app:m_r4:conv-a');
+      a.append('What is the filing deadline for the synthetic case?', 'The synthetic deadline is 30 days.', {matterId:'m_r4', client:'app'});
+      const b=new s.Session('app:m_r4:conv-b');
+      b.append('Summarise the synthetic document.', 'It is a synthetic contract.', {matterId:'m_r4', client:'app'});
+      const list=s.list({matterId:'m_r4'}).map(x=>({id:x.id,title:x.title,turns:x.turns}));
+      console.log(JSON.stringify({list, a:s.read('app:m_r4:conv-a').messages}));
+    } else {
+      const list=s.list({matterId:'m_r4'}).map(x=>({id:x.id,title:x.title,turns:x.turns}));
+      const a=s.read('app:m_r4:conv-a');
+      const b=s.read('app:m_r4:conv-b');
+      console.log(JSON.stringify({list, a:a.messages, b:b.messages}));
+    }
+  `
+  const run = (mode) => {
+    const r = spawnSync(process.execPath, ['-e', script], {
+      env: { ...process.env, D: dir, S: root, MODE: mode },
+      encoding: 'utf8',
+    })
+    assert.strictEqual(r.status, 0, r.stderr || r.stdout)
+    return JSON.parse(r.stdout.trim())
+  }
+  try {
+    const w = run('write')
+    assert.strictEqual(w.list.length, 2)
+    assert.deepStrictEqual(w.list.map(x=>x.title).sort(), ['Summarise the synthetic document.', 'What is the filing deadline for the synthetic case?'])
+    assert.strictEqual(w.a[0].content, 'What is the filing deadline for the synthetic case?')
+
+    // Switch A -> B -> A before reopen (read both, no mutation).
+    const mid = run('read')
+    assert.strictEqual(mid.list.length, 2)
+    assert.strictEqual(mid.b[0].content, 'Summarise the synthetic document.')
+
+    // Reopen: fresh process, same profile dir.
+    const r = run('read')
+    assert.strictEqual(r.list.length, 2, 'both conversations listed after reopen')
+    const titles = r.list.map(x=>x.title).sort()
+    assert.deepStrictEqual(titles, ['Summarise the synthetic document.', 'What is the filing deadline for the synthetic case?'])
+    const a = r.a
+    assert.strictEqual(a[0].role, 'user')
+    assert.strictEqual(a[0].content, 'What is the filing deadline for the synthetic case?')
+    assert.strictEqual(a[1].role, 'assistant')
+    assert.strictEqual(a[1].content, 'The synthetic deadline is 30 days.')
+    const b = r.b
+    assert.strictEqual(b[0].content, 'Summarise the synthetic document.')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

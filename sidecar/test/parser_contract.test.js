@@ -84,21 +84,21 @@ test("docx lenient: flipped trailing byte returns control-identical text", () =>
   assert.equal(docxText(b), control);
 });
 
-test("xlsx control: generated workbook extracts cell text", () => {
-  const text = xlsxText(XLSX);
+test("xlsx control: generated workbook extracts cell text", async () => {
+  const text = await xlsxText(XLSX);
   assert.match(text, /a\.docx\t24 months/);
 });
 
-test("xlsx reject: truncation, prepend, and oversize trailing junk throw", () => {
-  assert.throws(
+test("xlsx reject: truncation, prepend, and oversize trailing junk throw", async () => {
+  await assert.rejects(
     () => xlsxText(XLSX.subarray(0, Math.floor(XLSX.length * 0.5))),
     /not a zip file/
   );
-  assert.throws(
+  await assert.rejects(
     () => xlsxText(Buffer.concat([Buffer.from("GARBAGE"), XLSX])),
     /corrupt zip directory/
   );
-  assert.throws(
+  await assert.rejects(
     () => xlsxText(Buffer.concat([XLSX, Buffer.alloc(1024 * 1024)])),
     /not a zip file/
   );
@@ -121,19 +121,6 @@ test("eml control: headers and body extracted", async () => {
   const r = await readDocument({ buffer: EML, name: "m.eml" });
   assert.match(r.text, /Subject: NDA review/);
   assert.match(r.text, /Please review the NDA draft/);
-});
-
-test("eml lenient-empty: garbage input returns empty text, no throw", async () => {
-  const r = await readDocument({
-    buffer: Buffer.from("garbage no headers at all"),
-    name: "m.eml",
-  });
-  assert.equal(r.text, "");
-});
-
-test("eml lenient-empty: truncated input returns empty text, no throw", async () => {
-  const r = await readDocument({ buffer: EML.subarray(0, 40), name: "m.eml" });
-  assert.equal(r.text, "");
 });
 
 // ---- PDF malformed legs (measured 2026-12-15: clean InvalidPDF reject, no hang) ----

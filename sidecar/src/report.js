@@ -19,9 +19,14 @@
  *   }
  *
  *   render(report, format) → Buffer      (docx | pdf | csv | xlsx | md)
- *   save({ report, format, matterId, base }) → { file, name, mime, bytes, data }
- *     written into the matter folder (workspace), data = base64 for the
- *     window's save dialog (the same contract as /api/analysis/export).
+ *   save({ report, format, matterId, base, write }) → { file, name, mime, bytes, data }
+ *     Export contract (F-10/F-26): with write:false the bytes are rendered and
+ *     `file` is the SUGGESTED absolute path (matter folder) — nothing is
+ *     written, so a cancelled save dialog leaves no file anywhere. The
+ *     caller shows the dialog defaulting to `file`, writes only on confirm,
+ *     and displays the path the write returned. Default (write omitted)
+ *     writes into the matter folder: that is the CLI/programmatic path,
+ *     where issuing the command is itself the confirmation.
  */
 
 const FORMATS = {
@@ -130,14 +135,18 @@ function render(r, format) {
 
 const safeBase = (s) => String(s || 'report').replace(/[^\p{L}\p{N} _.-]/gu, '_').replace(/\s+/g, '-').slice(0, 80)
 
-/** Write the file into the matter folder and hand its bytes to the window. */
-function save({ report, format, matterId = null, base }) {
+/**
+ * Hand a rendered export to the caller: bytes + the suggested path in the
+ * matter folder. Writes only when `write` is not false (see header).
+ */
+function save({ report, format, matterId = null, base, write = true }) {
   const fmt = FORMATS[String(format || '').toLowerCase()]
   if (!fmt) throw new Error('format must be docx, pdf, csv, xlsx or md')
   const buf = render(report, String(format).toLowerCase())
   const ws = require('./workspace')
-  const folder = ws.matterFolder(require('./workflows').matterLabel(matterId))
+  const folder = require('./matterpath').folder(matterId)
   const name = `${safeBase(base)}.${fmt.ext}`
+  if (write === false) return { file: ws.resolve(`${folder}/${name}`), name, mime: fmt.mime, bytes: buf.length, data: buf.toString('base64'), written: false }
   const file = ws.writeFileBinary(`${folder}/${name}`, buf)
   return { file, name, mime: fmt.mime, bytes: buf.length, data: buf.toString('base64') }
 }

@@ -7,6 +7,32 @@
 
 const UA = 'OpenLex (+https://github.com/N9394/openlex)'
 const TIMEOUT_MS = 25000
+const MAX_BODY_BYTES = 8 * 1024 * 1024
+
+async function readBodyText(res, { maxBytes = MAX_BODY_BYTES, label = 'The source' } = {}) {
+  const cl = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) {
+      try { await res.body?.cancel?.() } catch {}
+      throw new SourceError(`${label} sent an answer that is too large to read safely`, 'bad', `response too large (${n} bytes, max ${maxBytes})`)
+    }
+  }
+  if (res.body && typeof res.body[Symbol.asyncIterator] === 'function') {
+    const chunks = []
+    let total = 0
+    for await (const chunk of res.body) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      total += buf.length
+      if (total > maxBytes) throw new SourceError(`${label} sent an answer that is too large to read safely`, 'bad', `response too large (> ${maxBytes} bytes)`)
+      chunks.push(buf)
+    }
+    return Buffer.concat(chunks, total).toString('utf8')
+  }
+  const text = typeof res.text === 'function' ? await res.text() : ''
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new SourceError(`${label} sent an answer that is too large to read safely`, 'bad', `response too large (> ${maxBytes} bytes)`)
+  return text
+}
 
 class SourceError extends Error {
   /** @param {string} plain one sentence for the lawyer; code: offline | down | key | limit | notfound | bad */
@@ -40,12 +66,13 @@ async function request(url, { label = 'The source', method = 'GET', headers = {}
 
 async function getJson(url, opts = {}) {
   const res = await request(url, { ...opts, headers: { Accept: 'application/json', ...(opts.headers || {}) } })
-  try { return await res.json() } catch { throw new SourceError(`${opts.label || 'The source'} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
+  const text = await readBodyText(res, { maxBytes: opts.maxBytes, label: opts.label || 'The source' })
+  try { return JSON.parse(text) } catch { throw new SourceError(`${opts.label || 'The source'} sent an answer OpenLex cannot read`, 'bad', 'not JSON') }
 }
 
 async function getText(url, opts = {}) {
   const res = await request(url, opts)
-  return res.text()
+  return readBodyText(res, { maxBytes: opts.maxBytes, label: opts.label || 'The source' })
 }
 
 /** HTML → readable text (shared with the EUR-Lex adapter); Windows line ends count as one. */

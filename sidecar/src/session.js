@@ -74,6 +74,73 @@ class Session {
     this.docId = id
     this.id = safeId(id)
     this.path = sessionPath(id)
+    this.error = null // last write failure: callers say "not saved" instead of silence
+    this.trimError = null
+  }
+
+  /**
+   * Append one line and fsync it. A returned {ok:false} is a real, reportable
+   * loss - persistence must never fail silently.
+   */
+  appendLine(line) {
+    let fd = null
+    try {
+      fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 })
+      fd = fs.openSync(this.path, 'a', 0o600)
+      fs.writeFileSync(fd, line)
+      try { fs.fsyncSync(fd) } catch { /* fsync unsupported on some filesystems */ }
+      this.error = null
+      return { ok: true }
+    } catch (err) {
+      this.error = err.message
+      return { ok: false, error: err.message }
+    } finally {
+      if (fd !== null) try { fs.closeSync(fd) } catch { /* already closed */ }
+    }
+  }
+
+  /** Fields every stored message carries: when, which window, which matter. */
+  metaBase(meta = {}) {
+    return { at: new Date().toISOString(), ...(meta.client ? { client: str(meta.client, 20) } : {}), ...(meta.matterId ? { matterId: str(meta.matterId, 80) } : {}) }
+  }
+
+  /** The answer line: text plus what a window shows again later. */
+  assistantEntry(assistantText, meta = {}) {
+    const sources = compactSources(meta.sources)
+    const data = compactData(meta.data)
+    const online = Array.isArray(meta.online) ? [...new Set(meta.online.map((x) => str(x, 80)).filter(Boolean))].slice(0, 10) : []
+    return {
+      role: 'assistant',
+      content: String(assistantText || '').slice(0, MAX_STORED_CHARS),
+      ...this.metaBase(meta),
+      ...(meta.agent ? { agent: str(meta.agent, 40) } : {}),
+      ...(sources.length ? { sources } : {}),
+      ...(data.length ? { data } : {}),
+      ...(online.length ? { online } : {}),
+      ...(meta.stopped ? { stopped: true } : {}),
+      ...(meta.error ? { error: true } : {}),
+      // Whether the second pass (judge.js) checked this answer.
+      ...(meta.judge && typeof meta.judge === 'object' ? { judge: { ran: !!meta.judge.ran, ...(meta.judge.ran ? { ok: meta.judge.ok !== false } : { reason: str(meta.judge.reason, 20) }), ...(Array.isArray(meta.judge.notes) && meta.judge.notes.length ? { notes: meta.judge.notes.slice(0, 5).map((n) => str(n, 300)) } : {}) } } : {}),
+      // Results a window shows as a card again (e.g. { kind: 'analysis', id, name }).
+      ...(Array.isArray(meta.results) && meta.results.length ? { results: meta.results.slice(0, 20).map((r) => ({ kind: str(r.kind, 20), id: str(r.id, 60), name: str(r.name, 200) })) } : {}),
+    }
+  }
+
+  /** Append lines durably; returns {ok, error}. */
+  appendEntries(entries) {
+    const r = this.appendLine(entries.map((m) => JSON.stringify(m)).join('\n') + '\n')
+    if (r.ok) this.trim()
+    return r
+  }
+
+  /** The question alone, written BEFORE inference: it survives a crash or a hang. */
+  appendUser(userMessage, meta = {}) {
+    return this.appendEntries([{ role: 'user', content: String(userMessage || '').slice(0, MAX_STORED_CHARS), ...this.metaBase(meta) }])
+  }
+
+  /** The answer (or the error text) for a question already on disk. */
+  appendAssistant(assistantText, meta = {}) {
+    return this.appendEntries([this.assistantEntry(assistantText, meta)])
   }
 
   /** Every stored message, oldest first: [{ role, content, at?, client?, matterId?, … }]. */
@@ -86,47 +153,36 @@ class Session {
     return this.history().slice(-MAX_TURNS * 2)
   }
 
-  /**
-   * Append one exchange (question + answer). `meta`: { matterId, client,
-   * agent, sources, data, online, stopped } — what a window shows again later.
-   */
+  /** Append one exchange (question + answer) durably; returns {ok, error}. */
   append(userMessage, assistantText, meta = {}) {
-    try {
-      fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 })
-      const base = { at: new Date().toISOString(), ...(meta.client ? { client: str(meta.client, 20) } : {}), ...(meta.matterId ? { matterId: str(meta.matterId, 80) } : {}) }
-      const sources = compactSources(meta.sources)
-      const data = compactData(meta.data)
-      const online = Array.isArray(meta.online) ? [...new Set(meta.online.map((x) => str(x, 80)).filter(Boolean))].slice(0, 10) : []
-      const entry = [
-        { role: 'user', content: String(userMessage || '').slice(0, MAX_STORED_CHARS), ...base },
-        {
-          role: 'assistant',
-          content: String(assistantText || '').slice(0, MAX_STORED_CHARS),
-          ...base,
-          ...(meta.agent ? { agent: str(meta.agent, 40) } : {}),
-          ...(sources.length ? { sources } : {}),
-          ...(data.length ? { data } : {}),
-          ...(online.length ? { online } : {}),
-          ...(meta.stopped ? { stopped: true } : {}),
-          // Whether the second pass (judge.js) checked this answer.
-          ...(meta.judge && typeof meta.judge === 'object' ? { judge: { ran: !!meta.judge.ran, ...(meta.judge.ran ? { ok: meta.judge.ok !== false } : { reason: str(meta.judge.reason, 20) }), ...(Array.isArray(meta.judge.notes) && meta.judge.notes.length ? { notes: meta.judge.notes.slice(0, 5).map((n) => str(n, 300)) } : {}) } } : {}),
-          // Results a window shows as a card again (e.g. { kind: 'analysis', id, name }).
-          ...(Array.isArray(meta.results) && meta.results.length ? { results: meta.results.slice(0, 20).map((r) => ({ kind: str(r.kind, 20), id: str(r.id, 60), name: str(r.name, 200) })) } : {}),
-        },
-      ]
-      fs.appendFileSync(this.path, entry.map((m) => JSON.stringify(m)).join('\n') + '\n', { encoding: 'utf8', mode: 0o600 })
-      this.trim()
-    } catch { /* persistence is best-effort */ }
+    return this.appendEntries([
+      { role: 'user', content: String(userMessage || '').slice(0, MAX_STORED_CHARS), ...this.metaBase(meta) },
+      this.assistantEntry(assistantText, meta),
+    ])
   }
 
-  /** Keep only the last MAX_KEEP exchanges (rewrite the file). */
+  /**
+   * Keep only the last MAX_KEEP exchanges. Atomic rewrite (temp + fsync +
+   * rename): a crash mid-trim must never truncate the conversation.
+   */
   trim() {
+    const tmp = `${this.path}.${process.pid}.tmp`
     try {
       const all = this.history()
       const keep = all.slice(-MAX_KEEP * 2)
       if (keep.length === all.length) return
-      fs.writeFileSync(this.path, keep.map((m) => JSON.stringify(m)).join('\n') + '\n', { encoding: 'utf8', mode: 0o600 })
-    } catch { /* best-effort */ }
+      const fd = fs.openSync(tmp, 'w', 0o600)
+      try {
+        fs.writeFileSync(fd, keep.map((m) => JSON.stringify(m)).join('\n') + '\n')
+        try { fs.fsyncSync(fd) } catch { /* unsupported */ }
+      } finally { fs.closeSync(fd) }
+      fs.renameSync(tmp, this.path)
+      try { const dfd = fs.openSync(path.dirname(this.path), 'r'); fs.fsyncSync(dfd); fs.closeSync(dfd) } catch { /* dir fsync best effort */ }
+      this.trimError = null
+    } catch (err) {
+      this.trimError = err.message
+      try { fs.rmSync(tmp, { force: true }) } catch { /* nothing to remove */ }
+    }
   }
 
   clear() {

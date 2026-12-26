@@ -133,7 +133,9 @@ export function recordSummaryLine(r) {
 /** One entry's first line: a mark that does not rely on colour, when, what, from where. */
 export function recordHead(x) {
   const mark = x.outcome === 'failed' ? sym.bad : x.left ? '!' : sym.ok
-  return asciiText(`${mark} ${recordWhen(x.at)} · ${x.title}${x.window ? ` (${x.window})` : ''}`)
+  // Metadata only (F-11): drop a legacy engine's trailing `: “what was asked”`.
+  const title = String(x.title || '').replace(/:\s*[“"].*[”"]$/, '')
+  return asciiText(`${mark} ${recordWhen(x.at)} · ${title}${x.window ? ` (${x.window})` : ''}`)
 }
 
 /** The record as plain text for `openlex record`. */

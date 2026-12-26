@@ -18,6 +18,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const { csvCellText } = require('./csv_safe')
 
 const EXTS = new Set(['.docx', '.pdf', '.txt', '.md'])
 const PART_CHARS = 12000 // per model call; documents are split on paragraph boundaries
@@ -334,7 +335,7 @@ function savePlaybook(name, playbook) {
   return { name: file, file: out, checks: checks.length }
 }
 
-const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+const csvCell = (v) => `"${csvCellText(v).replace(/"/g, '""')}"`
 
 async function runReview({ matterId, folder, playbook: pbName, onProgress, signal } = {}) {
   const policy = require('./policy')
@@ -369,7 +370,7 @@ async function runReview({ matterId, folder, playbook: pbName, onProgress, signa
 
 function writeReview(matterId, playbook, findings, stats, docs) {
   const ws = require('./workspace')
-  const folder = ws.matterFolder(matterLabel(matterId))
+  const folder = require('./matterpath').folder(matterId)
   const stamp = new Date().toISOString().slice(0, 10)
   const csv = ['document,check,risk,answer,quote,location', ...findings.map((f) => [f.document, f.check, f.risk, f.answer, f.quote, f.location].map(csvCell).join(','))].join('\n')
   const md = [`# Matter review — ${playbook.title}`, '', `${stamp} · ${stats.documents} documents · ${stats.verified} verified findings · ${stats.unverified} dropped (quote not found in the document)`, '']
@@ -440,7 +441,7 @@ async function runChronology({ matterId, folder, onProgress, signal } = {}) {
   merged.sort((a, b) => a.sort.localeCompare(b.sort) || a.document.localeCompare(b.document))
 
   const ws = require('./workspace')
-  const folderRel = ws.matterFolder(matterLabel(matterId))
+  const folderRel = require('./matterpath').folder(matterId)
   const stamp = new Date().toISOString().slice(0, 10)
   const csv = ['date,event,document,quote', ...merged.map((e) => [e.display, e.event, e.document, e.quote].map(csvCell).join(','))].join('\n')
   const md = [`# Chronology`, '', `${stats.documents} documents · ${merged.length} events · ${stats.unverified} dropped (quote not found or date not stated in it) · ${stats.corrected || 0} dates taken from the quote instead of the model${merged.some((e) => !e.checked) ? ' · (?) = date not checkable against the quote' : ''} · ${stamp}`, '', '| Date | Event | Source |', '|---|---|---|',
@@ -450,9 +451,6 @@ async function runChronology({ matterId, folder, onProgress, signal } = {}) {
   return { events: merged, stats, files }
 }
 
-function matterLabel(matterId) {
-  const m = matterId ? require('./matters').get(matterId) : null
-  return m ? (m.number ? `${m.number} ${m.title}` : m.title) : 'default'
-}
+const { matterLabel } = require('./matterpath')
 
 module.exports = { runReview, runChronology, draftPlaybook, savePlaybook, parts, dedupeParagraphs, quoteInSource, extractJson, parseDate, datesInText, loadPlaybook, bundledPlaybooks, DEFAULT_PLAYBOOK, readDoc, listDocs, matterFolders, matterLabel, askJson, csvCell, norm, canonicalDates, MONTHS, reviewPrompt, chronologyPrompt }

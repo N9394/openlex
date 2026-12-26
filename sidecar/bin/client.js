@@ -11,8 +11,6 @@ const { tlsRejectUnauthorized } = require('../src/tls_policy') // first: fail-cl
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const https = require('https')
-const http = require('http')
 const { spawn, execFile, execFileSync } = require('child_process')
 
 const DATA_DIR = process.env.OPENLEX_DATA_DIR || process.env.LEXVAULT_DATA_DIR || path.join(os.homedir(), '.lexvault')
@@ -47,7 +45,7 @@ function hubToken() {
 function request(method, pathname, body, { onEvent, signal, headers = {} } = {}) {
   const { url, ca } = engine()
   const u = new URL(pathname, url)
-  const lib = u.protocol === 'https:' ? https : http
+  const lib = u.protocol === 'https:' ? require('https') : require('http')
   const data = body ? Buffer.from(JSON.stringify(body)) : null
   return new Promise((resolve, reject) => {
     const req = lib.request(u, {

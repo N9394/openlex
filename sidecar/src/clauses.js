@@ -52,17 +52,23 @@ const HEADING = /^(?:§§?\s*\d+[a-z]?\b|(?:Art(?:\.|ikel|icle|icolo|ículo|icol
 
 let cache = null
 
+/** A missing file is the first run; a damaged one keeps the empty fallback for readers but carries `unreadable`, and save() refuses it (the providers.json pattern). */
 function load() {
   if (cache) return cache
-  try { cache = JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch { cache = { files: {} } }
+  try { cache = JSON.parse(fs.readFileSync(STORE, 'utf8')) } catch (err) {
+    if (err.code === 'ENOENT') cache = { files: {} }
+    else cache = { files: {}, unreadable: err }
+  }
   if (!cache.files) cache.files = {}
   return cache
 }
 
 function save() {
+  if (cache.unreadable) throw new Error(`clauses.json cannot be read; fix it first (${cache.unreadable.message})`)
+  const { unreadable, ...body } = cache
   fs.mkdirSync(path.dirname(STORE), { recursive: true })
   const tmp = `${STORE}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(cache), { mode: 0o600 })
+  fs.writeFileSync(tmp, JSON.stringify(body), { mode: 0o600 })
   fs.renameSync(tmp, STORE)
 }
 

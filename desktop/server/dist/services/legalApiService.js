@@ -171,16 +171,18 @@ async function searchLocalRAG(query, jurisdiction, options = {}) {
           substr(r.content, 1, 500) as excerpt
         FROM rag_chunks r
         JOIN chunk_fts f ON r.rowid = f.rowid
-        WHERE chunk_fts MATCH '${ftsQuery}'
+        WHERE chunk_fts MATCH ?
           AND r.jurisdiction = ?
         ORDER BY rank
         LIMIT ?
-      `, jurisdiction, limit);
+      `, ftsQuery, jurisdiction, limit);
         }
         catch (ftsError) {
             console.warn(`[LegalAPI] FTS5 search failed, falling back to LIKE:`, ftsError);
             const likeTerms = sanitizedTerms.slice(0, 3);
-            const likeConditions = likeTerms.map(t => `r.content LIKE '%${t}%'`).join(' OR ');
+            const escapeLike = (s) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+            const likeConditions = likeTerms.map(() => `r.content LIKE ? ESCAPE '\\'`).join(' OR ');
+            const likeParams = likeTerms.map((t) => `%${escapeLike(t)}%`);
             results = await prisma.$queryRawUnsafe(`
         SELECT
           r.id,
@@ -194,7 +196,7 @@ async function searchLocalRAG(query, jurisdiction, options = {}) {
         WHERE (${likeConditions})
           AND r.jurisdiction = ?
         LIMIT ?
-      `, jurisdiction, limit);
+      `, ...likeParams, jurisdiction, limit);
         }
         const legalResults = results.map((r, index) => ({
             id: r.id,

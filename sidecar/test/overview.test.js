@@ -81,7 +81,7 @@ test.before(async () => {
   ov = require('../src/overview')
 
   m = matters.create({ title: 'Acme supply', number: '2026-040', client: 'Acme GmbH' })
-  folder = ws.matterFolder(wf.matterLabel(m.id))
+  folder = require('../src/matterpath').folder(m.id)
   // Analyses: a current one and an old one with the same risk (recency).
   ws.writeFile(`${folder}/analysis-supply.json`, JSON.stringify(analysisFixture({ matterId: m.id })))
   ws.writeFile(`${folder}/analysis-old-draft.json`, JSON.stringify(analysisFixture({ matterId: m.id, createdAt: '2025-01-05T10:00:00.000Z', document: { name: 'old-draft.docx', language: 'en' }, deadlines: [], clauses: [], risks: [{ id: 'R1', title: 'Liability cap missing', level: 'high', why: 'Old draft.', fix: '', fixCheck: 'checked', quote: 'liable for all damages', location: { text: '§ 8' }, sources: [] }] })))
@@ -117,7 +117,16 @@ test.before(async () => {
   policy.audit({ provider: 'web', model: 'data.bka.gv.at', matter: m.id, call: 'search_ris', decision: 'blocked', reason: 'not allowed' })
   policy.audit({ provider: 'openai', model: 'gpt-test', matter: 'm_other', call: 'chat', decision: 'allowed' })
 })
-test.after(() => { fake.close(); engine?.close(); require('../src/analysis').setLawSources({}); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(async () => {
+  fake.close(); engine?.close(); require('../src/analysis').setLawSources({})
+  try { require('../src/memory').closeAll() } catch {}
+  for (let i = 0; i < 5; i++) {
+    try { fs.rmSync(DATA, { recursive: true, force: true }); break } catch (err) {
+      if (i === 4) throw err
+      await new Promise((r) => setTimeout(r, 100 * (i + 1)))
+    }
+  }
+})
 
 const titles = (card) => card.items.map((x) => x.title)
 
@@ -218,7 +227,8 @@ test('export: matter memo as docx, pdf and md in the matter folder', async () =>
   for (const format of ['docx', 'pdf', 'md']) {
     const r = await ov.handle('POST', '/api/matters/overview/export', null, { id: m.id, format })
     assert.strictEqual(r.status, 200, JSON.stringify(r.json))
-    assert.match(r.json.file, new RegExp(`2026-040_Acme_supply[\\\\/]matter-memo-\\d{4}-\\d{2}-\\d{2}\\.${format}$`))
+    assert.ok(r.json.file.includes(folder), r.json.file)
+    assert.match(r.json.file, new RegExp(`matter-memo-\\d{4}-\\d{2}-\\d{2}\\.${format}$`))
     assert.ok(fs.statSync(r.json.file).size > 200)
   }
   const dir = ws.resolve(folder)

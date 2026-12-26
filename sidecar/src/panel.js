@@ -482,17 +482,54 @@ function save(result) {
   } catch (err) { console.warn('[panel] not stored:', err.message) }
 }
 
+function isPanel(p) {
+  return !!p && typeof p === 'object' && !Array.isArray(p) && typeof p.id === 'string' && p.id.length > 0
+}
+
+function backupCorrupt(f, err) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = `${f}.corrupt-${ts}`
+  try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+  const e = new Error(`panel store is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+  e.code = 'PANEL_CORRUPT'
+  return e
+}
+
 function get(id) {
   if (!ID_RE.test(String(id || ''))) throw new Error('unknown panel')
-  try { return JSON.parse(fs.readFileSync(path.join(DIR, `${id}.json`), 'utf8')) } catch { throw new Error('This panel is no longer on this computer.') }
+  const f = path.join(DIR, `${id}.json`)
+  let raw
+  try { raw = fs.readFileSync(f, 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') throw new Error('This panel is no longer on this computer.')
+    throw err
+  }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (err) { throw backupCorrupt(f, err) }
+  if (!isPanel(parsed)) {
+    const e = new Error(`panel store is corrupt: ${path.basename(f)} (not a panel)`)
+    e.code = 'PANEL_CORRUPT'
+    try { fs.copyFileSync(f, `${f}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+    throw e
+  }
+  return parsed
 }
 
 function list({ matterId = null, limit = 50 } = {}) {
   let names = []
   try { names = fs.readdirSync(DIR).filter((f) => /^pn_[a-f0-9]{12}\.json$/.test(f)) } catch { return [] }
   const out = []
-  for (const f of names) {
-    try { const r = JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8')); if (matterId && r.matterId !== matterId) continue; out.push({ id: r.id, at: r.at, mode: r.mode, question: clip(r.question, 200), matterId: r.matterId, members: r.members.map((m) => m.title) }) } catch { /* skip */ }
+  for (const name of names) {
+    const f = path.join(DIR, name)
+    let parsed
+    try { parsed = JSON.parse(fs.readFileSync(f, 'utf8')) } catch (err) { throw backupCorrupt(f, err) }
+    if (!isPanel(parsed)) {
+      const e = new Error(`panel store is corrupt: ${path.basename(f)} (not a panel)`)
+      e.code = 'PANEL_CORRUPT'
+      try { fs.copyFileSync(f, `${f}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+      throw e
+    }
+    if (matterId && parsed.matterId !== matterId) continue
+    out.push({ id: parsed.id, at: parsed.at, mode: parsed.mode, question: clip(parsed.question, 200), matterId: parsed.matterId, members: Array.isArray(parsed.members) ? parsed.members.map((m) => m.title) : [] })
   }
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit)
 }
@@ -534,11 +571,11 @@ function toMarkdown(r) {
   return require('./report').render(report(r), 'md').toString('utf8')
 }
 
-function exportPanel(id, format) {
+function exportPanel(id, format, opts = {}) {
   const r = get(id)
   const fmt = String(format || '').toLowerCase()
   if (!['docx', 'pdf', 'md'].includes(fmt)) throw new Error('format must be docx, pdf or md')
-  return require('./report').save({ report: report(r), format: fmt, matterId: r.matterId, base: `panel-${clip(r.question, 40)}` })
+  return require('./report').save({ report: report(r), format: fmt, matterId: r.matterId, base: `panel-${clip(r.question, 40)}`, write: !opts || opts.write !== false })
 }
 
 /** The local API → { status, json } or null. (The run itself streams: server.js.) */
@@ -548,7 +585,7 @@ async function handle(method, p, params, body = {}) {
     if (method === 'GET' && p === '/api/panel') return { status: 200, json: { panel: get(q('id')) } }
     if (method === 'GET' && p === '/api/panels') return { status: 200, json: { panels: list({ matterId: q('matterId') }), settings: settings(), modes: MODES } }
     if (method === 'POST' && p === '/api/panel/estimate') return { status: 200, json: { estimate: estimate(body) } }
-    if (method === 'POST' && p === '/api/panel/export') return { status: 200, json: exportPanel(body.id, body.format) }
+    if (method === 'POST' && p === '/api/panel/export') return { status: 200, json: exportPanel(body.id, body.format, { write: body.write !== false }) }
     return null
   } catch (err) {
     return { status: 400, json: { error: err.message } }

@@ -23,11 +23,12 @@ let handler = null
 function fakeRes({ ok = true, status = 200, body = '', jsonVal, jsonErr = null, headers = {} } = {}) {
   const lower = {}
   for (const [k, v] of Object.entries(headers)) lower[k.toLowerCase()] = v
+  const textBody = (jsonVal !== undefined && body === '' && !jsonErr) ? JSON.stringify(jsonVal) : body
   return {
     ok,
     status,
     headers: { get: (n) => (n.toLowerCase() in lower ? lower[n.toLowerCase()] : null) },
-    text: async () => body,
+    text: async () => textBody,
     json: async () => {
       if (jsonErr) throw jsonErr
       return jsonVal !== undefined ? jsonVal : JSON.parse(body)

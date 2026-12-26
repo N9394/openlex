@@ -315,12 +315,31 @@ function restore(id, { n } = {}) {
   return write(d)
 }
 
+/** Where a draft's exports belong: its matter's workspace folder, or the visible Quick drafts folder when it has no matter (never the hidden "default" folder). */
+const QUICK_FOLDER = 'Quick drafts'
+function folderFor(d) {
+  if (!d || !d.matterId) return QUICK_FOLDER
+  try {
+    const m = require('./matters').get(d.matterId)
+    if (!m) return QUICK_FOLDER // dangling matterId: never the hidden "default" folder
+    return require('./matterpath').folder(d.matterId)
+  } catch { return QUICK_FOLDER }
+}
+
+/** A draft plus where it belongs (its workspace folder), for the card's destination line. Not persisted. */
+function withDest(d) {
+  const folder = folderFor(d)
+  let dest = { folder }
+  try { const ws = require('./workspace'); dest = { folder, path: ws.resolve(folder), base: ws.base() } } catch { /* the folder name alone still shows */ }
+  return { ...d, dest }
+}
+
 function list(matterId) {
   let names = []
   try { names = fs.readdirSync(DIR).filter((f) => f.endsWith('.json')) } catch { return [] }
   return names.map((f) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8')) } catch { return null } })
     .filter((d) => d && (matterId === undefined || (d.matterId || null) === (matterId || null)))
-    .map((d) => ({ id: d.id, title: d.title, matterId: d.matterId, versions: d.versions.length, updatedAt: d.updatedAt }))
+    .map((d) => ({ id: d.id, title: d.title, matterId: d.matterId, versions: d.versions.length, updatedAt: d.updatedAt, folder: folderFor(d) }))
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
 }
 
@@ -345,11 +364,11 @@ function toDocx(d) {
   return docxBuffer(blocks.length ? blocks : [{ text: d.title, style: 'Title' }])
 }
 
-function exportDraft(id, format) {
+function exportDraft(id, format, opts = {}) {
   const d = get(id)
   const fmt = String(format || '').toLowerCase()
   const ws = require('./workspace')
-  const folder = ws.matterFolder(wf.matterLabel(d.matterId))
+  const folder = folderFor(d)
   const base = `draft-${require('./report').safeBase(d.title)}`
   let buf, mime, ext
   if (fmt === 'docx') { buf = toDocx(d); mime = require('./report').FORMATS.docx.mime; ext = 'docx' }
@@ -367,8 +386,9 @@ function exportDraft(id, format) {
     buf = renderPdf(blocks); mime = 'application/pdf'; ext = 'pdf'
   } else throw new Error('format must be docx, pdf or md')
   const name = `${base}.${ext}`
+  if (opts && opts.write === false) return { file: ws.resolve(`${folder}/${name}`), name, mime, bytes: buf.length, data: buf.toString('base64'), written: false }
   const fileOut = ws.writeFileBinary(`${folder}/${name}`, buf)
-  return { file: fileOut, name, mime, bytes: buf.length, data: buf.toString('base64') }
+  return { file: fileOut, name, mime, bytes: buf.length, data: buf.toString('base64'), folder }
 }
 
 /** The local API: /api/draft[s] … → { status, json } or null (async: model calls). */
@@ -377,21 +397,22 @@ async function handle(method, p, params, body = {}) {
   if (p !== '/api/drafts' && p !== '/api/draft' && !p.startsWith('/api/draft/')) return null
   try {
     if (method === 'GET' && p === '/api/drafts') return { status: 200, json: { drafts: list(q('matterId') || null) } }
-    if (method === 'GET' && p === '/api/draft') return { status: 200, json: { draft: get(q('id')) } }
+    if (method === 'GET' && p === '/api/draft') return { status: 200, json: { draft: withDest(get(q('id'))) } }
     if (method !== 'POST') return { status: 405, json: { error: 'use POST' } }
     const policy = require('./policy')
     const inMatter = (matterId, fn) => policy.withMatter(matterId || null, fn)
     const mOf = (id) => { try { return get(id).matterId } catch { return null } }
+    const wd = (r) => (r && r.draft ? { ...r, draft: withDest(r.draft) } : r && r.id ? withDest(r) : r)
     switch (p) {
-      case '/api/draft': return { status: 200, json: { draft: await inMatter(body.matterId, () => create(body)) } }
-      case '/api/draft/variables': return { status: 200, json: { draft: await inMatter(mOf(body.id), () => variables(body.id)) } }
-      case '/api/draft/fill': return { status: 200, json: { draft: fill(body.id, body) } }
-      case '/api/draft/revise': return { status: 200, json: await inMatter(mOf(body.id), () => revise(body.id, body)) }
+      case '/api/draft': return { status: 200, json: { draft: withDest(await inMatter(body.matterId, () => create(body))) } }
+      case '/api/draft/variables': return { status: 200, json: { draft: withDest(await inMatter(mOf(body.id), () => variables(body.id))) } }
+      case '/api/draft/fill': return { status: 200, json: { draft: withDest(fill(body.id, body)) } }
+      case '/api/draft/revise': return { status: 200, json: wd(await inMatter(mOf(body.id), () => revise(body.id, body))) }
       case '/api/draft/suggest': return { status: 200, json: await inMatter(mOf(body.id), () => suggest(body.id, body)) }
-      case '/api/draft/check': return { status: 200, json: await inMatter(mOf(body.id), () => check(body.id, body)) }
-      case '/api/draft/edit': return { status: 200, json: { draft: edit(body.id, body) } }
-      case '/api/draft/restore': return { status: 200, json: { draft: restore(body.id, body) } }
-      case '/api/draft/export': return { status: 200, json: exportDraft(body.id, body.format) }
+      case '/api/draft/check': return { status: 200, json: wd(await inMatter(mOf(body.id), () => check(body.id, body))) }
+      case '/api/draft/edit': return { status: 200, json: { draft: withDest(edit(body.id, body)) } }
+      case '/api/draft/restore': return { status: 200, json: { draft: withDest(restore(body.id, body)) } }
+      case '/api/draft/export': return { status: 200, json: exportDraft(body.id, body.format, { write: body.write !== false }) }
       default: return { status: 404, json: { error: 'not found' } }
     }
   } catch (err) {

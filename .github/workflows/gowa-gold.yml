@@ -1,0 +1,78 @@
+# Offline GOWA gold/plumbing gates. No model weights, no GPU, no network downloads.
+# Proves the gold sets, harness/oracle plumbing, and calibration guard.
+name: GOWA gold gates
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'models/gowa/**'
+      - '.github/workflows/gowa-gold.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'models/gowa/**'
+      - '.github/workflows/gowa-gold.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gowa-gold-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gowa-gold:
+    name: GOWA gold/oracle plumbing (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+
+      - name: GOWA Python tests (no GPU, no downloads)
+        working-directory: models/gowa
+        run: |
+          python -m pip install --quiet pytest
+          python -m pytest tests -q
+
+      - name: Calibration guard rejects v0b-style fixture
+        working-directory: models/gowa
+        run: |
+          python - <<'PY'
+          import json, subprocess, sys, tempfile, os
+          # v0b pattern: synthetic held-out scored 100%, temperature 0.14, threshold 1.0
+          d = tempfile.mkdtemp()
+          model = {"temperature":0.14,"temperatures":{"redaction":0.14},"thresholds":{"redaction":1.0},"max_error":0.02}
+          cal = {"redaction":{"n":80,"accuracy":1.0,"ece":0.0,"temperature":0.14,"automate_threshold":1.0,"automate_coverage":0.0,"automate_error":None,"automate_n":80}}
+          prov = {"held_out_sources":["synthetic_redaction"],"held_out_n":80,"synthetic":True,"realistic":False}
+          open(os.path.join(d,'gowa-model.json'),'w').write(json.dumps(model))
+          open(os.path.join(d,'calibration.json'),'w').write(json.dumps(cal))
+          open(os.path.join(d,'calibration_provenance.json'),'w').write(json.dumps(prov))
+          r = subprocess.run([sys.executable,'calibration_guard.py','--release',d], capture_output=True, text=True)
+          print(r.stdout)
+          print(r.stderr)
+          assert r.returncode != 0, 'guard must reject v0b-style synthetic-perfect calibration'
+          assert 'v0b' in (r.stdout+r.stderr).lower() or 'synthetic' in (r.stdout+r.stderr).lower()
+          print('ok: v0b-style calibration rejected')
+          PY
+
+      - name: Redaction gold/plumbing (v1 + candidates + oracle, no model)
+        run: |
+          set -euo pipefail
+          echo "== command: node models/gowa/eval/redaction/run.js =="
+          time node models/gowa/eval/redaction/run.js
+
+      - name: Task gold/plumbing (gold + rules + oracle, no model)
+        run: |
+          set -euo pipefail
+          echo "== command: node models/gowa/eval/tasks/run.js =="
+          time node models/gowa/eval/tasks/run.js

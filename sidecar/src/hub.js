@@ -35,14 +35,29 @@ const EVENT_TYPES = new Set(['monitor-alert', 'insert-text', 'open-in-app', 'pro
 
 function ensureToken() {
   fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 })
-  try {
-    const t = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
-    if (/^[a-f0-9]{64}$/.test(t)) return t
-  } catch { /* create below */ }
-  const t = crypto.randomBytes(32).toString('hex')
-  // wx: if the app created it in the meantime, use theirs.
-  try { fs.writeFileSync(TOKEN_PATH, t, { mode: 0o600, flag: 'wx' }) } catch { return fs.readFileSync(TOKEN_PATH, 'utf8').trim() }
-  return t
+  // Only ever return a well-formed token: a malformed existing file is
+  // overwritten, a lost create race re-reads the winner's token, and a
+  // token that cannot be validated is an error - never a fallback
+  // secret read back unchecked from the file.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let existing = null
+    try {
+      const t = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
+      if (/^[a-f0-9]{64}$/.test(t)) return t
+      existing = t // file is there but malformed (corrupt, hand-edited, legacy, empty)
+    } catch { /* missing: create below */ }
+    const t = crypto.randomBytes(32).toString('hex')
+    try {
+      // wx when creating fresh (whoever starts first wins); overwrite
+      // only a malformed existing file. The mode option is ignored for
+      // an existing file, so chmod after a 'w' write keeps it 0600.
+      fs.writeFileSync(TOKEN_PATH, t, { mode: 0o600, flag: existing !== null ? 'w' : 'wx' })
+      if (process.platform !== 'win32') fs.chmodSync(TOKEN_PATH, 0o600)
+      const written = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
+      if (/^[a-f0-9]{64}$/.test(written)) return written
+    } catch { /* lost race / write failed: loop re-reads and re-validates */ }
+  }
+  throw new Error(`could not create a valid hub token at ${TOKEN_PATH}`)
 }
 
 function tokenOk(req) {

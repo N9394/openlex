@@ -21,6 +21,69 @@ const { DATA_DIR, QDRANT_BASE } = require('./config')
 const { docxText } = require('./docx_text')
 const { pdfText } = require('./pdf_text')
 
+// ── path containment ─────────────────────────────────────────────────────
+// Library files must stay inside a registered folder's real path. Symlinks
+// that escape, traversal, and paths outside allowed roots are rejected.
+function realOf(p) {
+  try { return fs.realpathSync(p) } catch { return path.resolve(p) }
+}
+function isInside(child, parent) {
+  const a = path.resolve(child)
+  const b = path.resolve(parent)
+  const rel = path.relative(b, a)
+  return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel))
+}
+function currentDataDir() {
+  try { return require('./config').DATA_DIR } catch { return DATA_DIR }
+}
+function allowedRoots() {
+  const roots = [DATA_DIR, currentDataDir()]
+  // Tests and the app set LEXVAULT_DATA_DIR/OPENLEX_DATA_DIR at runtime; include it
+  // even when config was cached earlier in the process.
+  for (const k of ['LEXVAULT_DATA_DIR', 'OPENLEX_DATA_DIR']) {
+    if (process.env[k]) roots.push(process.env[k])
+  }
+  try { roots.push(require('os').homedir()) } catch {}
+  try { roots.push(require('os').tmpdir()) } catch {}
+  // macOS: os.tmpdir() is /var/folders/..., but some code uses /tmp (-> /private/tmp).
+  for (const p of ['/tmp', '/private/tmp', '/var/tmp']) {
+    try { if (fs.existsSync(p)) roots.push(p) } catch {}
+  }
+  try { const ws = require('./workspace'); if (ws && typeof ws.base === 'function') roots.push(ws.base()) } catch {}
+  return roots.map((r) => { try { return fs.realpathSync(r) } catch { return path.resolve(r) } })
+}
+function assertInsideAllowed(target, label) {
+  const real = realOf(target)
+  if (!allowedRoots().some((r) => isInside(real, r))) {
+    throw new Error(`${label} is outside the allowed library roots: ${target}`)
+  }
+  return real
+}
+function assertInsideFolder(file, folderReal, label) {
+  const real = realOf(file)
+  if (!isInside(real, folderReal)) {
+    throw new Error(`${label} escapes the library folder: ${file}`)
+  }
+  return real
+}
+function hasTraversal(raw) {
+  return String(raw || '').split(/[/\\]+/).some((seg) => seg === '..')
+}
+function registeredFolderReals() {
+  const s = readState()
+  return (s.folders || []).map((f) => {
+    try { return fs.realpathSync(f.path) } catch { return path.resolve(f.path) }
+  })
+}
+function assertInsideAnyRegistered(file, label) {
+  const real = realOf(file)
+  const roots = registeredFolderReals()
+  if (!roots.length || !roots.some((r) => isInside(real, r))) {
+    throw new Error(`${label} is not inside a registered library folder: ${file}`)
+  }
+  return real
+}
+
 const STATE_PATH = path.join(DATA_DIR, 'library.json')
 const COLLECTION = process.env.OPENLEX_LIBRARY_COLLECTION || 'firm_library'
 const EXTS = new Set(['.docx', '.pdf', '.txt', '.md'])
@@ -39,17 +102,23 @@ function _configure({ embed, qdrant } = {}) {
 }
 
 // ── state ────────────────────────────────────────────────────────────────
+/** A missing file is the first run; a damaged one keeps the empty fallback for readers but carries `unreadable`, and writeState() refuses it (the providers.json pattern). */
 function readState() {
   try {
     const s = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'))
     return { folders: Array.isArray(s.folders) ? s.folders : [], files: s.files && typeof s.files === 'object' ? s.files : {} }
-  } catch { return { folders: [], files: {} } }
+  } catch (err) {
+    if (err.code === 'ENOENT') return { folders: [], files: {} }
+    return { folders: [], files: {}, unreadable: err }
+  }
 }
 
 function writeState(s) {
+  if (s.unreadable) throw new Error(`library.json cannot be read; fix it first (${s.unreadable.message})`)
+  const { unreadable, ...body } = s
   fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true })
   const tmp = `${STATE_PATH}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(s, null, 2), { mode: 0o600 })
+  fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, STATE_PATH)
 }
 
@@ -58,21 +127,33 @@ function expandHome(p) {
 }
 
 function addFolder(folder, matterId = '') {
-  const abs = path.resolve(expandHome(String(folder || '').trim()))
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new Error(`not a folder: ${abs}`)
+  const raw = String(folder || '').trim()
+  if (!raw || raw.includes('\0')) throw new Error('invalid folder path')
+  if (hasTraversal(raw)) throw new Error(`path traversal not allowed: ${raw}`)
+  const abs = path.resolve(expandHome(raw))
+  let lst
+  try { lst = fs.lstatSync(abs) } catch { throw new Error(`not a folder: ${abs}`) }
+  if (lst.isSymbolicLink()) throw new Error(`symlink not allowed for library folder: ${abs}`)
+  if (!lst.isDirectory()) throw new Error(`not a folder: ${abs}`)
+  const real = fs.realpathSync(abs)
+  // Boundary: folder must be within an allowed root (home, DATA_DIR, workspace, temp).
+  assertInsideAllowed(real, 'library folder')
   const s = readState()
-  s.folders = s.folders.filter((f) => f.path !== abs)
-  s.folders.push({ path: abs, matterId: matterId || '', addedAt: new Date().toISOString() })
+  s.folders = s.folders.filter((f) => f.path !== real && f.path !== abs)
+  s.folders.push({ path: real, matterId: matterId || '', addedAt: new Date().toISOString() })
   writeState(s)
-  return abs
+  return real
 }
 
 async function removeFolder(folder) {
-  const abs = path.resolve(expandHome(folder))
+  const raw = String(folder || '').trim()
+  const abs = path.resolve(expandHome(raw))
+  let real = abs
+  try { real = fs.realpathSync(abs) } catch {}
   const s = readState()
-  s.folders = s.folders.filter((f) => f.path !== abs)
+  s.folders = s.folders.filter((f) => f.path !== abs && f.path !== real)
   for (const file of Object.keys(s.files)) {
-    if (file.startsWith(abs + path.sep)) {
+    if (file.startsWith(abs + path.sep) || file.startsWith(real + path.sep) || file === abs || file === real) {
       await deleteFilePoints(file)
       delete s.files[file]
     }
@@ -114,10 +195,24 @@ async function deleteFilePoints(file) {
 
 // ── parsing + chunking ───────────────────────────────────────────────────
 async function fileText(file) {
-  const ext = path.extname(file).toLowerCase()
-  if (ext === '.docx') return docxText(file)
-  if (ext === '.pdf') return pdfText(file)
-  return fs.readFileSync(file, 'utf8')
+  const raw = String(file || '')
+  if (!raw || raw.includes('\0')) throw new Error('invalid file path')
+  if (hasTraversal(raw)) throw new Error(`path traversal not allowed: ${raw}`)
+  // Must be inside a registered library folder (realpath containment).
+  const real = assertInsideAnyRegistered(raw, 'library file')
+  // Reject symlinked file targets that escape (realpath check above covers it)
+  // but also reject if the leaf itself is a symlink to outside.
+  try {
+    const lst = fs.lstatSync(raw)
+    if (lst.isSymbolicLink()) {
+      // realpath was already checked; allow only if inside registered folder.
+      // (assertInsideAnyRegistered checked realpath)
+    }
+  } catch (e) { if (/not inside a registered library folder|path traversal/.test(e.message)) throw e }
+  const ext = path.extname(real).toLowerCase()
+  if (ext === '.docx') return docxText(real)
+  if (ext === '.pdf') return pdfText(real)
+  return fs.readFileSync(real, 'utf8')
 }
 
 /** Paragraph-aware chunks of ~CHUNK_CHARS with a small overlap. */
@@ -146,14 +241,40 @@ const pointId = (file, i) => {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`
 }
 
-function walk(dir, out = []) {
+function walk(dir, out = [], rootReal = null) {
+  let root = rootReal
+  if (!root) {
+    try { root = fs.realpathSync(dir) } catch { root = path.resolve(dir) }
+  }
   let entries = []
   try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return out }
   for (const e of entries) {
     if (e.name.startsWith('.') || e.name.startsWith('~$')) continue // hidden + Word lock files
     const p = path.join(dir, e.name)
-    if (e.isDirectory()) walk(p, out)
-    else if (e.isFile() && EXTS.has(path.extname(e.name).toLowerCase())) out.push(p)
+    // Skip symlinks that escape the library root (dir or file).
+    let lst
+    try { lst = fs.lstatSync(p) } catch { continue }
+    if (lst.isSymbolicLink()) {
+      try {
+        const real = fs.realpathSync(p)
+        if (!isInside(real, root)) continue
+      } catch { continue }
+      // Symlink points inside root: allow but still use realpath containment below.
+      if (lst.isDirectory() || (fs.existsSync(p) && fs.statSync(p).isDirectory())) {
+        walk(p, out, root)
+      } else if (fs.existsSync(p) && fs.statSync(p).isFile() && EXTS.has(path.extname(e.name).toLowerCase())) {
+        const real = realOf(p)
+        if (isInside(real, root)) out.push(p)
+      }
+      continue
+    }
+    if (e.isDirectory()) {
+      walk(p, out, root)
+    } else if (e.isFile() && EXTS.has(path.extname(e.name).toLowerCase())) {
+      const real = realOf(p)
+      if (!isInside(real, root)) continue
+      out.push(p)
+    }
   }
   return out
 }
@@ -276,4 +397,4 @@ function watchAll({ debounceMs = 3000, onSync } = {}) {
   }
 }
 
-module.exports = { addFolder, removeFolder, sync, search, status, watchAll, chunkText, _configure, STATE_PATH, COLLECTION }
+module.exports = { addFolder, removeFolder, sync, search, status, watchAll, chunkText, indexFile, fileText, walk, _configure, STATE_PATH, COLLECTION }

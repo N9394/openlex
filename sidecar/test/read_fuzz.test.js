@@ -175,12 +175,12 @@ test('fuzz: truncated / mutated zips never hang readZipEntry', () => {
   }
 })
 
-test('fuzz: xlsxText fails cleanly on non-zip / malformed buffers', () => {
+test('fuzz: xlsxText fails cleanly on non-zip / malformed buffers', async () => {
   const rng = mulberry32(0xfeed05)
   for (let i = 0; i < 200; i++) {
     const buf = rng() < 0.5 ? randBytes(rng, 1024) : fakeZip(rng)
     try {
-      read.xlsxText(buf)
+      await read.xlsxText(buf)
     } catch (e) {
       assert.ok(e instanceof Error, `case ${i} type`)
       assert.notStrictEqual(e.constructor.name, 'RangeError', `xlsxText case ${i} leaked RangeError: ${e.message}`)
@@ -251,10 +251,15 @@ test('fuzz: readDocument rejects old/binary formats with UNSUPPORTED (no crash)'
     (e) => e.code === 'UNSUPPORTED'
   )
   // Empty buffer does not crash any parser path.
-  for (const name of ['e.eml', 'e.html', 'e.rtf', 'e.txt']) {
+  for (const name of ['e.html', 'e.rtf', 'e.txt']) {
     const r = await read.readDocument({ buffer: Buffer.alloc(0), name }, { ocr: false })
     assert.strictEqual(typeof r.text, 'string', `${name} empty`)
   }
+  // Empty .eml is malformed -> coded UNREADABLE (not a silent empty result).
+  await assert.rejects(
+    read.readDocument({ buffer: Buffer.alloc(0), name: 'e.eml' }, { ocr: false }),
+    (e) => e.code === 'UNREADABLE'
+  )
 })
 
 // ── 4. PDF: truncated/corrupted ────────────────────────────────────────────

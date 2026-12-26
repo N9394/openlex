@@ -308,11 +308,22 @@ function within(g, fn) {
   return require('./policy').withRedaction({ gated: true, review: g.review || null }, fn)
 }
 
-/** llm.js: may this online call go out? Throws CHECK_NEEDED inside a checked request without a confirmed check. */
+/**
+ * llm.js/decide.js: may this online call go out? Fails closed (item
+ * 158/G3) whenever a redaction context was established: when a check is
+ * due for this matter, only a confirmed review for this same matter lets
+ * the call out — a non-gated or cross-matter context no longer passes.
+ * gate() is the validating layer; the matterId equality here is defence
+ * in depth (the context is trusted in-process state). Calls with no
+ * redaction context at all keep automatic redaction, the contract pinned
+ * in policy_entry_selfwrap.test.js (making those entries gated needs the
+ * server/UI plumbing for a review id — a separate product decision).
+ */
 function assertChecked(matterId) {
   const ctx = require('./policy').redactionContext()
-  if (!ctx?.gated) return
-  if (ctx.review?.status === 'confirmed') return
+  if (!ctx) return
+  const review = ctx.review
+  if (review?.status === 'confirmed' && (review.matterId || null) === (matterId || null)) return
   if (!needed(matterId).needed) return
   const e = new Error('Please check what is hidden before this goes to the online AI (redaction check).')
   e.code = 'CHECK_NEEDED'

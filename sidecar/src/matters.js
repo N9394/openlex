@@ -26,24 +26,39 @@ const MATTERS_PATH = path.join(DATA_DIR, 'matters.json')
 const STATUSES = ['open', 'on-hold', 'closed']
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 
+/** The saved state. A missing file is the first run; a damaged one keeps the empty fallback for readers but carries `unreadable`, and write() refuses it (the providers.json pattern). */
 function read() {
   try {
     const d = JSON.parse(fs.readFileSync(MATTERS_PATH, 'utf8'))
     return { matters: Array.isArray(d.matters) ? d.matters : [], active: d.active && typeof d.active === 'object' ? d.active : {} }
-  } catch {
-    return { matters: [], active: {} }
+  } catch (err) {
+    if (err.code === 'ENOENT') return { matters: [], active: {} }
+    return { matters: [], active: {}, unreadable: err }
   }
 }
 
 function write(d) {
+  if (d.unreadable) throw new Error(`matters.json cannot be read; fix it first (${d.unreadable.message})`)
+  const { unreadable, ...body } = d
   fs.mkdirSync(path.dirname(MATTERS_PATH), { recursive: true })
   const tmp = `${MATTERS_PATH}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(d, null, 2), { mode: 0o600 })
+  fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, MATTERS_PATH)
 }
 
+function matterPath(m) {
+  try {
+    const ws = require('./workspace')
+    const cfg = require('./agent-config').load()
+    ws.setBase(cfg.workspace)
+    return ws.resolve(ws.matterFolder(m.number ? `${m.number} ${m.title}` : m.title))
+  } catch {
+    return null
+  }
+}
+
 function withPolicy(m) {
-  return { ...m, policy: policy.ruleFor(m.id) }
+  return { ...m, policy: policy.ruleFor(m.id), path: matterPath(m) }
 }
 
 function list({ includeClosed = false } = {}) {
@@ -200,4 +215,16 @@ function active(client) {
   return id ? get(id) : null
 }
 
-module.exports = { list, get, isPrivileged, create, update, learnRedaction, bindDoc, unbindDoc, forDoc, setActive, active, MATTERS_PATH, STATUSES }
+/** Delete one matter and its policy rule; active slots pointing at it are cleared. */
+function remove(id) {
+  const d = read()
+  const i = d.matters.findIndex((x) => x.id === id)
+  if (i < 0) throw new Error(`unknown matter: ${id}`)
+  const [m] = d.matters.splice(i, 1)
+  for (const [app, mid] of Object.entries(d.active || {})) if (mid === id) delete d.active[app]
+  write(d)
+  require('./policy').removeRule(id)
+  return m
+}
+
+module.exports = { list, get, isPrivileged, create, update, learnRedaction, bindDoc, unbindDoc, forDoc, setActive, active, MATTERS_PATH, STATUSES, remove }

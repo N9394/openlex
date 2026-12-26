@@ -195,6 +195,40 @@ test('static serving refuses dotfile / dot-segment escape inside pane paths', as
   }
 })
 
+test('static serving refuses encoded/backslash traversal attempts (fail-closed)', async () => {
+  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-guard-enc-'))
+  const port = 21700 + Math.floor(Math.random() * 150)
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server.js')], {
+    env: { ...process.env, LEXVAULT_DATA_DIR: DATA, OPENLEX_DATA_DIR: DATA, LEXVAULT_SIDECAR_PORT: String(port), LEXVAULT_LLM_URL: 'http://127.0.0.1:1', LEXVAULT_QDRANT_URL: 'http://127.0.0.1:1', LEXVAULT_SIDECAR_CERT: '/nonexistent', LEXVAULT_SIDECAR_KEY: '/nonexistent', OPENLEX_MONITORS: '0', LEXVAULT_KEEPALIVE: '1', OPENLEX_TRUSTED_ORIGINS: '' },
+    stdio: 'ignore',
+  })
+  try {
+    let up = false
+    for (let i = 0; i < 150 && !up; i++) {
+      try { up = (await call(port, '/health')).status === 200 } catch { /* starting */ }
+      if (!up) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.ok(up, 'engine started')
+    // Encoded/mixed-separator traversal attempts. Some are normalized by URL parsing,
+    // others remain literal segments; either way they must not serve outside add-in content.
+    for (const p of [
+      '/assets/%2e%2e/%2e%2e/sidecar/package.json',
+      '/assets/..%2f..%2fsidecar/package.json',
+      '/assets/%2e%2e%5c..%5csidecar/package.json',
+      '/assets/.%2e/sidecar/package.json',
+    ]) {
+      const r = await call(port, p)
+      assert.notStrictEqual(r.status, 200, `encoded traversal must not be served: ${p}`)
+      assert.ok([400, 403, 404].includes(r.status), `expected 400/403/404 for ${p}, got ${r.status}`)
+      assert.doesNotMatch(r.raw, /"name"\s*:\s*"openlex/, `must not leak file content for ${p}`)
+    }
+  } finally {
+    child.kill()
+    await new Promise((r) => setTimeout(r, 200))
+    fs.rmSync(DATA, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  }
+})
+
 test('static serving refuses symlink escape from add-in root (fail-closed)', async () => {
   const addin = path.resolve(__dirname, '..', '..', 'add-in')
   const assets = path.join(addin, 'assets')

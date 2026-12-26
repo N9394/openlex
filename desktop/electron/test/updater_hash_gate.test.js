@@ -129,7 +129,7 @@ test('updater: SHA512 mismatch refuses before promotion, prompt or spawn', async
     )
     assert.strictEqual(hits(), 1, 'tampered bytes are not re-requested')
   } finally {
-    fs.rmSync(userData, { recursive: true, force: true })
+    fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -147,7 +147,7 @@ test('updater: matching SHA512 proceeds to the prompt with the artifact in place
     assert.strictEqual(renames.filter((r) => r.to === artifactPath).length, 1, 'verified download promoted exactly once')
     assert.strictEqual(hits(), 1)
   } finally {
-    fs.rmSync(userData, { recursive: true, force: true })
+    fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -162,7 +162,7 @@ test('updater: manifest without sha512 refuses before any artifact request', asy
     assert.strictEqual(updater.pendingArtifactPath, undefined)
     assert.strictEqual(fs.existsSync(artifactPath), false)
   } finally {
-    fs.rmSync(userData, { recursive: true, force: true })
+    fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -180,7 +180,7 @@ test('updater: a tampered completed .part (Range 416) is refused, never promoted
     assert.strictEqual(fs.existsSync(artifactPath + '.part'), false, 'tampered .part deleted, not left for resume')
     assert.deepStrictEqual(renames.filter((r) => r.to === artifactPath), [])
   } finally {
-    fs.rmSync(userData, { recursive: true, force: true })
+    fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
 
@@ -193,6 +193,6 @@ test('updater: a verified completed .part (Range 416) is promoted once and promp
     assert.strictEqual(fs.existsSync(artifactPath + '.part'), false)
     assert.strictEqual(renames.filter((r) => r.to === artifactPath).length, 1)
   } finally {
-    fs.rmSync(userData, { recursive: true, force: true })
+    fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

@@ -147,6 +147,34 @@ test('reading: Word, PDF, Excel, e-mail with an attachment, HTML, RTF, text — 
   await assert.rejects(readDocument({ buffer: Buffer.from('x'), name: 'photo.png' }), /cannot be read/)
 })
 
+test('silent-empty extractions are failures, not empty documents (item 285 / PF-G2)', async () => {
+  const { readDocument } = require('../src/read')
+  const { zip, docxBuffer } = require('../src/docx_write')
+  const isEmpty = (e) => e.code === 'EMPTY' && /no text found/.test(e.message)
+  // Corrupt workbook: entries present, no readable sheet — was ok with chars=0.
+  const badXlsx = zip([{ name: 'xl/workbook.xml', data: '<workbook><sheets>broken' }])
+  await assert.rejects(readDocument({ buffer: badXlsx, name: 'bad.xlsx' }, { ocr: false }), isEmpty)
+  // Valid Word document with an empty body — was ok with chars=0.
+  await assert.rejects(readDocument({ buffer: docxBuffer([]), name: 'empty.docx' }, { ocr: false }), isEmpty)
+  // Markup-only HTML extracts to nothing.
+  await assert.rejects(readDocument({ buffer: Buffer.from('<html><head><style>x{}</style></head><body></body></html>'), name: 'blank.html' }, { ocr: false }), isEmpty)
+  // E-mail is a structured format: garbage in -> coded UNREADABLE (no silent empty result).
+  await assert.rejects(readDocument({ buffer: Buffer.from('garbage no headers at all'), name: 'junk.eml' }, { ocr: false }), (e) => e.code === 'UNREADABLE')
+  // Zero-byte buffers keep the fuzz-pinned string return where upstream
+  // parsers do not already reject them (read_fuzz.test.js).
+  const emptyHtml = await readDocument({ buffer: Buffer.alloc(0), name: 'e.html' }, { ocr: false })
+  assert.strictEqual(emptyHtml.text, '')
+  // Legitimate near-empty documents still read: an empty sheet keeps its
+  // header line, a header-only e-mail carries its headers.
+  const sheet = await readDocument({ buffer: require('../src/xlsx_write').xlsxBuffer([{ name: 'Empty', rows: [] }]), name: 'empty-sheet.xlsx' }, { ocr: false })
+  assert.match(sheet.text, /=== Sheet: Empty ===/)
+  const headers = await readDocument({ buffer: Buffer.from('From: a@b.c\nSubject: Hi\n\n'), name: 'headers.eml' }, { ocr: false })
+  assert.match(headers.text, /Subject: Hi/)
+  // Plain-text kinds are unchanged at this layer (their callers guard them).
+  const txt = await readDocument({ buffer: Buffer.from('   '), name: 'ws.txt' }, { ocr: false })
+  assert.strictEqual(txt.text, '   ')
+})
+
 test('one size rule: ~100 MB by default, configurable, one plain sentence above it', async () => {
   const limits = require('../src/limits')
   assert.strictEqual(limits.maxFileMB(), 100)
@@ -340,7 +368,7 @@ test('exports: Word, PDF and CSV are valid files in the matter folder', () => {
   const xml = require('../src/docx_text').readZipEntry(wb, 'word/document.xml').toString('utf8')
   assert.match(xml, /Legal terms in plain words/)
   assert.match(xml, /Overall risk/)
-  assert.ok(fs.existsSync(w.file) && /2026-77_Shop_contract[\\/]analysis-shop-contract\.docx$/.test(w.file))
+  assert.ok(fs.existsSync(w.file) && w.file.includes(path.join(require('../src/matterpath').folder(matterId), 'analysis-shop-contract.docx')), w.file)
 
   const p = an.exportAnalysis(analysis.id, 'pdf')
   const pb = Buffer.from(p.data, 'base64')
@@ -436,6 +464,62 @@ test('batches: estimate before a cloud run (pages, tokens, service, cost), confi
   assert.deepStrictEqual(seenAtt, [[att.id]])
   batch.setRunner(null)
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('batches: a damaged job is surfaced not dropped, a crash keeps the old job, a resumed document is not analysed twice', async () => {
+  const batch = require('../src/batch')
+  const analysis = require('../src/analysis')
+  const jobs = path.join(DATA, 'batches')
+  fs.mkdirSync(jobs, { recursive: true })
+
+  // 1. A truncated job file (an old crash): reported with an error, kept on disk.
+  const idA = 'batch_aaaaaaaaaaaa'
+  const fileA = path.join(jobs, `${idA}.json`)
+  const full = JSON.stringify({ id: idA, kind: 'analyse', options: {}, matterId: null, focus: '', createdAt: new Date().toISOString(), state: 'stopped', files: [{ file: 'doc1.txt', name: 'doc1.txt', status: 'done', analysisId: 'an_0000000000000001' }] }, null, 2)
+  fs.writeFileSync(fileA, full.slice(0, Math.floor(full.length / 2)))
+  const listed = batch.list().find((j) => j.id === idA)
+  assert.ok(listed && listed.corrupt && /could not be read/.test(listed.error), JSON.stringify(listed))
+  assert.throws(() => batch.get(idA), (e) => e.code === 'UNREADABLE' && !/JSON|position/.test(e.message))
+  assert.ok(fs.existsSync(fileA), 'the damaged file is kept')
+  fs.rmSync(fileA)
+
+  // 2. A write that dies mid-way: the previous version still loads.
+  const idB = 'batch_bbbbbbbbbbbb'
+  const fileB = path.join(jobs, `${idB}.json`)
+  fs.writeFileSync(fileB, JSON.stringify({ id: idB, kind: 'analyse', options: {}, matterId: null, focus: '', createdAt: new Date().toISOString(), state: 'stopped', files: [] }, null, 2))
+  const origWrite = fs.writeFileSync
+  fs.writeFileSync = (fd, data, ...rest) => { origWrite(fd, String(data).slice(0, 20), ...rest); throw new Error('simulated crash mid-write') }
+  try {
+    assert.throws(() => batch.resume(idB), /simulated crash mid-write/)
+  } finally {
+    fs.writeFileSync = origWrite
+  }
+  assert.strictEqual(batch.get(idB).state, 'stopped', 'the previous version still loads')
+  assert.ok(JSON.parse(fs.readFileSync(fileB, 'utf8')), 'the live file is complete JSON')
+  for (const f of fs.readdirSync(jobs)) if (f.endsWith('.tmp')) fs.rmSync(path.join(jobs, f))
+  fs.rmSync(fileB)
+
+  // 3. A document interrupted while reading: its analysis was already written,
+  //    so resume adopts it instead of analysing (and charging) it again.
+  const idC = 'batch_cccccccccccc'
+  const attemptId = 'deadbeefdeadbeef'
+  const anId = analysis.analysisIdFor(attemptId)
+  fs.mkdirSync(path.join(DATA, 'analyses'), { recursive: true })
+  fs.writeFileSync(path.join(DATA, 'analyses', `${anId}.json`), JSON.stringify({ id: anId, kind: 'analysis', stats: { high: 1, medium: 0, low: 0 } }))
+  fs.writeFileSync(path.join(jobs, `${idC}.json`), JSON.stringify({ id: idC, kind: 'analyse', options: {}, matterId: null, focus: '', createdAt: new Date().toISOString(), state: 'running', files: [{ file: 'doc2.txt', name: 'doc2.txt', status: 'reading', startedAt: new Date().toISOString(), attemptId }] }, null, 2))
+  let ran = 0
+  batch.setRunner(async () => { ran++; throw new Error('must not run') })
+  try {
+    batch.resume(idC)
+    const done = await batch.settle(idC)
+    assert.strictEqual(ran, 0, 'the persisted analysis is adopted, not re-run')
+    assert.strictEqual(done.files[0].status, 'done')
+    assert.strictEqual(done.files[0].analysisId, anId)
+    assert.strictEqual(fs.readdirSync(path.join(DATA, 'analyses')).filter((f) => f.startsWith(anId)).length, 1)
+  } finally {
+    batch.setRunner(null)
+  }
+  fs.rmSync(path.join(jobs, `${idC}.json`))
 })
 
 test('every conversation for the dashboard (GET /api/sessions?all=1)', () => {

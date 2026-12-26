@@ -89,11 +89,34 @@ function notice(p) {
   return { provider: p.id, version: VERSION, en: words(p, 'en'), de: words(p, 'de') }
 }
 
+function isAckState(j) {
+  return j && typeof j === 'object' && !Array.isArray(j) && j.acks && typeof j.acks === 'object' && !Array.isArray(j.acks)
+}
+
+function backupCorruptCloudNotice(f, err) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  const backup = `${f}.corrupt-${ts}`
+  try { fs.copyFileSync(f, backup) } catch { /* best effort */ }
+  const e = new Error(`cloud-notice store is corrupt: ${path.basename(f)} (${String(err && err.message || err).slice(0, 120)})`)
+  e.code = 'CLOUD_NOTICE_CORRUPT'
+  return e
+}
+
 function acks() {
-  try {
-    const j = JSON.parse(fs.readFileSync(ACK_PATH, 'utf8'))
-    return j && typeof j.acks === 'object' && j.acks ? j.acks : {}
-  } catch { return {} }
+  let raw
+  try { raw = fs.readFileSync(ACK_PATH, 'utf8') } catch (err) {
+    if (err && err.code === 'ENOENT') return {}
+    throw err
+  }
+  let parsed
+  try { parsed = JSON.parse(raw) } catch (err) { throw backupCorruptCloudNotice(ACK_PATH, err) }
+  if (!isAckState(parsed)) {
+    const e = new Error(`cloud-notice store is corrupt: ${path.basename(ACK_PATH)} (not an ack state)`)
+    e.code = 'CLOUD_NOTICE_CORRUPT'
+    try { fs.copyFileSync(ACK_PATH, `${ACK_PATH}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`) } catch { /* best effort */ }
+    throw e
+  }
+  return parsed.acks
 }
 
 function seen(id) {
@@ -103,7 +126,7 @@ function seen(id) {
 
 function acknowledge(id) {
   if (!/^[a-z0-9_-]{1,40}$/.test(String(id || ''))) throw new Error(`unknown provider: ${id}`)
-  const all = acks()
+  const all = acks() // throws CLOUD_NOTICE_CORRUPT on corrupt store
   all[id] = { at: new Date().toISOString(), version: VERSION }
   fs.mkdirSync(path.dirname(ACK_PATH), { recursive: true })
   fs.writeFileSync(ACK_PATH, JSON.stringify({ acks: all }, null, 2))

@@ -190,7 +190,7 @@ const test = async (name, fn) => {
       const u = new Updater({})
       const outside = path.join(tmp, 'escaped-update.zip')
       try { fs.unlinkSync(outside) } catch {}
-      await assert.rejects(() => u.download(), /unsafe filename/)
+      await assert.rejects(() => u.download(), /manifest has no valid payload filename/)
       assert.ok(!fs.existsSync(outside), 'must not write outside updates dir')
     } finally {
       process.env.LEXVAULT_LICENSE_URL = prev

@@ -1,6 +1,7 @@
-// Export buttons for a chat tool's result (the same contract as the full
-// analysis: the engine writes the file into the matter folder and hands its
-// bytes back; the App's save dialog offers it too). Optional: "Save" keeps
+// Export buttons for a chat tool's result (F-10/F-26 contract: the engine
+// renders the bytes and suggests the path in the matter folder WITHOUT
+// writing; the App's save dialog defaults there and writes only on
+// confirm — Cancel leaves no file anywhere). Optional: "Save" keeps
 // the result with the matter (Saved), "Send to Word" inserts text in Word.
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -32,10 +33,14 @@ export default function ExportButtons({ path, id, formats, save, wordText }: {
   const exportAs = async (format: Format) => {
     setBusy(format)
     setNote(null)
+    setDone(null)
     try {
-      const r = await engine()!.call('POST', path, { id, format })
-      const d = await download(r.name, r.mime, r.data)
-      setDone({ name: r.name, file: r.file, copy: d.saved })
+      const r = await engine()!.call('POST', path, { id, format, write: false })
+      if (!r?.data || !r?.name) { setNote({ text: t('export.noFile', 'The export produced no file. Nothing was saved.'), ok: false }); return }
+      const d = await download(r.name, r.mime, r.data, r.file)
+      if (d.cancelled) { setNote({ text: t('export.cancelled', 'Not saved — you cancelled. Nothing was written.'), ok: false }); return }
+      if (d.error) { setNote({ text: t('export.failed', 'Export failed: {{error}}', { error: d.error }), ok: false }); return }
+      setDone({ name: r.name, file: d.saved || '', copy: d.saved })
     } catch (err) { setNote({ text: friendly(err), ok: false }) } finally { setBusy(null) }
   }
   const keep = async () => {
@@ -65,7 +70,7 @@ export default function ExportButtons({ path, id, formats, save, wordText }: {
       </div>
       {done && (
         <div className="text-xs text-forest" role="status">
-          <Check size={11} className="inline" /> {done.copy ? `${t('analysis.savedAt', 'Saved')}: ${done.copy} · ` : ''}{t('analysis.savedIn', 'Also saved in the matter folder')}: {done.name} <button type="button" onClick={reveal} className="underline text-antique hover:text-cream inline-flex items-center gap-1"><FolderOpen size={11} />{t('analysis.show', 'show')}</button>
+          <Check size={11} className="inline" /> {done.copy ? `${t('analysis.savedAt', 'Saved')}: ${done.copy}` : `${t('analysis.savedAt', 'Saved')}: ${done.name}`} {done.file && <button type="button" onClick={reveal} className="underline text-antique hover:text-cream inline-flex items-center gap-1"><FolderOpen size={11} />{t('analysis.show', 'show')}</button>}
         </div>
       )}
       {note && <div className={`text-xs ${note.ok ? 'text-forest' : 'text-red-400'}`} role="status">{note.ok ? '✓' : '✗'} {note.text}</div>}

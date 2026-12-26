@@ -26,6 +26,30 @@ describe('hub token', () => {
     if (process.platform !== 'win32') assert.equal((st.mode & 0o777).toString(8), '600')
   })
 
+  it('ensureToken replaces a malformed existing token file instead of using it (#69)', () => {
+    // A valid pre-seeded token must be respected.
+    const seeded = 'b'.repeat(64)
+    fs.writeFileSync(hub.TOKEN_PATH, seeded + '\n')
+    assert.equal(hub.ensureToken(), seeded)
+    assert.equal(fs.readFileSync(hub.TOKEN_PATH, 'utf8').trim(), seeded)
+    // Malformed contents (corrupt, hand-edited, legacy, empty) must never
+    // be returned as the shared secret: a fresh valid token replaces them.
+    for (const garbage of ['not-a-token', '', '   ']) {
+      fs.writeFileSync(hub.TOKEN_PATH, garbage)
+      const fresh = hub.ensureToken()
+      assert.match(fresh, /^[a-f0-9]{64}$/, `garbage ${JSON.stringify(garbage)} must not be used as the secret`)
+      assert.equal(fs.readFileSync(hub.TOKEN_PATH, 'utf8').trim(), fresh)
+    }
+    if (process.platform !== 'win32') {
+      // A malformed file pre-created with loose permissions must not keep
+      // them around the fresh secret (write mode is ignored for existing files).
+      fs.writeFileSync(hub.TOKEN_PATH, 'garbage')
+      fs.chmodSync(hub.TOKEN_PATH, 0o644)
+      hub.ensureToken()
+      assert.equal((fs.statSync(hub.TOKEN_PATH).mode & 0o777).toString(8), '600')
+    }
+  })
+
   it('tokenOk accepts correct Bearer and rejects missing/wrong/short/non-Bearer', () => {
     const tok = hub.ensureToken()
     const mk = (auth) => ({ headers: auth === undefined ? {} : { authorization: auth } })

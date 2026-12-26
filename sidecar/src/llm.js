@@ -27,7 +27,7 @@ const ADAPTERS = {
 }
 
 // The local model gets the prompt without the cache mark (providers/common.js).
-const { stripCache } = require('./providers/common')
+const { stripCache, redactSecrets, safeErrMessage } = require('./providers/common')
 const plain = (messages) => messages.map((m) => (typeof m.content === 'string' && m.content.includes('openlex:cache') ? { ...m, content: stripCache(m.content) } : m))
 
 function active() {
@@ -38,12 +38,17 @@ function active() {
 const routing = require('./routing')
 const hooks = require('./hooks')
 
-/** Errors worth trying the next candidate for: network, timeouts, 429, 5xx, missing key. */
+// A local engine that cannot start is a reason to try the next provider, not
+// to fail the turn: local and cloud must not block each other.
+const ENGINE_CODES = new Set(['MODEL_MISSING', 'BINARY_MISSING', 'SPAWN_FAILED', 'EXITED_EARLY', 'HEALTH_TIMEOUT', 'FIRST_TOKEN_TIMEOUT', 'STREAM_IDLE_TIMEOUT', 'EMPTY_REPLY', 'ENGINE_UNAVAILABLE', 'ENGINE_ERROR', 'LLM_TIMEOUT'])
+
+/** Errors worth trying the next candidate for: network, timeouts, 429, 5xx, missing key, broken local engine, bad cloud auth/route. */
 function retryable(err) {
   if (!err) return false
+  if (ENGINE_CODES.has(err.code)) return true
   if (err.code === 'POLICY_BLOCKED' || err.code === 'NO_KEY' || err.code === 'HOOK_BLOCKED' || err.code === 'SPEND_CAP' || err.code === 'MODEL_BLOCKED') return true
   const m = String(err.message || err)
-  return /ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|timed? ?out|aborted due to timeout|HTTP (429|5\d\d)|\b(429|50[0-4])\b|overloaded|rate limit|returned no content/i.test(m) && !/AbortError|cancel/i.test(m)
+  return /ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|timed? ?out|aborted due to timeout|did not (start answering|answer)|stopped answering|HTTP (401|403|404|429|5\d\d)|\b(429|50[0-4])\b|overloaded|rate limit|returned no content/i.test(m) && !/AbortError|cancel/i.test(m)
 }
 
 /**
@@ -65,6 +70,9 @@ async function routed(kind, messages, opts, runLocal, runCloud) {
         if (h.decision === 'deny') { const e = new Error(`Blocked by firm rule: ${h.reason}`); e.code = 'HOOK_BLOCKED'; throw e }
       }
       if (c.provider.kind === 'local') {
+        // Bring the local engine up only when a local candidate is actually
+        // tried; its failure falls through to the next candidate like any other.
+        if (opts.ensureLocal) await opts.ensureLocal()
         auditLocal(kind, opts.role || opts.phase, c.reason)
         reportModel({ provider: 'local', label: c.provider.label || 'this computer', model: c.provider.model || null, local: true, region: null, redacted: false }, opts)
         return await runLocal(optsOut)
@@ -74,7 +82,7 @@ async function routed(kind, messages, opts, runLocal, runCloud) {
       if (!firstErr || (firstErr.code === 'POLICY_BLOCKED' && err.code !== 'POLICY_BLOCKED')) firstErr = err
       const last = i === cands.length - 1
       if (last || streamed || !retryable(err) || opts.signal?.aborted) throw err.code === 'POLICY_BLOCKED' && firstErr ? firstErr : err
-      console.warn(`[llm] ${c.provider.id} failed for ${opts.role || opts.phase || kind} (${String(err.message).slice(0, 120)}), trying ${cands[i + 1].provider.id}`)
+      console.warn(`[llm] ${c.provider.id} failed for ${opts.role || opts.phase || kind} (${safeErrMessage(err).slice(0, 120)}), trying ${cands[i + 1].provider.id}`)
     }
   }
   throw firstErr || new Error('no model provider available')
@@ -102,6 +110,26 @@ async function prepare(p, kind, estimateOpts = {}) {
     const err = new Error('Blocked by data policy: no matter context was established for this call, so OpenLex cannot tell whose data it is (fail-closed). This is an entry-point problem in OpenLex, not your settings — please report it.')
     err.code = 'POLICY_BLOCKED'
     throw err
+  }
+  // Call-site defence in depth (item 158/G1): a privileged or local-only
+  // matter never reaches a non-local provider from here, whatever the
+  // routing rules chose and whatever policy.check says — the invariant
+  // lives at the call site every matter-content cloud call through this
+  // facade passes through, so a future refactor of the policy layer
+  // cannot silently drop it. policy.isPrivileged fails closed on an
+  // unreadable matters store (routing.context does not).
+  if (!p.local) {
+    const privileged = policy.isPrivileged(matter)
+    const mode = policy.ruleFor(matter).mode
+    if (privileged || mode === 'local-only') {
+      const reason = privileged
+        ? 'this matter is privileged and stays on this computer (llm call-site check)'
+        : `data policy is local-only${matter ? ` for matter ${matter}` : ''} (llm call-site check)`
+      policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'blocked', reason })
+      const err = new Error(`Blocked by data policy: ${reason}. Change it in Settings → Data policy (or "openlex policy"), or switch to a local model.`)
+      err.code = 'POLICY_BLOCKED'
+      throw err
+    }
   }
   const decision = policy.check(p, matter)
   if (!decision.allowed) {
@@ -195,14 +223,42 @@ async function cloudCall(kind, messages, opts, run, provider, routeReason) {
       restorer?.flush()
       r = { ...r, content: red.restore(r.content), reasoning: red.restore(r.reasoning) }
     }
-    try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local, reservation }) } catch (err) { console.warn('[spend] not recorded:', err.message) }
+    try {
+      const tr = require('./token_recorder')
+      if (tr.isActive()) {
+        tr.capture({
+          workflow: opts.workflow || tr.current()?.workflow || null,
+          profile: opts.profile || tr.current()?.profile || null,
+          kind,
+          phase: opts.phase || null,
+          role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase || null,
+          provider: p.id,
+          model: p.model || null,
+          local: !!p.local,
+          region: p.region || null,
+          matterId: matter,
+          usage: r.usage || null,
+          inChars: chars(messagesOut),
+          outChars: (r.content || '').length + (r.reasoning || '').length,
+          ms: Date.now() - t0,
+          route_reason: routeReason || null,
+          ok: true,
+        })
+      }
+    } catch (err) {
+      if (err && err.code === 'TOKEN_USAGE_MISSING') throw err
+      console.warn('[token-recorder] not recorded:', safeErrMessage(err))
+    }
+    try { require('./spend').record({ provider: p.id, model: p.model || null, matterId: matter, usage: r.usage || null, inChars: chars(messagesOut), outChars: (r.content || '').length + (r.reasoning || '').length, local: !!p.local, reservation }) } catch (err) { console.warn('[spend] not recorded:', safeErrMessage(err)) }
     policy.audit({ provider: p.id, model: p.model || null, ...(p.region ? { region: p.region } : {}), matter, call: kind, ...(opts.role || opts.phase ? { role: opts.role || routing.PHASE_ROLE[opts.phase] || opts.phase } : {}), ...(routeReason ? { route: routeReason } : {}), decision: 'allowed', ok: true, ms: Date.now() - t0, inChars: chars(messagesOut), outChars: (r.content || '').length, ...(red ? { redacted: red.replaced, hidden: red.hidden, ...note } : {}) })
     return r
   } catch (err) {
     // Only a call that was actually sent gets a failure outcome line; a
     // pre-send audit failure blocked the send, so there is no failed call
     // to record (and the audit log is the thing that just failed).
-    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: String(err.message).slice(0, 200) })
+    const safeMessage = redactSecrets(String(err && err.message || ''))
+    if (sent) policy.audit({ provider: p.id, model: p.model || null, matter, call: kind, decision: 'allowed', ok: false, ms: Date.now() - t0, inChars: chars(out.messages), error: safeMessage.slice(0, 200) })
+    if (err && typeof err === 'object') err.message = safeMessage
     throw err
   }
   } finally {
@@ -297,7 +353,9 @@ async function testProvider(id) {
     policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: true })
     return r
   } catch (err) {
-    policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: false, error: String(err.message).slice(0, 200) })
+    const safeMessage = redactSecrets(String(err && err.message || ''), [key])
+    policy.audit({ provider: p.id, model: p.model || null, matter: policy.currentMatter(), call: 'test', decision: 'allowed', reason: 'connection check, no client data', ok: false, error: safeMessage.slice(0, 200) })
+    if (err && typeof err === 'object') err.message = safeMessage
     throw err
   }
 }
@@ -307,4 +365,4 @@ function providerFor(role) {
   return routing.primary({ role, matterId: policy.currentMatter() })
 }
 
-module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable }
+module.exports = { ping, chat, chatStream, chatWithReasoning, testProvider, activeProvider: active, providerFor, retryable, routed }

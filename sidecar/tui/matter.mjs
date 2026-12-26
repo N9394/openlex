@@ -49,6 +49,8 @@ import { LawSources } from './sources.mjs'
 import { copyText, onExit } from './clip.mjs'
 
 const require = createRequire(import.meta.url)
+// One matter-folder key for the engine and this TUI (MF1).
+const { matterKey } = require('../src/matterkey.js')
 
 // Conversations survive going back to the matter list (for this session).
 const conversations = new Map()
@@ -113,8 +115,8 @@ export function examples({ folder = false, matter = false } = {}) {
 const PROVIDER_WORDS = { claude: 'anthropic', computer: 'local', 'this-computer': 'local', gpt: 'openai', firm: 'custom' }
 let seq = 0
 
-/** Folder name the engine uses for a matter's files (workspace.matterFolder). */
-const folderName = (m) => String(m ? (m.number ? `${m.number} ${m.title}` : m.title) : 'default').replace(/[^\w\-.]/g, '_').slice(0, 80)
+/** Folder name the engine uses for a matter's files: the shared id key (MF1). */
+const folderName = (m) => String(matterKey(m?.id)).replace(/[^\w\-.]/g, '_').slice(0, 80)
 
 export function Matter({ matterId = null }) {
   const ctx = useAppCtx()
@@ -330,7 +332,7 @@ export function Matter({ matterId = null }) {
           return
         }
         flush()
-        if (ev.type === 'error') failed = true
+        if (ev.type === 'error' && !ev.recoverable) failed = true
         patch((a) => { a.act = applyEvent(a.act, ev, at) })
         if (ev.type === 'law') patch((a) => { for (const s of ev.sources || []) if (!a.sources.some((x) => (x.chunk_id && x.chunk_id === s.chunk_id) || (x.source_name === s.source_name && x.section === s.section))) a.sources = [...a.sources, s] })
         else if (ev.type === 'suggestion') patch((a) => { a.suggestions = [...a.suggestions, ev.suggestion] })

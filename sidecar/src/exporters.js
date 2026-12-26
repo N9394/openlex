@@ -14,6 +14,8 @@
  * Formats: csv | xml | json | md | dat (Relativity-style load file) | ics
  */
 
+const { csvCellText, icsOneLine } = require('./csv_safe')
+
 const DATE_RE = /\b(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\s+(?:jan(?:uar)?|feb(?:ruar)?|mär|mar|apr|mai|jun|jul|aug|sep|okt|oct|nov|dez|dec)[a-z]*\.?\s+\d{4})\b/gi
 const DUR_RE = /\b(?:within|no later than|nach|binnen|upon|bei|frist von)\s+(\d{1,3})\s+(?:kalender|kalendertage|business\s+)?(days?|tage?|weeks?|wochen?|months?|monate?|monaten?|years?|jahren?|jahren)\b/gi
 
@@ -79,7 +81,7 @@ function buildModel(doc, matter) {
 }
 
 function escXml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') }
-function csvEscape(s) { const t = String(s ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
+function csvEscape(s) { const t = csvCellText(s); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
 
 function toCSV(rows, cols) {
   const head = cols.join(',')
@@ -91,15 +93,20 @@ function toXML(model) {
   const rows = model.inventory.map((c) =>
     `  <document><section>${escXml(c.section)}</section><heading>${escXml(c.heading)}</heading><chars>${c.chars}</chars></document>`).join('\n')
   const ob = model.obligations.map((o) =>
-    `  <obligation><section>${o.section}</section><party>${escXml(o.subject)}</party><type>${escXml(o.type)}</type><clause>${escXml(o.clause)}</clause></obligation>`).join('\n')
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<lexvault_export matter="${escXml(model.matter)}" generated="${escXml(model.generatedAt)}">\n<inventory>\n${rows}\n</inventory>\n<obligations>\n${ob}\n</obligations>\n</lexvault_export>\n`
+    `  <obligation><section>${escXml(o.section)}</section><party>${escXml(o.subject)}</party><type>${escXml(o.type)}</type><clause>${escXml(o.clause)}</clause></obligation>`).join('\n')
+  const dl = (model.deadlines || []).map((d) =>
+    `  <deadline><section>${escXml(d.section)}</section><date>${escXml(d.date || '')}</date><duration>${escXml(d.duration || '')}</duration><text>${escXml(d.text)}</text></deadline>`).join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<lexvault_export matter="${escXml(model.matter)}" docId="${escXml(model.docId)}" generated="${escXml(model.generatedAt)}">\n<inventory>\n${rows}\n</inventory>\n<obligations>\n${ob}\n</obligations>\n<deadlines>\n${dl}\n</deadlines>\n</lexvault_export>\n`
 }
+
+function datEsc(s) { return String(s ?? '').replace(/[|\r\n]/g, ' ') }
 
 function toDAT(model) {
   // Relativity-style load file (pipe-delimited): DOCID|BEGBATES|ENDBATES|FILE|TITLE|TEXT
   const rows = model.inventory.map((c, i) => {
     const id = String(i + 1).padStart(6, '0')
-    return `${id}|LV${id}|LV${id}||${escXml(c.heading)}|${escXml(c.heading)} § ${c.section}`
+    const h = datEsc(c.heading)
+    return `${id}|LV${id}|LV${id}||${h}|${h} § ${c.section}`
   })
   return 'DOCID|BEGBATES|ENDBATES|FILE|TITLE|TEXT\n' + rows.join('\n') + '\n'
 }
@@ -124,11 +131,11 @@ function toICS(model) {
   for (const d of model.deadlines) {
     if (!d.date) continue
     const safe = d.date.replace(/[-:]/g, '')
-    L.push('BEGIN:VEVENT', `UID:lv-${model.matter}-${d.section}-${safe}@lexvault`,
-      `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
+    L.push('BEGIN:VEVENT', `UID:lv-${icsOneLine(model.matter)}-${d.section}-${safe}@lexvault`,
+      `DTSTAMP:${String(model.generatedAt || new Date().toISOString()).replace(/[-:]/g, '').slice(0, 15)}Z`,
       // All-day events: DTEND is exclusive (RFC 5545), so it is the next day.
       `DTSTART;VALUE=DATE:${safe}`, `DTEND;VALUE=DATE:${new Date(Date.parse(`${safe.slice(0, 4)}-${safe.slice(4, 6)}-${safe.slice(6, 8)}T00:00:00Z`) + 86400000).toISOString().slice(0, 10).replace(/-/g, '')}`,
-      `SUMMARY:${String(d.text || 'Deadline').replace(/[,;\\\n]/g, ' ').slice(0, 100)}`,
+      `SUMMARY:${String(d.text || 'Deadline').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n').slice(0, 100)}`,
       'END:VEVENT')
   }
   L.push('END:VCALENDAR')

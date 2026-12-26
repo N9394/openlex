@@ -56,7 +56,14 @@ function isLoopbackHost(hostname) {
   return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]'
 }
 
-function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
+// Inactivity timeout for a model/pack download: a stalled transfer must fail
+// and be resumable, not hang for an hour. Progress keeps the socket active.
+const DOWNLOAD_TIMEOUT_MS = (() => {
+  const n = Number(process.env.OPENLEX_DOWNLOAD_TIMEOUT_MS || process.env.LEXVAULT_DOWNLOAD_TIMEOUT_MS)
+  return Number.isFinite(n) && n > 0 ? n : 300000
+})()
+
+function httpGet(urlStr, { token, range, onChunk, timeoutMs = DOWNLOAD_TIMEOUT_MS }) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr)
     if (token && u.protocol !== 'https:' && !isLoopbackHost(u.hostname)) {
@@ -85,7 +92,7 @@ function httpGet(urlStr, { token, range, onChunk, timeoutMs = 3600000 }) {
         let received = 0
         res.on('data', (c) => {
           received += c.length
-          onChunk?.(c, { received, total, offset: received })
+          onChunk?.(c, { received, total, status: res.statusCode })
         })
         res.on('end', () => resolve({ total, received, status: res.statusCode }))
       }
@@ -153,11 +160,13 @@ async function fetchRegistry(force = false) {
   return reg
 }
 
+function readRegistryCache() {
+  try { return JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8')) } catch { return null }
+}
+
 function modelInfo(variant) {
-  try {
-    const reg = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'))
-    return reg.models?.[variant] || null
-  } catch { return null }
+  const reg = readRegistryCache()
+  return reg?.models?.[variant] || null
 }
 
 // ── Downloads ──────────────────────────────────────────────────────────────
@@ -183,12 +192,25 @@ async function downloadFile(urlStr, dest, { token, expectedSha256, expectedSize,
     pct: total ? Math.round(((offset + received) / (offset + total)) * 100) : null,
   })
 
-  const out = fs.createWriteStream(partial, { flags: offset > 0 ? 'a' : 'w' })
+  let out = fs.createWriteStream(partial, { flags: offset > 0 ? 'a' : 'w' })
   try {
+    let restarted = false
     await httpGet(urlStr, {
       token,
       range: offset > 0 ? offset : null,
       onChunk: (c, t) => {
+        // A 200 to a Range request means the server ignored Range and is
+        // sending the full body. Appending it to the partial would corrupt
+        // the file (old bytes + full body). Restart cleanly from offset 0.
+        if (!restarted && offset > 0 && t.status === 200) {
+          out.removeAllListeners('error')
+          out.on('error', () => {})
+          out.destroy()
+          fs.rmSync(partial, { force: true })
+          out = fs.createWriteStream(partial, { flags: 'w' })
+          offset = 0
+          restarted = true
+        }
         out.write(c)
         emit(t.received, t.total)
       },
@@ -214,6 +236,9 @@ async function downloadModel(variant, opts = {}) {
   if (!token) throw new Error('no login token — paste it in Settings first')
   const info = modelInfo(variant) || (await fetchRegistry(true)).models?.[variant]
   if (!info) throw new Error(`unknown model variant: ${variant}`)
+  if (typeof info.sha256 !== 'string' || !info.sha256.trim()) {
+    throw new Error(`model registry entry missing sha256 for ${variant} — refusing to download without integrity verification`)
+  }
   const dest = safeJoin(MODELS_DIR, info.filename)
   if (fs.existsSync(dest)) {
     if (info.sha256 && (await streamSha256(dest)) === info.sha256) {
@@ -232,9 +257,14 @@ async function downloadModel(variant, opts = {}) {
 }
 
 /** Download a jurisdiction pack, then ingest it into the local Qdrant. */
+/** Validation regexes for downloadPack inputs. */
+const JURISDICTION_RE = /^[a-z]{2,3}(-[a-z0-9]+)?$/i
+const VERSION_RE = /^[A-Za-z0-9._-]+$/
+
+/** Download a jurisdiction pack, then ingest it into the local Qdrant. */
 async function downloadPack(jurisdiction, opts = {}) {
-  const token = opts.token || loadToken()
-  if (!token) throw new Error('no login token — paste it in Settings first')
+  // Strict allowlist: jurisdiction must match known pattern; version must contain safe chars only.
+  if (!JURISDICTION_RE.test(String(jurisdiction))) throw new Error(`invalid jurisdiction: ${jurisdiction}`)
   const version = opts.version || (await currentPackVersion(jurisdiction))
   if (!version) throw new Error(`no pack version known for ${jurisdiction}`)
   const safeJur = String(jurisdiction || '').toLowerCase()
@@ -273,4 +303,4 @@ async function installedModels() {
   return out
 }
 
-module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, fetchJson, modelInfo, licenseBase }
+module.exports = { downloadModel, downloadPack, downloadFile, currentPackVersion, installedModels, fetchRegistry, readRegistryCache, fetchJson, httpGet, modelInfo, licenseBase }

@@ -74,7 +74,9 @@
     const symbol = failed ? '✗' : e.left ? '!' : '✓'
     const mark = failed ? 'Did not finish.' : e.left ? 'Something left this computer.' : 'Stayed on this computer.'
     const sub = [when(e.at), e.window, e.matter].filter(Boolean).join(' · ')
-    return { id: e.id, symbol, mark, left: !!e.left, head: words.clip(e.title || 'Entry', 140), sub, lines: Array.isArray(e.lines) ? e.lines.slice() : [] }
+    // Metadata only (F-11): drop a legacy engine's trailing `: “what was asked”`.
+    const head = String(e.title || 'Entry').replace(/:\s*[“"].*[”"]$/, '')
+    return { id: e.id, symbol, mark, left: !!e.left, head: words.clip(head, 140), sub, lines: Array.isArray(e.lines) ? e.lines.slice() : [] }
   }
 
   /** The check result in one sentence (and whether it is good news). */

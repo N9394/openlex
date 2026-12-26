@@ -117,6 +117,7 @@ openlex agents
 openlex map [--matter <id>] [--agent researcher]  # which model handles each task, firm rules, profiles
 openlex map set routes routes.json
 openlex decide "text" --question "Is Austrian law chosen?"   # System One decision model (Kev / Jev)
+openlex gowa                                    # GOWA decision model: status, install/remove, tasks, on/off TASK
 ```
 
 `--json` prints raw results for scripts. For your own integrations, use the [local API](docs/LOCAL_API.md).
