@@ -30,7 +30,7 @@
  *   prices   the firm's own prices per million tokens for the spending meter and
  *            the batch estimate: { "<model regex>": { input, output, currency } } (spend.js)
  *
- * Files are re-read when they change (mtime), so edits apply without a
+ * Files are re-read when their content changes, so edits apply without a
  * restart. Invalid JSON never takes the engine down: that layer is
  * skipped and reported by errors(). One exception, fail-closed: when the
  * FIRM layer cannot be read, the gated sections (redaction, spending —
@@ -74,24 +74,42 @@ function firmPath() {
   try { return require('./workspace').resolve('openlex.json') } catch { return null }
 }
 
-// Keyed on mtime AND size: two writes within one timestamp tick (coarse
-// mtimes on Windows/NTFS and some file systems) must not serve stale data.
-const cache = new Map() // path → { mtime, size, data, error }
+// Keyed on CONTENT (item57, measured @5c52a07): the bytes are read on
+// every call and compared with the cached text; only the parse is cached.
+// Every stat-based key can serve a stale parse — (mtime,size) collides on
+// a same-size rewrite stamped to the same mtime, and adding ctime+inode
+// still collides whenever two writes land inside one ctime tick (measured
+// 1 ms quantization: most back-to-back writes share a tick) with Windows
+// ctime semantics unverified. Content equality cannot collide short of
+// identical bytes, where the cached parse is correct by definition. The
+// read costs microseconds at config-file sizes (measured ~6µs @279B,
+// ~9µs @10KB) against ~32µs for a cached load() itself; entry shape and
+// the setters' explicit invalidation are unchanged.
+const cache = new Map() // path → { text, entry } — text never leaves this module (layers() spreads entry only)
 function readLayer(file) {
   if (!file) return { data: null, error: null }
   let st
   try { st = fs.statSync(file) } catch { cache.delete(file); return { data: null, error: null } }
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch (err) {
+    // Deleted between stat and read = absent. Any other read failure
+    // (EACCES, EISDIR) is an unreadable layer, not an absent one: surface
+    // the error (uncached, so the next call retries) exactly as a parse
+    // failure below — returning nulls here would fail open downstream.
+    if (err && err.code === 'ENOENT') { cache.delete(file); return { data: null, error: null } }
+    return { mtime: st.mtimeMs, size: st.size, data: null, error: `${file}: ${err.message}` }
+  }
   const hit = cache.get(file)
-  if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit
+  if (hit && hit.text === text) { hit.entry.mtime = st.mtimeMs; hit.entry.size = st.size; return hit.entry }
   let entry
   try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const data = JSON.parse(text)
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('must be a JSON object')
     entry = { mtime: st.mtimeMs, size: st.size, data, error: null }
   } catch (err) {
     entry = { mtime: st.mtimeMs, size: st.size, data: null, error: `${file}: ${err.message}` }
   }
-  cache.set(file, entry)
+  cache.set(file, { text, entry })
   return entry
 }
 
