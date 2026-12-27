@@ -26,6 +26,18 @@ import { healthFromStatus, healthDetail, singleActive, type ModelHealth } from '
 type Two = { en: string; de: string }
 type Lang = 'en' | 'de'
 
+export interface ModelChoice {
+  id: string
+  label: string
+  note?: Two | null
+  free?: boolean
+  context?: number | null
+  priceIn?: number | null
+  priceOut?: number | null
+  provider?: string
+  providerLabel?: Two
+}
+
 export interface PickerProvider {
   id: string
   label: string
@@ -36,6 +48,7 @@ export interface PickerProvider {
   hasKey: boolean | null
   model: string | null
   models?: string[]
+  modelChoices?: ModelChoice[]
   baseUrl: string | null
   region: string | null
   project: string | null
@@ -93,6 +106,16 @@ const call = (method: string, path: string, body?: unknown) => {
   return e.call(method, path, body)
 }
 const changed = () => window.dispatchEvent(new CustomEvent('openlex:setup-changed'))
+
+/** A model id in words ('anthropic/claude-sonnet-4.5' → 'Claude Sonnet 4.5') for legacy/custom choices. */
+export const prettyModelName = (id: string) => {
+  const raw = String(id || '')
+  if (raw === 'openrouter/free') return 'Free Models Router'
+  const free = /:free$/i.test(raw)
+  const s = raw.split('/').pop()?.replace(/:free$/i, '').replace(/@\d+$/, '') || ''
+  const words = s.replace(/[-_.:]+/g, ' ').replace(/\b(\d+(?:\.\d+)?)b\b/gi, '$1B').replace(/\b\w/g, (c) => c.toUpperCase()).trim()
+  return words ? `${words}${free ? ' (free)' : ''}` : raw
+}
 
 // ── the label above the question field ────────────────────────────────────
 
@@ -369,6 +392,11 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
   const [active, setActive] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [notice, setNotice] = useState<PickerProvider | null>(null)
+  const [pendingModel, setPendingModel] = useState<{ id: string; label?: string } | null>(null)
+  const [catalog, setCatalog] = useState<{ provider: string; models: ModelChoice[]; error?: string; errors?: Record<string, string>; fetchedAt?: string | null; cached?: boolean; loading?: boolean } | null>(null)
+  const [modelScope, setModelScope] = useState('')
+  const [modelQuery, setModelQuery] = useState('')
+  const [freeOnly, setFreeOnly] = useState(false)
   const [error, setError] = useState('')
   const picked = useRef(false)
 
@@ -393,7 +421,23 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
     } catch (err) { setError(friendly(err)) }
   }
 
+  const activateModel = async (p: PickerProvider, modelId: string, label?: string) => {
+    try {
+      await call('POST', '/api/providers', { active: p.id, provider: p.id, overrides: { model: modelId } })
+      changed()
+      const choice = (p.modelChoices || []).find((c) => c.id === modelId)
+      doneRef.current(t('modelPicker.nowUsingModel', 'Now using {{model}}. This applies from your next question.', { model: label || choice?.label || prettyModelName(modelId) }))
+    } catch (err) { setError(friendly(err)) }
+  }
+
   const needsSetup = (p: PickerProvider) => (p.needsKey && !p.hasKey) || ((p.id === 'azure' || p.id === 'custom') && !p.baseUrl) || (p.id === 'vertex' && !p.project) || (p.id === 'local-server' && !p.model)
+
+  const selectModel = (p: PickerProvider, modelId: string, label?: string) => {
+    setError('')
+    if (p.blocked || needsSetup(p)) { setOpen(p.id); return }
+    if (!p.local && !p.noticeSeen) { setPendingModel({ id: modelId, label }); setNotice(p); return }
+    activateModel(p, modelId, label)
+  }
 
   const choose = (p: PickerProvider) => {
     setError('')
@@ -403,6 +447,27 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
   }
   const chooseRef = useRef(choose)
   chooseRef.current = choose
+
+  const loadModels = useCallback(async (providerId: string, refresh = false) => {
+    if (!providerId) return
+    setCatalog((cur) => ({ provider: providerId, models: cur?.provider === providerId ? cur.models : [], fetchedAt: cur?.fetchedAt || null, loading: true }))
+    try {
+      const r = await call('GET', `/api/providers/models?provider=${encodeURIComponent(providerId)}${refresh ? '&refresh=1' : ''}`)
+      setCatalog({ provider: providerId, models: Array.isArray(r?.models) ? r.models : [], error: r?.error || undefined, errors: r?.errors || undefined, fetchedAt: r?.fetchedAt || null, cached: !!r?.cached, loading: false })
+    } catch (err) {
+      setCatalog({ provider: providerId, models: [], error: friendly(err), fetchedAt: null, loading: false })
+    }
+  }, [])
+
+  useEffect(() => {
+    setModelScope(active)
+    setModelQuery('')
+    setFreeOnly(false)
+  }, [active])
+
+  useEffect(() => {
+    if (modelScope) loadModels(modelScope)
+  }, [modelScope, loadModels])
 
   useEffect(() => {
     load().then((ps) => {
@@ -416,17 +481,147 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
 
   if (!list) return <p className={error ? 'text-red-400' : 'text-antique'}>{error || t('common.loading', 'Loading…')}</p>
   if (notice) {
-    return <CloudNotice provider={notice.id} onAccept={() => { const p = notice; setNotice(null); activate({ ...p, noticeSeen: true }) }} onCancel={() => setNotice(null)} />
+    return <CloudNotice provider={notice.id} onAccept={() => { const p = notice; const m = pendingModel; setNotice(null); setPendingModel(null); if (m) activateModel(p, m.id, m.label); else activate({ ...p, noticeSeen: true }) }} onCancel={() => { setNotice(null); setPendingModel(null) }} />
   }
   const inUse = list.find((p) => p.id === active)
+  const currentModel = inUse?.model || ''
+  const scope = modelScope || active
+  const scopeProvider = list.find((p) => p.id === scope)
+  const catalogForScope = catalog && catalog.provider === scope ? catalog : null
+  const staticForScope: ModelChoice[] = scope === active
+    ? (inUse?.modelChoices || [])
+    : scope === 'all' ? [] : (scopeProvider?.modelChoices || [])
+  const sourceChoices = catalogForScope?.models?.length ? catalogForScope.models : staticForScope
+  const modelChoices: ModelChoice[] = scope === active && sourceChoices.length && currentModel && !sourceChoices.some((c) => c.id === currentModel)
+    ? [...sourceChoices, { id: currentModel, label: prettyModelName(currentModel) }]
+    : sourceChoices
+  const activeChoice = (inUse?.modelChoices || []).find((c) => c.id === currentModel)
+    || (currentModel ? { id: currentModel, label: prettyModelName(currentModel) } : null)
+  const providerLabelOf = (c: ModelChoice) => c.providerLabel
+    ? (lang === 'de' ? c.providerLabel.de : c.providerLabel.en)
+    : (c.provider ? nameOf(list.find((p) => p.id === c.provider) || inUse!) : '')
+  const q = modelQuery.trim().toLowerCase()
+  const shownChoices = modelChoices.filter((c) => {
+    if (freeOnly && !c.free) return false
+    if (!q) return true
+    return `${c.label} ${c.id} ${providerLabelOf(c)}`.toLowerCase().includes(q)
+  })
+  const freeCount = modelChoices.filter((c) => c.free).length
+  const scopeProviders = groups.flatMap((g) => list.filter((p) => p.group === g && p.kind !== 'local'))
+  const showSelector = !!inUse && !(inUse.kind === 'local' && scope === active) && (modelChoices.length > 0 || !!catalogForScope || scope !== active)
   return (
     <div className="space-y-4">
       {inUse && (
         <div className="flex items-center gap-2 rounded-button border border-forest/40 bg-forest/5 px-3 py-2" data-testid="model-in-use">
           <Check size={16} className="text-forest shrink-0" />
-          <span className="flex-1 min-w-0 text-cream">{t('modelPicker.inUseNow', 'In use: {{name}}', { name: inUse.display ? (inUse.display[lang] || inUse.display.en) : nameOf(inUse) })}</span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-cream">{t('modelPicker.inUseNow', 'In use: {{name}}', { name: inUse.display ? (inUse.display[lang] || inUse.display.en) : nameOf(inUse) })}</span>
+            {activeChoice && <span className="block text-xs text-antique">{activeChoice.label}</span>}
+          </span>
           <span className="text-xs text-antique">{t('modelPicker.changeBelow', 'choose another below')}</span>
         </div>
+      )}
+      {showSelector && (
+        <section className="rounded-card border border-accent/30 bg-deep-brown/40 p-3" aria-label={t('modelPicker.chooseModel', 'Choose a model')} data-testid="model-selector">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-sm font-medium text-parchment">{t('modelPicker.chooseModel', 'Choose a model')}</div>
+              <p className="text-xs text-antique mt-0.5">{t('modelPicker.chooseModelHelp', 'One click changes the model. Keys and endpoints stay under the gear if you need them.')}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mt-2 mb-1">
+            <select
+              value={scope}
+              onChange={(e) => { setModelScope(e.target.value); setModelQuery(''); setFreeOnly(false) }}
+              aria-label={t('modelPicker.providerScope', 'AI service')}
+              className="input flex-1 min-w-[11rem] !py-1.5 !px-3 text-sm"
+              data-testid="model-provider"
+            >
+              <option value="all">{t('modelPicker.allProviders', 'All AI services')}</option>
+              {scopeProviders.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}
+            </select>
+            <button
+              type="button"
+              onClick={() => setFreeOnly((v) => !v)}
+              aria-pressed={freeOnly}
+              className={`inline-flex items-center gap-1 rounded-button border px-2.5 py-1.5 text-xs transition-colors ${freeOnly ? 'border-forest bg-forest/10 text-forest' : 'border-tobacco text-antique hover:text-cream'}`}
+              data-testid="model-free-only"
+            >
+              {t('modelPicker.freeOnly', 'Free only')}{freeCount ? ` (${freeCount})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => loadModels(scope, true)}
+              disabled={!!catalogForScope?.loading}
+              className="text-xs text-antique underline hover:text-cream px-1 disabled:opacity-50"
+              data-testid="model-refresh"
+            >
+              {catalogForScope?.loading ? t('modelPicker.loadingModels', 'Loading models…') : t('modelPicker.refreshModels', 'Refresh list')}
+            </button>
+          </div>
+          <input
+            value={modelQuery}
+            onChange={(e) => setModelQuery(e.target.value)}
+            placeholder={t('modelPicker.searchModels', 'Search models in {{name}}…', { name: scope === 'all' ? t('modelPicker.allProviders', 'All AI services') : nameOf(scopeProvider || inUse) })}
+            aria-label={t('modelPicker.searchModels', 'Search models in {{name}}…', { name: scope === 'all' ? t('modelPicker.allProviders', 'All AI services') : nameOf(scopeProvider || inUse) })}
+            className="input w-full !py-1.5 !px-3 text-sm mb-1"
+            data-testid="model-search"
+          />
+          <div className="flex items-center justify-between gap-2 text-[11px] text-antique mb-1">
+            <span data-testid="model-count">
+              {catalogForScope?.loading && !modelChoices.length
+                ? t('modelPicker.loadingModels', 'Loading models…')
+                : `${t('modelPicker.modelCount', '{{n}} models', { n: shownChoices.length })}${!freeOnly && freeCount ? ` · ${t('modelPicker.freeCount', '{{n}} free', { n: freeCount })}` : ''}`}
+            </span>
+            {scope !== 'all' && catalogForScope?.error && (
+              <span className="text-amber-400" title={catalogForScope.error}>{t('modelPicker.catalogFallback', 'showing saved choices')}</span>
+            )}
+          </div>
+          {freeCount > 0 && (
+            <p className="text-[11px] text-amber-400 mb-2" data-testid="free-warning">
+              {t('modelPicker.freeWarning', 'Free endpoints can store or train on what you send. Use them only for public or anonymised text.')}
+            </p>
+          )}
+          {shownChoices.length === 0 ? (
+            <p className="text-xs text-antique py-2" data-testid="model-no-match">{catalogForScope?.loading ? t('modelPicker.loadingModels', 'Loading models…') : t('modelPicker.noModelMatch', 'No model matches.')}</p>
+          ) : (
+            <ul className="space-y-1 max-h-[360px] overflow-y-auto pr-1" data-testid="model-choice-list">
+              {shownChoices.map((c) => {
+                const targetId = c.provider || (scope !== 'all' ? scope : active)
+                const targetProvider = list.find((p) => p.id === targetId) || inUse
+                const current = targetId === active && c.id === currentModel
+                const service = scope === 'all' || c.provider !== active ? providerLabelOf(c) : ''
+                return (
+                  <li key={`${targetId}:${c.id}`}>
+                    <button
+                      type="button"
+                      onClick={() => targetProvider && selectModel(targetProvider, c.id, c.label)}
+                      disabled={current}
+                      aria-pressed={current}
+                      data-testid="model-choice"
+                      data-model={c.id}
+                      data-provider={targetId}
+                      data-free={c.free ? '1' : undefined}
+                      className={`w-full flex items-start gap-2 rounded-button border px-3 py-2 text-left transition-colors ${current ? 'border-accent bg-accent/10 cursor-default' : 'border-tobacco hover:border-accent/60 hover:bg-leather/40'}`}
+                    >
+                      <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${current ? 'border-accent bg-accent text-obsidian' : 'border-tobacco'}`}>{current && <Check size={11} />}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm text-cream">{c.label}</span>
+                          {c.free && <span className="inline-flex items-center rounded border border-forest/40 bg-forest/10 px-1.5 py-0.5 text-[10px] font-medium text-forest">{t('modelPicker.freeBadge', 'Free')}</span>}
+                          {service && <span className="text-[11px] text-antique">{service}</span>}
+                        </span>
+                        {c.note && <span className="block text-xs text-antique">{two(c.note, lang)}</span>}
+                      </span>
+                      {current && <span className="text-[11px] text-accent shrink-0">{t('modelPicker.current', 'current')}</span>}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {error && <p className="text-red-400 text-xs mt-2">{error}</p>}
+        </section>
       )}
       {groups.map((g) => {
         const items = list.filter((p) => p.group === g)
@@ -487,7 +682,7 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
   const lang = useLang()
   const [key, setKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(p.baseUrl || '')
-  const [model, setModel] = useState(p.model || '')
+  const [model, setModel] = useState(p.model || p.modelChoices?.[0]?.id || '')
   const [project, setProject] = useState(p.project || '')
   const [inside, setInside] = useState(false)
   const [business, setBusiness] = useState(p.plan === 'business')
@@ -501,6 +696,8 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
   const showUrl = p.id === 'azure' || p.id === 'custom' || p.id === 'local-server'
   const showModel = p.id !== 'azure'
   const showKey = p.needsKey || p.id === 'custom' || p.id === 'vertex'
+  const choices = p.modelChoices || []
+  const selectedChoice = choices.find((c) => c.id === model)
 
   const overrides = () => {
     const o: Record<string, unknown> = {}
@@ -602,7 +799,21 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
           <input id="vertex-project" value={project} onChange={(e) => setProject(e.target.value)} className="input w-full" />
         </div>
       )}
-      {showModel && (
+      {showModel && choices.length > 0 && (
+        <div>
+          <label className="block text-xs text-cream" htmlFor={`model-${p.id}`}>{t('modelPicker.model', 'Model')}</label>
+          <select id={`model-${p.id}`} value={model} onChange={(e) => setModel(e.target.value)} className="input w-full">
+            {!choices.some((c) => c.id === model) && model && <option value={model}>{prettyModelName(model)}</option>}
+            {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+          {selectedChoice?.note && <p className="text-[11px] text-antique mt-0.5">{two(selectedChoice.note, lang)}</p>}
+          <details className="mt-1 text-xs text-antique">
+            <summary className="cursor-pointer hover:text-cream">{t('modelPicker.otherModel', 'Other model (advanced)')}</summary>
+            <input aria-label={t('modelPicker.otherModel', 'Other model (advanced)')} value={model} onChange={(e) => setModel(e.target.value)} className="input w-full text-xs font-mono mt-1" />
+          </details>
+        </div>
+      )}
+      {showModel && choices.length === 0 && (
         <div>
           <label className="block text-xs text-cream" htmlFor={`model-${p.id}`}>{t('modelPicker.model', 'Model')}</label>
           <input id={`model-${p.id}`} list={`models-${p.id}`} value={model} onChange={(e) => setModel(e.target.value)} className="input w-full text-xs font-mono" />

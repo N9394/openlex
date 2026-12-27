@@ -99,6 +99,25 @@ test('EU presets: OpenAI-compatible base URLs from the providers\' docs, EU regi
   assert.strictEqual(PROVIDERS['local-server'].local, true)
 })
 
+test('model choices: friendly names for the presets, localised notes, default present', () => {
+  for (const id of ['bedrock', 'mistral', 'openrouter', 'anthropic', 'openai']) {
+    const p = PROVIDERS[id]
+    assert.ok(Array.isArray(p.modelChoices) && p.modelChoices.length > 0, `${id} has modelChoices`)
+    assert.ok(p.modelChoices.some((c) => c.id === p.defaultModel), `${id} default is one of the choices`)
+    for (const c of p.modelChoices) {
+      assert.ok(c.id && c.label && !/[/]/.test(c.label), `${id} choice label is friendly: ${c.label}`)
+      assert.ok(c.note && c.note.en && c.note.de, `${id} choice note is localised`)
+    }
+  }
+  const or = PROVIDERS.openrouter
+  assert.deepStrictEqual(or.modelChoices.map((c) => c.id), [
+    'anthropic/claude-sonnet-4.5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'mistralai/mistral-medium-3-5',
+  ])
+  assert.ok(or.modelChoices.every((c) => c.label !== c.id), 'OpenRouter choices show names, not slugs')
+  // The selector can search the scraped provider list (including :free models); see model_catalog.test.js.
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'src', 'providers', 'model_catalog.js')))
+})
+
 test('OpenRouter strict preset: ZDR, no data collection, EU hosts only, no fallbacks, never first-party', () => {
   const p = settings.resolve('openrouter')
   assert.strictEqual(p.plan, 'standard')
@@ -121,6 +140,12 @@ test('OpenRouter strict preset: ZDR, no data collection, EU hosts only, no fallb
     assert.throws(() => openai.buildBody({ ...p, model: m }, [{ role: 'user', content: 'x' }], {}, false), /zero data retention/)
   }
   assert.doesNotThrow(() => openai.buildBody({ ...p, model: 'anthropic/claude-fable-5.5' }, [{ role: 'user', content: 'x' }], {}, false))
+  // Free OpenRouter endpoints use their own relaxed route (they are outside
+  // the EU/ZDR hosts) so choosing a :free model actually works.
+  for (const model of ['google/gemma-4-31b-it:free', 'openrouter/free']) {
+    const free = openai.buildBody({ ...p, model }, [{ role: 'user', content: 'hi' }], { maxTokens: 10 }, false)
+    assert.deepStrictEqual(free.provider, { data_collection: 'allow', allow_fallbacks: true })
+  }
   // Other OpenAI-compatible services get no provider block.
   assert.strictEqual(openai.buildBody(settings.resolve('scaleway'), [{ role: 'user', content: 'x' }], {}, false).provider, undefined)
 })
@@ -201,6 +226,9 @@ test('cloud notice: who gets the data, provider promises, CLOUD Act for US compa
   assert.ok(or.de.checks.some((c) => /§ 43e BRAO/.test(c)) && or.de.checks.some((c) => /§ 9 RAO/.test(c)) && or.de.checks.some((c) => /DSGVO/.test(c)))
   assert.match(or.en.usGateway, /pass through the US/)
   assert.match(or.en.summary, /not legal advice/)
+  const freeOr = notice.notice({ ...settings.resolve('openrouter'), model: 'google/gemma-4-31b-it:free' })
+  assert.match(freeOr.en.details.join(' '), /free OpenRouter endpoint/)
+  assert.match(freeOr.de.details.join(' '), /kostenloser OpenRouter-Endpunkt/)
   const sc = notice.notice(settings.resolve('scaleway'))
   assert.ok(!/CLOUD Act/.test(sc.de.details.join(' ')), 'no CLOUD Act line for an EU company')
   assert.strictEqual(sc.de.usGateway, null)
@@ -478,6 +506,7 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     const or = pv.providers.find((x) => x.id === 'openrouter')
     assert.deepStrictEqual([or.group, or.plan, or.euProviders, or.noticeSeen, or.usParent], ['gateway', 'standard', true, false, true])
     assert.ok(or.about.de && or.company.en)
+    assert.ok(Array.isArray(or.modelChoices) && or.modelChoices.some((c) => c.id === 'anthropic/claude-sonnet-4.5' && c.label === 'Claude Sonnet 4.5'), 'GET /api/providers returns one-click model choices')
 
     const n = await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })
     assert.strictEqual(n.seen, false)

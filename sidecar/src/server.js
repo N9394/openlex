@@ -1154,6 +1154,13 @@ async function handle(req, res) {
         list.push({
           id, label: d.label, labels: { en: d.label, de: d.labelDe || d.label }, kind: d.kind, local: !!d.local, needsKey: d.needsKey,
           baseUrl: d.baseUrl || null, model: d.model || d.defaultModel || null, models: d.models || [],
+          // One-click model choices for the picker: friendly names, no ids
+          // or endpoints to type. Catalog presets first, then the catalogue's
+          // model list or the default model.
+          modelChoices: Array.isArray(d.modelChoices) && d.modelChoices.length
+            ? d.modelChoices
+            : (Array.isArray(d.models) && d.models.length ? d.models : (d.defaultModel ? [d.defaultModel] : []))
+              .map((id) => ({ id, label: describeProvider.prettyModel(id) })),
           region: d.region || null, project: d.project || null,
           ctx: d.ctx || null, hasKey: d.needsKey ? await secrets.hasKey(id) : null,
           // The picker (desktop app, Word pane): section, one plain line, who gets the data.
@@ -1170,6 +1177,22 @@ async function handle(req, res) {
     }
 
     // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): read cached state, or switch on / refresh explicitly.
+    // The provider's own model list ("model scraper"): cached public metadata,
+    // no client text sent. Works for OpenRouter, OpenAI-compatible providers
+    // and Anthropic; falls back to the saved catalog choices otherwise.
+    if (req.method === 'GET' && p === '/api/providers/models') {
+      const id = url.searchParams.get('provider') || providerSettings.load().active
+      const refresh = url.searchParams.get('refresh') === '1'
+      if (id !== 'all' && !PROVIDERS[id]) return sendJson(res, 400, { error: `unknown provider: ${id}` })
+      try {
+        const mc = require('./providers/model_catalog')
+        const r = id === 'all' ? await mc.listAll({ refresh }) : await mc.list(id, { refresh })
+        return sendJson(res, 200, r)
+      } catch (err) {
+        return sendJson(res, 200, { provider: id, models: [], error: safeErrMessage(err) })
+      }
+    }
+
     if (p === '/api/providers/retention' || p === '/api/providers/retention/refresh') {
       let key = ''
       try {

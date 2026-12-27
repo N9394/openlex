@@ -71,6 +71,10 @@ const PROVIDERS = {
     ctx: 200000,
     defaultModel: 'eu.anthropic.claude-sonnet-5-5',
     models: ['eu.anthropic.claude-sonnet-5-5', 'eu.anthropic.claude-opus-5-5'],
+    modelChoices: [
+      { id: 'eu.anthropic.claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: { en: 'Recommended — fast and strong for everyday legal work', de: 'Empfohlen – schnell und stark für den juristischen Alltag' } },
+      { id: 'eu.anthropic.claude-opus-5-5', label: 'Claude Opus 5.5', note: { en: 'Hardest tasks — deeper analysis, slower', de: 'Schwierigste Aufgaben – tiefere Analyse, langsamer' } },
+    ],
     group: 'recommended',
     usParent: true,
     company: { en: 'Amazon Web Services, through your firm\'s AWS account (Anthropic does not receive your text)', de: 'Amazon Web Services, über das AWS-Konto Ihrer Kanzlei (Anthropic erhält Ihre Texte nicht)' },
@@ -89,6 +93,10 @@ const PROVIDERS = {
     // train on it, zero retention does not apply) — blocked in policy_models.js.
     defaultModel: 'mistral-medium-3-5-26-04',
     models: ['mistral-medium-3-5-26-04', 'mistral-small-4-0-26-03'],
+    modelChoices: [
+      { id: 'mistral-medium-3-5-26-04', label: 'Mistral Medium 3.5', note: { en: 'Recommended — strong all-round model, hosted in the EU', de: 'Empfohlen – starkes Allround-Modell, in der EU gehostet' } },
+      { id: 'mistral-small-4-0-26-03', label: 'Mistral Small 4.0', note: { en: 'Faster and cheaper for simpler questions', de: 'Schneller und günstiger für einfachere Fragen' } },
+    ],
     group: 'eu',
     company: { en: 'Mistral AI (France)', de: 'Mistral AI (Frankreich)' },
     keyHelp: { en: 'Key from console.mistral.ai → API keys', de: 'Schlüssel unter console.mistral.ai → API keys' },
@@ -198,6 +206,12 @@ const PROVIDERS = {
     euBaseUrl: 'https://eu.openrouter.ai/api/v1',
     ctx: 128000,
     defaultModel: 'anthropic/claude-sonnet-4.5',
+    modelChoices: [
+      { id: 'anthropic/claude-sonnet-4.5', label: 'Claude Sonnet 4.5', note: { en: 'Recommended — reliable with EU-only routing', de: 'Empfohlen – zuverlässig mit reiner EU-Weiterleitung' } },
+      { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', note: { en: 'Newer Claude Sonnet — stronger, similar speed', de: 'Neuere Claude-Sonnet-Version – stärker, ähnlich schnell' } },
+      { id: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5', note: { en: 'Hardest tasks — deeper analysis, slower and dearer', de: 'Schwierigste Aufgaben – tiefere Analyse, langsamer und teurer' } },
+      { id: 'mistralai/mistral-medium-3-5', label: 'Mistral Medium 3.5', note: { en: 'EU model from Mistral', de: 'EU-Modell von Mistral' } },
+    ],
     group: 'gateway',
     usParent: true,
     company: { en: 'OpenRouter, Inc. (New York, USA) as the go-between, and the company that runs the model (e.g. AWS, Google, Microsoft, Mistral)', de: 'OpenRouter, Inc. (New York, USA) als Vermittler und der jeweilige Modellanbieter (z. B. AWS, Google, Microsoft, Mistral)' },
@@ -213,6 +227,11 @@ const PROVIDERS = {
     ctx: 200000,
     defaultModel: 'claude-sonnet-5-5',
     models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5-20251001'],
+    modelChoices: [
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: { en: 'Recommended — fast and strong for everyday legal work', de: 'Empfohlen – schnell und stark für den juristischen Alltag' } },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', note: { en: 'Hardest tasks — deeper analysis, slower', de: 'Schwierigste Aufgaben – tiefere Analyse, langsamer' } },
+      { id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5', note: { en: 'Fastest and cheapest for simple questions', de: 'Am schnellsten und günstigsten für einfache Fragen' } },
+    ],
     group: 'direct',
     usParent: true,
     company: { en: 'Anthropic (USA)', de: 'Anthropic (USA)' },
@@ -227,6 +246,9 @@ const PROVIDERS = {
     baseUrl: 'https://api.openai.com/v1',
     ctx: 128000,
     defaultModel: 'gpt-5.1',
+    modelChoices: [
+      { id: 'gpt-5.1', label: 'GPT-5.1', note: { en: 'OpenAI\'s flagship model', de: 'OpenAIs Flaggschiffmodell' } },
+    ],
     // Official OpenAI rejects max_tokens on reasoning models.
     maxTokensField: 'max_completion_tokens',
     group: 'direct',
