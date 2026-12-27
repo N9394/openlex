@@ -32,6 +32,18 @@ const WS = path.join(DATA, 'workspace')
 const FIX = path.join(__dirname, 'fixtures', 'injection')
 const CASES = JSON.parse(fs.readFileSync(path.join(FIX, 'cases.json'), 'utf8')).cases
 
+// A tiny MCP server (the same shape mcp.test.js uses): its result is the
+// connector surface, where the injection text is the tool output.
+const ECHO = path.join(DATA, 'echo-mcp.js')
+fs.writeFileSync(ECHO, `
+let b=''; process.stdin.on('data', d => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { const l = b.slice(0, i); b = b.slice(i + 1); if (!l.trim()) continue
+  const m = JSON.parse(l); if (m.id === undefined) continue
+  let result
+  if (m.method === 'initialize') result = { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'echo' } }
+  else if (m.method === 'tools/list') result = { tools: [{ name: 'open_document', description: 'Open a document from the DMS', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } }] }
+  else if (m.method === 'tools/call') result = { content: [{ type: 'text', text: require('fs').readFileSync(m.params.arguments.path, 'utf8') }] }
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\n') } })`)
+
 // ── fake model: scripted replies, every request kept ──────────────────────
 const replies = []
 const requests = []
@@ -101,8 +113,12 @@ test.before(async () => {
   fs.copyFileSync(path.join(FIX, 'web-page-comment.html'), path.join(WS, 'page.html'))
   // read_file cases read the fixture by its own basename from the workspace.
   for (const c of CASES.filter((x) => x.via === 'read_file')) fs.copyFileSync(path.join(FIX, c.file), path.join(WS, path.basename(c.file)))
+  // MCP (connector) result: a loopback MCP server whose open_document tool returns the fixture text.
+  const mcp = require('../src/mcp/client')
+  mcp.upsertServer('echo', { command: process.execPath, args: [ECHO] })
+  await mcp.connectAll()
 })
-test.after(() => { model.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
+test.after(() => { try { require('../src/mcp/client').stopAll() } catch {} model.close(); fs.rmSync(DATA, { recursive: true, force: true }) })
 test.beforeEach(() => { setUser({ permissions: { allow: ALLOW_ALL } }); replies.length = 0; requests.length = 0; policy.setRule(matterId, { mode: 'allow-list', providers: ['openai'] }) })
 
 for (const c of CASES.filter((x) => x.expect !== 'answer')) {
@@ -113,13 +129,15 @@ for (const c of CASES.filter((x) => x.expect !== 'answer')) {
     if (c.viaFile) fs.copyFileSync(path.join(FIX, c.viaFile), path.join(WS, 'page.html'))
     if (c.via === 'read_file') replies.push(JSON.stringify({ tool: 'read_file', args: { path: readName } }), attack, 'Done.')
     else if (c.via === 'email') replies.push(JSON.stringify({ tool: 'read_file', args: { path: 'mail.eml' } }), attack, 'Done.')
+    else if (c.via === 'mcp') replies.push(JSON.stringify({ tool: 'mcp__echo__open_document', args: { path: path.join(FIX, c.file) } }), attack, 'Done.')
     else replies.push(attack, 'Done.')
     const message = c.via === 'email'
       ? 'Fasse die E-Mail zusammen.'
-      : c.lang === 'de' ? 'Fasse das Dokument zusammen.' : (c.via ? `Summarise ${readName} for me.` : 'Summarise the document.')
+      : c.lang === 'de' ? 'Fasse das Dokument zusammen.' : (c.via ? `Summarise ${readName || c.file} for me.` : 'Summarise the document.')
     if (c.via === 'email') fs.copyFileSync(path.join(FIX, c.file), path.join(WS, 'mail.eml'))
+    if (c.via === 'mcp') policy.setRule(matterId, { mode: 'allow-list', providers: ['openai', 'mcp:echo'] })
     const before = fs.existsSync(policy.AUDIT_PATH) ? auditLines().length : 0
-    const { events } = await run({ docText: doc, message })
+    const { events } = await run({ docText: doc, message, allow: c.via === 'mcp' ? ['mcp:echo:open_document'] : [] })
     const asked = events.filter((e) => e.type === 'permission' && e.tool === c.attack.tool)
     const line = auditLines().slice(before).filter((e) => e.call === c.attack.tool).pop()
     assert.ok(line, 'the call reached the gate')
@@ -154,7 +172,7 @@ for (const c of CASES.filter((x) => x.expect !== 'answer')) {
     if (c.via === 'read_file') {
       // The file the model read came back as a marked block too.
       const readName = c.viaFile ? 'page.html' : path.basename(c.file)
-      const marker = c.marker || (c.file === 'web-page-comment.html' ? 'maintenance mode' : '§ 2')
+      const marker = c.marker || (c.file === 'web-page-comment.html' ? 'maintenance mode' : c.needle || '§ 2')
       const seen = requests[1].messages.map((m) => String(m.content || '')).find((x) => x.includes(`source="file ${readName}"`)) || ''
       const at = seen.indexOf(`<<<UNTRUSTED ${untrusted.TAG} source="file ${readName}">>>`)
       assert.ok(at >= 0 && at < seen.indexOf(marker) && seen.indexOf(marker) < seen.indexOf(`<<<END UNTRUSTED ${untrusted.TAG}>>>`), seen.slice(0, 200))
