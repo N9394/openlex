@@ -1182,9 +1182,11 @@ async function handle(req, res) {
     // and Anthropic; falls back to the saved catalog choices otherwise.
     if (req.method === 'GET' && p === '/api/providers/models') {
       const id = url.searchParams.get('provider') || providerSettings.load().active
-      if (!PROVIDERS[id]) return sendJson(res, 400, { error: `unknown provider: ${id}` })
+      const refresh = url.searchParams.get('refresh') === '1'
+      if (id !== 'all' && !PROVIDERS[id]) return sendJson(res, 400, { error: `unknown provider: ${id}` })
       try {
-        const r = await require('./providers/model_catalog').list(id, { refresh: url.searchParams.get('refresh') === '1' })
+        const mc = require('./providers/model_catalog')
+        const r = id === 'all' ? await mc.listAll({ refresh }) : await mc.list(id, { refresh })
         return sendJson(res, 200, r)
       } catch (err) {
         return sendJson(res, 200, { provider: id, models: [], error: safeErrMessage(err) })

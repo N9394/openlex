@@ -36,10 +36,19 @@ test('the picker scrapes the provider list, searches within it and highlights fr
   assert.match(picker, /data-testid="model-search"/)
   assert.match(picker, /data-testid="model-free-only"/)
   assert.match(picker, /data-testid="free-warning"/)
-  assert.match(picker, /`\$\{c\.label\} \$\{c\.id\}`\.toLowerCase\(\)\.includes\(q\)/)
+  assert.match(picker, /`\$\{c\.label\} \$\{c\.id\} \$\{providerLabelOf\(c\)\}`\.toLowerCase\(\)\.includes\(q\)/)
   assert.match(picker, /freeOnly && !c\.free/)
   assert.match(picker, /data-testid="model-refresh"/)
   assert.match(picker, /t\('modelPicker\.freeWarning', 'Free endpoints can store or train on what you send\. Use them only for public or anonymised text\.'\)/)
+})
+
+test('the selector can call every provider endpoint and search all models together', () => {
+  assert.match(picker, /data-testid="model-provider"/)
+  assert.match(picker, /<option value="all">\{t\('modelPicker\.allProviders', 'All AI services'\)\}<\/option>/)
+  assert.match(picker, /groups\.flatMap\(\(g\) => list\.filter\(\(p\) => p\.group === g && p\.kind !== 'local'\)\)/)
+  assert.match(picker, /const targetId = c\.provider \|\| \(scope !== 'all' \? scope : active\)/)
+  assert.match(picker, /onClick=\{\(\) => targetProvider && selectModel\(targetProvider, c\.id, c\.label\)\}/)
+  assert.match(picker, /providerLabelOf\(c\)/)
 })
 
 test('the gear shows a dropdown of model names instead of a raw model-id field', () => {
@@ -52,7 +61,7 @@ test('the gear shows a dropdown of model names instead of a raw model-id field',
 
 test('model selector strings exist in both locales', () => {
   for (const loc of [en, de]) {
-    for (const k of ['chooseModel', 'chooseModelHelp', 'current', 'nowUsingModel', 'otherModel', 'searchModels', 'freeOnly', 'freeBadge', 'freeWarning', 'refreshModels', 'loadingModels', 'modelCount', 'freeCount', 'noModelMatch', 'catalogFallback']) {
+    for (const k of ['chooseModel', 'chooseModelHelp', 'current', 'nowUsingModel', 'otherModel', 'providerScope', 'allProviders', 'searchModels', 'freeOnly', 'freeBadge', 'freeWarning', 'refreshModels', 'loadingModels', 'modelCount', 'freeCount', 'noModelMatch', 'catalogFallback']) {
       assert.ok(loc.modelPicker[k] && loc.modelPicker[k].trim(), `modelPicker.${k}`)
     }
   }

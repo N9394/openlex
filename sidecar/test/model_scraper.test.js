@@ -77,3 +77,23 @@ test('normalizeOpenAICompatible accepts arrays, data lists and model maps', () =
   assert.strictEqual(catalog.normalizeOpenAICompatible(['a', 'b']).length, 2)
   assert.strictEqual(catalog.normalizeOpenAICompatible({ models: [{ name: 'llama' }] })[0].id, 'llama')
 })
+
+test('listAll calls every provider endpoint and labels each model with its provider', async () => {
+  const seen = []
+  const fakeFetch = async (url) => {
+    seen.push(url)
+    if (/openrouter\.ai/.test(url)) return { ok: true, status: 200, json: async () => OR_PAYLOAD }
+    return { ok: false, status: 500, json: async () => ({}) }
+  }
+  const r = await catalog.listAll({ refresh: true, fetchImpl: fakeFetch })
+  assert.strictEqual(r.provider, 'all')
+  assert.ok(seen.some((u) => /openrouter\.ai.*\/models/.test(u)), 'OpenRouter models endpoint called')
+  const free = r.models.filter((m) => m.free)
+  assert.ok(free.some((m) => m.provider === 'openrouter' && m.id === 'google/gemma-4-31b-it:free'))
+  const gemma = r.models.find((m) => m.id === 'google/gemma-4-31b-it:free' && m.provider === 'openrouter')
+  assert.deepStrictEqual(gemma.providerLabel, { en: 'OpenRouter', de: 'OpenRouter' })
+  // A provider that could not be scraped (no key, unsupported API) is not
+  // shown as available in the all-services list.
+  assert.ok(!r.models.some((m) => m.provider === 'bedrock'), 'unavailable endpoints stay out of the all-services list')
+  assert.strictEqual(r.models.every((m) => m.provider === 'openrouter'), true)
+})

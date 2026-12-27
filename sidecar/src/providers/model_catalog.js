@@ -196,4 +196,33 @@ async function list(id, opts = {}) {
   }
 }
 
-module.exports = { list, normalizeOpenRouter, normalizeOpenAICompatible, isFreeOpenRouterModel, CACHE_DIR, TTL_MS }
+/**
+ * Scrape every provider endpoint at once (the selector's "All AI services"
+ * view): each provider's own cached/scraped model list, merged with its
+ * provider id and translated label.
+ */
+async function listAll(opts = {}) {
+  const ids = Object.keys(PROVIDERS).filter((id) => id !== 'local')
+  const results = await Promise.all(ids.map(async (id) => ({ id, ...(await list(id, opts)) })))
+  const models = []
+  for (const r of results) {
+    // Only endpoints that actually answered (or had a live cached list); a
+    // provider still on its saved fallback choices is not currently callable,
+    // so do not present it as an available model in the all-services view.
+    if (r.source === 'catalog') continue
+    const base = PROVIDERS[r.id]
+    for (const m of r.models) {
+      models.push({ ...m, provider: r.id, providerLabel: { en: base.label, de: base.labelDe || base.label } })
+    }
+  }
+  return {
+    provider: 'all',
+    models,
+    fetchedAt: new Date().toISOString(),
+    cached: results.every((r) => r.cached),
+    sources: Object.fromEntries(results.map((r) => [r.id, r.source])),
+    errors: Object.fromEntries(results.filter((r) => r.error).map((r) => [r.id, r.error])),
+  }
+}
+
+module.exports = { list, listAll, normalizeOpenRouter, normalizeOpenAICompatible, isFreeOpenRouterModel, CACHE_DIR, TTL_MS }

@@ -992,6 +992,8 @@
     "inUse": "in Verwendung",
     "chooseModel": "Modell wählen",
     "chooseModelHelp": "Ein Klick wechselt das Modell. Schlüssel und Adressen finden Sie nur bei Bedarf unter dem Zahnrad.",
+    "providerScope": "KI-Dienst",
+    "allProviders": "Alle KI-Dienste",
     "searchModels": "Modelle in {{name}} suchen…",
     "freeOnly": "Nur kostenlos",
     "freeBadge": "Kostenlos",

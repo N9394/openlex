@@ -992,6 +992,8 @@
     "inUse": "in use",
     "chooseModel": "Choose a model",
     "chooseModelHelp": "One click changes the model. Keys and endpoints stay under the gear if you need them.",
+    "providerScope": "AI service",
+    "allProviders": "All AI services",
     "searchModels": "Search models in {{name}}…",
     "freeOnly": "Free only",
     "freeBadge": "Free",
