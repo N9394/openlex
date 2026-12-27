@@ -411,7 +411,7 @@ export function friendly(err: unknown, health?: FriendlyHealth | null) {
   if (/no API key|NO_KEY|no AWS credentials/i.test(m)) return tr('err.noKey', 'There is no key for this AI service yet. Add it with /model (the gear next to the service).')
   if (/\b401\b|\b403\b|invalid.*key|unauthori[sz]ed|authentication|permission denied/i.test(m)) return tr('err.badKey', 'The AI service did not accept your key. Check the key with /model (the gear next to the service).')
   if (/\b429\b|rate limit|quota|insufficient/i.test(m)) return tr('err.rate', 'The AI service says the account has reached its limit. Try again in a minute, or check your plan.')
-  if (/engine path not allowed|engine is not running|Word plugin engine is not running|cannot reach the engine/i.test(m)) return tr('err.engine', 'OpenLex is not running in the background. Restart this app; if it keeps happening, see the log file.')
+  if (/engine path not allowed|engine is not running|engine did not start|Word plugin engine is not running|cannot reach the engine/i.test(m)) return tr('err.engine', 'OpenLex is not running in the background. Restart this app; if it keeps happening, see the log file.')
   // F-04/F-23: the one health object outranks generic network advice when it
   // says the selected local model is not answering — name that model (and
   // its reason) instead of blaming the internet connection.

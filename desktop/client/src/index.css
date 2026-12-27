@@ -118,6 +118,13 @@ body {
          active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed;
 }
 
+/* One top row height for the app sidebar, the conversation list and the chat
+   header. Their bottom border must read as a single straight line across the
+   window, including on short windows where the sidebar rows get tighter. */
+.app-topbar {
+  @apply h-[72px] flex-shrink-0 border-b border-tobacco;
+}
+
 /* Card styles */
 .card {
   @apply bg-leather border border-tobacco rounded-card p-6

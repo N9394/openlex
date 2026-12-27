@@ -60,6 +60,7 @@ export default function Layout() {
   // Electron App build: identity is the license file, so logout / signup /
   // team admin all live elsewhere (launcher / sales site). Hide them.
   const isElectron = typeof window !== 'undefined' && (window as any).lexvault?.isElectron
+  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || '')
   const bottomItems = [
     ...(isElectron ? [] : [{ to: '/admin', icon: Users, label: t('nav.team') }]),
     { to: '/settings', icon: Settings, label: t('nav.settings') },
@@ -97,16 +98,18 @@ export default function Layout() {
 
   return (
     <div className="h-screen bg-obsidian flex flex-col overflow-clip">
-      {/* Windows-only title-bar drag region. macOS hiddenInset handles this
-          natively via the trafficLightPosition we set in main.js.
-          Without this 32px strip Electron's titleBarOverlay sits ON TOP of
-          app content (close/min/max clip into the jurisdiction picker etc.)
-          and the window can't be dragged at all. */}
-      {(typeof window !== 'undefined' && (window as any).lexvault?.isElectron
-        && /win/i.test(navigator.platform || '')) && (
+      {/* Native window controls need their own strip above the app UI.
+          Windows/Linux titleBarOverlay sits in 32px; macOS hiddenInset keeps
+          the traffic lights in 36px (main.js trafficLightPosition). Without
+          it the controls sit ON TOP of app content — on macOS the traffic
+          lights overlap the OpenLex mark — and the window can't be dragged
+          from the top. */}
+      {isElectron && (
         <div
-          className="flex-shrink-0 bg-obsidian"
-          style={{ height: 32, WebkitAppRegion: 'drag' } as React.CSSProperties}
+          className={`flex-shrink-0 bg-obsidian ${isMac ? 'h-9' : 'h-8'}`}
+          style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+          data-testid="titlebar-drag-region"
+          aria-hidden="true"
         />
       )}
       <div className="flex-1 flex overflow-clip min-h-0 relative">
@@ -126,7 +129,7 @@ export default function Layout() {
         data-testid="app-sidebar"
       >
         {/* Logo */}
-        <div className={`px-4 border-b border-tobacco flex items-center justify-between flex-shrink-0 ${short ? 'min-h-[56px]' : 'min-h-[72px]'}`}>
+        <div className="app-topbar px-4 flex items-center justify-between" data-testid="sidebar-header">
           {!collapsed && (
             <h1 className="font-serif text-2xl text-parchment font-bold tracking-wide">
               Open<span className="text-accent">Lex</span>
