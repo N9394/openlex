@@ -128,6 +128,12 @@ test('an aborted static download releases its fd', { skip: process.platform !== 
   const full = await fetchOnce(port, '/assets/big.bin', false)
   assert.strictEqual(full.bytes, size, 'a full download returns every byte')
 
+  // Let the full download's read stream close before taking the baseline,
+  // so it is not mistaken for a leak from the aborted trials (Node 20 can
+  // release the fd slightly later than Node 22).
+  const baselineDeadline = Date.now() + 2000
+  while (Date.now() < baselineDeadline && fdsOnAsset(child.pid, asset) !== 0) await sleep(50)
+
   // Abort downloads mid-stream: every read stream must be destroyed.
   const before = fdsOnAsset(child.pid, asset)
   for (let i = 0; i < TRIALS; i++) await fetchOnce(port, '/assets/big.bin', true)
