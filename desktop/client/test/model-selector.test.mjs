@@ -21,13 +21,25 @@ test('the picker shows a one-click model list for the active provider', () => {
   assert.match(picker, /data-testid="model-selector"/)
   assert.match(picker, /data-testid="model-choice"/)
   assert.match(picker, /data-model=\{c\.id\}/)
+  assert.match(picker, /data-free=\{c\.free \? '1' : undefined\}/)
   assert.match(picker, /t\('modelPicker\.chooseModel', 'Choose a model'\)/)
   assert.match(picker, /t\('modelPicker\.chooseModelHelp', 'One click changes the model\. Keys and endpoints stay under the gear if you need them\.'\)/)
   // Choosing a model persists it as the provider's model override and activates that provider.
   assert.match(picker, /call\('POST', '\/api\/providers', \{ active: p\.id, provider: p\.id, overrides: \{ model: modelId \} \}\)/)
   // The active choice is marked, and the cloud notice still comes first.
   assert.match(picker, /aria-pressed=\{current\}/)
-  assert.match(picker, /if \(!p\.local && !p\.noticeSeen\) \{ setPendingModel\(modelId\); setNotice\(p\); return \}/)
+  assert.match(picker, /if \(!p\.local && !p\.noticeSeen\) \{ setPendingModel\(\{ id: modelId, label \}\); setNotice\(p\); return \}/)
+})
+
+test('the picker scrapes the provider list, searches within it and highlights free endpoints', () => {
+  assert.match(picker, /\/api\/providers\/models\?provider=\$\{encodeURIComponent\(providerId\)\}\$\{refresh \? '&refresh=1' : ''\}/)
+  assert.match(picker, /data-testid="model-search"/)
+  assert.match(picker, /data-testid="model-free-only"/)
+  assert.match(picker, /data-testid="free-warning"/)
+  assert.match(picker, /`\$\{c\.label\} \$\{c\.id\}`\.toLowerCase\(\)\.includes\(q\)/)
+  assert.match(picker, /freeOnly && !c\.free/)
+  assert.match(picker, /data-testid="model-refresh"/)
+  assert.match(picker, /t\('modelPicker\.freeWarning', 'Free endpoints can store or train on what you send\. Use them only for public or anonymised text\.'\)/)
 })
 
 test('the gear shows a dropdown of model names instead of a raw model-id field', () => {
@@ -40,7 +52,7 @@ test('the gear shows a dropdown of model names instead of a raw model-id field',
 
 test('model selector strings exist in both locales', () => {
   for (const loc of [en, de]) {
-    for (const k of ['chooseModel', 'chooseModelHelp', 'current', 'nowUsingModel', 'otherModel']) {
+    for (const k of ['chooseModel', 'chooseModelHelp', 'current', 'nowUsingModel', 'otherModel', 'searchModels', 'freeOnly', 'freeBadge', 'freeWarning', 'refreshModels', 'loadingModels', 'modelCount', 'freeCount', 'noModelMatch', 'catalogFallback']) {
       assert.ok(loc.modelPicker[k] && loc.modelPicker[k].trim(), `modelPicker.${k}`)
     }
   }

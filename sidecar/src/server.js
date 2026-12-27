@@ -1177,6 +1177,20 @@ async function handle(req, res) {
     }
 
     // Zero data retention on AWS Bedrock (providers/bedrock_retention.js): read cached state, or switch on / refresh explicitly.
+    // The provider's own model list ("model scraper"): cached public metadata,
+    // no client text sent. Works for OpenRouter, OpenAI-compatible providers
+    // and Anthropic; falls back to the saved catalog choices otherwise.
+    if (req.method === 'GET' && p === '/api/providers/models') {
+      const id = url.searchParams.get('provider') || providerSettings.load().active
+      if (!PROVIDERS[id]) return sendJson(res, 400, { error: `unknown provider: ${id}` })
+      try {
+        const r = await require('./providers/model_catalog').list(id, { refresh: url.searchParams.get('refresh') === '1' })
+        return sendJson(res, 200, r)
+      } catch (err) {
+        return sendJson(res, 200, { provider: id, models: [], error: safeErrMessage(err) })
+      }
+    }
+
     if (p === '/api/providers/retention' || p === '/api/providers/retention/refresh') {
       let key = ''
       try {

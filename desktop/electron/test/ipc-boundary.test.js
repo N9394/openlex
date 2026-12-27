@@ -51,6 +51,9 @@ const ACCEPT = [
   '/api/providers',
   '/api/providers/test',
   '/api/providers/key?probe=1',
+  '/api/providers/models',
+  '/api/providers/models?provider=openrouter',
+  '/api/providers/models?provider=openrouter&refresh=1',
   '/api/chat',
   '/api/matters',
   '/api/matters/update?id=3',
@@ -99,6 +102,7 @@ const REJECT = [
   // trailing junk / near-misses on the sensitive routes
   '/api/status/', '/api/status/extra', '/api/chatty', '/api/chats',
   '/api/providers/keys', '/api/providers/key/extra', '/api/providers/keyx',
+  '/api/providers/models/extra', '/api/providers/modelsx',
   '/api/sources/keys', '/api/sources/key/extra',
   '/api/decide/keys', '/api/decide/key2',
   '/api/mcp/server', '/api/mcp/servers/extra', '/api/mcp/servers/remove/extra',

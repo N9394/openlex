@@ -55,8 +55,20 @@ const OPENROUTER_NEVER = ['anthropic', 'openai']
 // Bedrock keeps prompts for review for these models (aws_review): excluded.
 const OPENROUTER_EXCLUDED_MODEL = /fable[-_ .]?5(?:[-_.]1)?(?![-_.]?\d)/i
 
+/** OpenRouter free endpoints: the :free suffix and the free router. */
+function isOpenRouterFreeModel(model) {
+  const m = String(model || '')
+  return /:free$/i.test(m) || m === 'openrouter/free'
+}
+
 /** The `provider` object every OpenRouter request carries: ZDR, no data collection, no fallbacks. */
 function openrouterRouting(p) {
+  // Free endpoints are hosted outside the strict EU/ZDR set (and may store or
+  // train on prompts). Route to them explicitly; the picker and cloud notice
+  // show that trade-off before a free model is chosen.
+  if (isOpenRouterFreeModel(p.model)) {
+    return { data_collection: 'allow', allow_fallbacks: true }
+  }
   return {
     zdr: true,
     data_collection: 'deny',
@@ -199,4 +211,4 @@ async function test(p, key, opts = {}) {
   return { ok: true, sample: r.content.slice(0, 40), models, credential_validated: true }
 }
 
-module.exports = { complete, stream, test, buildBody, headers, openrouterRouting, OPENROUTER_EU_HOSTS, DEFAULT_SESSION_HEADER }
+module.exports = { complete, stream, test, buildBody, headers, openrouterRouting, isOpenRouterFreeModel, OPENROUTER_EU_HOSTS, DEFAULT_SESSION_HEADER }

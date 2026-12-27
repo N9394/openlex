@@ -26,7 +26,15 @@ import { healthFromStatus, healthDetail, singleActive, type ModelHealth } from '
 type Two = { en: string; de: string }
 type Lang = 'en' | 'de'
 
-export interface ModelChoice { id: string; label: string; note?: Two | null }
+export interface ModelChoice {
+  id: string
+  label: string
+  note?: Two | null
+  free?: boolean
+  context?: number | null
+  priceIn?: number | null
+  priceOut?: number | null
+}
 
 export interface PickerProvider {
   id: string
@@ -99,8 +107,12 @@ const changed = () => window.dispatchEvent(new CustomEvent('openlex:setup-change
 
 /** A model id in words ('anthropic/claude-sonnet-4.5' → 'Claude Sonnet 4.5') for legacy/custom choices. */
 export const prettyModelName = (id: string) => {
-  const s = String(id || '').split('/').pop()?.replace(/@\d+$/, '') || ''
-  return s.replace(/[-_.:]+/g, ' ').replace(/\b(\d+(?:\.\d+)?)b\b/gi, '$1B').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || String(id || '')
+  const raw = String(id || '')
+  if (raw === 'openrouter/free') return 'Free Models Router'
+  const free = /:free$/i.test(raw)
+  const s = raw.split('/').pop()?.replace(/:free$/i, '').replace(/@\d+$/, '') || ''
+  const words = s.replace(/[-_.:]+/g, ' ').replace(/\b(\d+(?:\.\d+)?)b\b/gi, '$1B').replace(/\b\w/g, (c) => c.toUpperCase()).trim()
+  return words ? `${words}${free ? ' (free)' : ''}` : raw
 }
 
 // ── the label above the question field ────────────────────────────────────
@@ -378,7 +390,10 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
   const [active, setActive] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [notice, setNotice] = useState<PickerProvider | null>(null)
-  const [pendingModel, setPendingModel] = useState<string | null>(null)
+  const [pendingModel, setPendingModel] = useState<{ id: string; label?: string } | null>(null)
+  const [catalog, setCatalog] = useState<{ provider: string; models: ModelChoice[]; error?: string; fetchedAt?: string | null; cached?: boolean; loading?: boolean } | null>(null)
+  const [modelQuery, setModelQuery] = useState('')
+  const [freeOnly, setFreeOnly] = useState(false)
   const [error, setError] = useState('')
   const picked = useRef(false)
 
@@ -403,22 +418,22 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
     } catch (err) { setError(friendly(err)) }
   }
 
-  const activateModel = async (p: PickerProvider, modelId: string) => {
+  const activateModel = async (p: PickerProvider, modelId: string, label?: string) => {
     try {
       await call('POST', '/api/providers', { active: p.id, provider: p.id, overrides: { model: modelId } })
       changed()
       const choice = (p.modelChoices || []).find((c) => c.id === modelId)
-      doneRef.current(t('modelPicker.nowUsingModel', 'Now using {{model}}. This applies from your next question.', { model: choice?.label || prettyModelName(modelId) }))
+      doneRef.current(t('modelPicker.nowUsingModel', 'Now using {{model}}. This applies from your next question.', { model: label || choice?.label || prettyModelName(modelId) }))
     } catch (err) { setError(friendly(err)) }
   }
 
   const needsSetup = (p: PickerProvider) => (p.needsKey && !p.hasKey) || ((p.id === 'azure' || p.id === 'custom') && !p.baseUrl) || (p.id === 'vertex' && !p.project) || (p.id === 'local-server' && !p.model)
 
-  const selectModel = (p: PickerProvider, modelId: string) => {
+  const selectModel = (p: PickerProvider, modelId: string, label?: string) => {
     setError('')
     if (p.blocked || needsSetup(p)) { setOpen(p.id); return }
-    if (!p.local && !p.noticeSeen) { setPendingModel(modelId); setNotice(p); return }
-    activateModel(p, modelId)
+    if (!p.local && !p.noticeSeen) { setPendingModel({ id: modelId, label }); setNotice(p); return }
+    activateModel(p, modelId, label)
   }
 
   const choose = (p: PickerProvider) => {
@@ -429,6 +444,23 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
   }
   const chooseRef = useRef(choose)
   chooseRef.current = choose
+
+  const loadModels = useCallback(async (providerId: string, refresh = false) => {
+    if (!providerId) return
+    setCatalog((cur) => ({ provider: providerId, models: cur?.provider === providerId ? cur.models : [], fetchedAt: cur?.fetchedAt || null, loading: true }))
+    try {
+      const r = await call('GET', `/api/providers/models?provider=${encodeURIComponent(providerId)}${refresh ? '&refresh=1' : ''}`)
+      setCatalog({ provider: providerId, models: Array.isArray(r?.models) ? r.models : [], error: r?.error || undefined, fetchedAt: r?.fetchedAt || null, cached: !!r?.cached, loading: false })
+    } catch (err) {
+      setCatalog({ provider: providerId, models: [], error: friendly(err), fetchedAt: null, loading: false })
+    }
+  }, [])
+
+  useEffect(() => {
+    setModelQuery('')
+    setFreeOnly(false)
+    if (active) loadModels(active)
+  }, [active, loadModels])
 
   useEffect(() => {
     load().then((ps) => {
@@ -442,15 +474,28 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
 
   if (!list) return <p className={error ? 'text-red-400' : 'text-antique'}>{error || t('common.loading', 'Loading…')}</p>
   if (notice) {
-    return <CloudNotice provider={notice.id} onAccept={() => { const p = notice; const m = pendingModel; setNotice(null); setPendingModel(null); if (m) activateModel(p, m); else activate({ ...p, noticeSeen: true }) }} onCancel={() => { setNotice(null); setPendingModel(null) }} />
+    return <CloudNotice provider={notice.id} onAccept={() => { const p = notice; const m = pendingModel; setNotice(null); setPendingModel(null); if (m) activateModel(p, m.id, m.label); else activate({ ...p, noticeSeen: true }) }} onCancel={() => { setNotice(null); setPendingModel(null) }} />
   }
   const inUse = list.find((p) => p.id === active)
+  const catalogForActive = catalog && catalog.provider === active ? catalog : null
   const baseChoices = inUse?.modelChoices || []
   const currentModel = inUse?.model || ''
   const activeChoices: ModelChoice[] = baseChoices.length && currentModel && !baseChoices.some((c) => c.id === currentModel)
     ? [...baseChoices, { id: currentModel, label: prettyModelName(currentModel) }]
     : baseChoices
-  const activeChoice = activeChoices.find((c) => c.id === currentModel)
+  const sourceChoices = catalogForActive?.models?.length ? catalogForActive.models : activeChoices
+  const modelChoices: ModelChoice[] = sourceChoices.length && currentModel && !sourceChoices.some((c) => c.id === currentModel)
+    ? [...sourceChoices, { id: currentModel, label: prettyModelName(currentModel) }]
+    : sourceChoices
+  const activeChoice = modelChoices.find((c) => c.id === currentModel)
+  const q = modelQuery.trim().toLowerCase()
+  const shownChoices = modelChoices.filter((c) => {
+    if (freeOnly && !c.free) return false
+    if (!q) return true
+    return `${c.label} ${c.id}`.toLowerCase().includes(q)
+  })
+  const freeCount = modelChoices.filter((c) => c.free).length
+  const showSelector = !!inUse && inUse.kind !== 'local' && (modelChoices.length > 0 || !!catalogForActive)
   return (
     <div className="space-y-4">
       {inUse && (
@@ -463,35 +508,90 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
           <span className="text-xs text-antique">{t('modelPicker.changeBelow', 'choose another below')}</span>
         </div>
       )}
-      {inUse && activeChoices.length > 0 && (
+      {showSelector && (
         <section className="rounded-card border border-accent/30 bg-deep-brown/40 p-3" aria-label={t('modelPicker.chooseModel', 'Choose a model')} data-testid="model-selector">
-          <div className="text-sm font-medium text-parchment">{t('modelPicker.chooseModel', 'Choose a model')}</div>
-          <p className="text-xs text-antique mt-0.5 mb-2">{t('modelPicker.chooseModelHelp', 'One click changes the model. Keys and endpoints stay under the gear if you need them.')}</p>
-          <ul className="space-y-1">
-            {activeChoices.map((c) => {
-              const current = c.id === currentModel
-              return (
-                <li key={c.id}>
-                  <button
-                    type="button"
-                    onClick={() => selectModel(inUse, c.id)}
-                    disabled={current}
-                    aria-pressed={current}
-                    data-testid="model-choice"
-                    data-model={c.id}
-                    className={`w-full flex items-start gap-2 rounded-button border px-3 py-2 text-left transition-colors ${current ? 'border-accent bg-accent/10 cursor-default' : 'border-tobacco hover:border-accent/60 hover:bg-leather/40'}`}
-                  >
-                    <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${current ? 'border-accent bg-accent text-obsidian' : 'border-tobacco'}`}>{current && <Check size={11} />}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm text-cream">{c.label}</span>
-                      {c.note && <span className="block text-xs text-antique">{two(c.note, lang)}</span>}
-                    </span>
-                    {current && <span className="text-[11px] text-accent shrink-0">{t('modelPicker.current', 'current')}</span>}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-sm font-medium text-parchment">{t('modelPicker.chooseModel', 'Choose a model')}</div>
+              <p className="text-xs text-antique mt-0.5">{t('modelPicker.chooseModelHelp', 'One click changes the model. Keys and endpoints stay under the gear if you need them.')}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mt-2 mb-1">
+            <input
+              value={modelQuery}
+              onChange={(e) => setModelQuery(e.target.value)}
+              placeholder={t('modelPicker.searchModels', 'Search models in {{name}}…', { name: nameOf(inUse) })}
+              aria-label={t('modelPicker.searchModels', 'Search models in {{name}}…', { name: nameOf(inUse) })}
+              className="input flex-1 min-w-[10rem] !py-1.5 !px-3 text-sm"
+              data-testid="model-search"
+            />
+            <button
+              type="button"
+              onClick={() => setFreeOnly((v) => !v)}
+              aria-pressed={freeOnly}
+              className={`inline-flex items-center gap-1 rounded-button border px-2.5 py-1.5 text-xs transition-colors ${freeOnly ? 'border-forest bg-forest/10 text-forest' : 'border-tobacco text-antique hover:text-cream'}`}
+              data-testid="model-free-only"
+            >
+              {t('modelPicker.freeOnly', 'Free only')}{freeCount ? ` (${freeCount})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => loadModels(active, true)}
+              disabled={!!catalogForActive?.loading}
+              className="text-xs text-antique underline hover:text-cream px-1 disabled:opacity-50"
+              data-testid="model-refresh"
+            >
+              {catalogForActive?.loading ? t('modelPicker.loadingModels', 'Loading models…') : t('modelPicker.refreshModels', 'Refresh list')}
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-antique mb-1">
+            <span data-testid="model-count">
+              {catalogForActive?.loading && !modelChoices.length
+                ? t('modelPicker.loadingModels', 'Loading models…')
+                : `${t('modelPicker.modelCount', '{{n}} models', { n: shownChoices.length })}${!freeOnly && freeCount ? ` · ${t('modelPicker.freeCount', '{{n}} free', { n: freeCount })}` : ''}`}
+            </span>
+            {catalogForActive?.error && (
+              <span className="text-amber-400" title={catalogForActive.error}>{t('modelPicker.catalogFallback', 'showing saved choices')}</span>
+            )}
+          </div>
+          {freeCount > 0 && (
+            <p className="text-[11px] text-amber-400 mb-2" data-testid="free-warning">
+              {t('modelPicker.freeWarning', 'Free endpoints can store or train on what you send. Use them only for public or anonymised text.')}
+            </p>
+          )}
+          {shownChoices.length === 0 ? (
+            <p className="text-xs text-antique py-2" data-testid="model-no-match">{catalogForActive?.loading ? t('modelPicker.loadingModels', 'Loading models…') : t('modelPicker.noModelMatch', 'No model matches.')}</p>
+          ) : (
+            <ul className="space-y-1 max-h-[360px] overflow-y-auto pr-1" data-testid="model-choice-list">
+              {shownChoices.map((c) => {
+                const current = c.id === currentModel
+                return (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      onClick={() => selectModel(inUse, c.id, c.label)}
+                      disabled={current}
+                      aria-pressed={current}
+                      data-testid="model-choice"
+                      data-model={c.id}
+                      data-free={c.free ? '1' : undefined}
+                      className={`w-full flex items-start gap-2 rounded-button border px-3 py-2 text-left transition-colors ${current ? 'border-accent bg-accent/10 cursor-default' : 'border-tobacco hover:border-accent/60 hover:bg-leather/40'}`}
+                    >
+                      <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${current ? 'border-accent bg-accent text-obsidian' : 'border-tobacco'}`}>{current && <Check size={11} />}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm text-cream">{c.label}</span>
+                          {c.free && <span className="inline-flex items-center rounded border border-forest/40 bg-forest/10 px-1.5 py-0.5 text-[10px] font-medium text-forest">{t('modelPicker.freeBadge', 'Free')}</span>}
+                        </span>
+                        {c.note && <span className="block text-xs text-antique">{two(c.note, lang)}</span>}
+                      </span>
+                      {current && <span className="text-[11px] text-accent shrink-0">{t('modelPicker.current', 'current')}</span>}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
           {error && <p className="text-red-400 text-xs mt-2">{error}</p>}
         </section>
       )}

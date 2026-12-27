@@ -30,6 +30,7 @@ function words(p, lang) {
   const or = p.id === 'openrouter'
   const standard = or && p.plan !== 'business'
   const eu = or && p.euProviders !== false
+  const free = or && (/:free$/i.test(String(p.model || '')) || p.model === 'openrouter/free')
   const details = []
   if (or) {
     details.push(de
@@ -39,6 +40,11 @@ function words(p, lang) {
     details.push(de
       ? 'Zusagen zu Speicherung und Serverstandort beruhen auf Angaben des Anbieters, die OpenLex nicht überprüfen kann.'
       : 'What the provider promises about storing your data and where its servers are is its own statement; OpenLex cannot check it.')
+  }
+  if (free) {
+    details.push(de
+      ? 'Dies ist ein kostenloser OpenRouter-Endpunkt. Kostenlose Endpunkte folgen nicht den strengen Regeln oben: Der Anbieter kann Ihre Eingaben speichern oder zum Training nutzen. Verwenden Sie ihn daher nur für öffentliche oder anonymisierte Texte.'
+      : 'This is a free OpenRouter endpoint. Free endpoints do not follow the strict rules above: the provider may store or train on what you send, so use it only for public or anonymised text.')
   }
   if (p.usParent) {
     details.push(de
