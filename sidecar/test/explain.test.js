@@ -102,6 +102,7 @@ test('service names never show a model id; the data line counts calls', () => {
 
 test('friendly errors and the suggestion check line', () => {
   assert.match(x.friendly('Blocked by data policy: anthropic'), /client-data rule/)
+  assert.match(x.friendly('OpenRouter → HTTP 404: {"error":{"message":"No allowed providers are available for the selected model. Providers serving qwen/qwen3.5-9b"}}'), /strict OpenRouter settings/)
   assert.match(x.errorSentence('ECONNREFUSED', { partial: true }), /what was written so far is kept/)
   assert.strictEqual(x.checkLine({ basis: { source: 'ABGB', section: '§ 933' }, verdict: { status: 'verified' } }).text, 'checked against ABGB § 933 ✓')
   assert.strictEqual(x.checkLine({ verdict: { status: 'verified', note: 'judge unavailable' } }).text, 'could not be verified — review carefully')

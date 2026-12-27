@@ -1262,6 +1262,7 @@
       "noKey": "Für diesen KI-Dienst ist noch kein Schlüssel hinterlegt. Fügen Sie ihn mit /model hinzu (Zahnrad neben dem Dienst).",
       "badKey": "Der KI-Dienst hat Ihren Schlüssel nicht angenommen. Prüfen Sie den Schlüssel mit /model (Zahnrad neben dem Dienst).",
       "rate": "Der KI-Dienst meldet, dass das Konto sein Limit erreicht hat. Versuchen Sie es in einer Minute erneut oder prüfen Sie Ihren Tarif.",
+      "routerModel": "Dieses Modell ist mit den strengen OpenRouter-Einstellungen (nur EU-Hosts, Zero Data Retention, kein Ausweichanbieter) nicht verfügbar. Wählen Sie mit /model ein anderes Modell – zum Beispiel Claude Sonnet 4.5.",
       "engine": "OpenLex läuft nicht im Hintergrund. Starten Sie diese App neu; wenn das Problem bleibt, sehen Sie in der Protokolldatei nach.",
       "network": "Der KI-Dienst ist nicht erreichbar. Prüfen Sie die Internetverbindung (oder ob der Kanzleiserver läuft) und versuchen Sie es erneut.",
       "noLocal": "Auf diesem Computer ist noch kein KI-Modell installiert. Laden Sie eines mit /model herunter (Auf diesem Computer) oder nutzen Sie einen Cloud-Dienst.",

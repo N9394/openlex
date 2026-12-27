@@ -123,6 +123,15 @@ test('friendly() and the setup diagnosis classify model-down faults identically 
   assert.strictEqual(turn.friendly(new Error('socket hang up')), 'turn.err.network')
 })
 
+test('friendly() explains OpenRouter strict-routing 404s instead of showing raw JSON', () => {
+  const msg = 'OpenRouter → HTTP 404: {"error":{"message":"No allowed providers are available for the selected model. Providers serving qwen/qwen3.5-9b-20260310: primeintellect, deepinfra"}}'
+  assert.strictEqual(turn.friendly(new Error(msg)), 'turn.err.routerModel')
+  const en = JSON.parse(fs.readFileSync(path.join(CLIENT, 'src/i18n/locales/en.json'), 'utf8'))
+  const de = JSON.parse(fs.readFileSync(path.join(CLIENT, 'src/i18n/locales/de.json'), 'utf8'))
+  assert.match(en.turn.err.routerModel, /strict settings/)
+  assert.match(de.turn.err.routerModel, /strengen OpenRouter-Einstellungen/)
+})
+
 test('the new diagnosis/setup strings exist in both locales, and the dead /model advice is gone', () => {
   const en = JSON.parse(fs.readFileSync(path.join(CLIENT, 'src/i18n/locales/en.json'), 'utf8'))
   const de = JSON.parse(fs.readFileSync(path.join(CLIENT, 'src/i18n/locales/de.json'), 'utf8'))

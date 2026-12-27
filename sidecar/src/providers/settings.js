@@ -68,6 +68,11 @@ function save(next) {
 }
 
 const OVERRIDE_FIELDS = ['baseUrl', 'model', 'ctx', 'local', 'apiVersion', 'nativeTools', 'region', 'project', 'plan', 'euProviders', 'controlUrl', 'sessionHeader']
+// The model old builds saved as OpenRouter's default. It has no endpoint on
+// the strict EU host list, so OpenRouter fails it with 404 "No allowed
+// providers"; resolve() falls back to the current default while EU-only
+// routing is on.
+const LEGACY_OPENROUTER_MODELS = new Set(['qwen/qwen3.5-9b'])
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
 function hostOf(raw) {
@@ -204,6 +209,7 @@ function resolve(id) {
     // an overridden baseUrl must not stay audited as 'eu'.
     out.region = hostOf(out.baseUrl) === hostOf(base.euBaseUrl) ? 'eu' : null
     out.euProviders = out.euProviders !== false
+    if (out.euProviders && LEGACY_OPENROUTER_MODELS.has(String(out.model || '').toLowerCase())) out.model = base.defaultModel
   }
   if (pid === 'local') out.baseUrl = LLM_BASE
   assertEndpoint(pid, out, base)

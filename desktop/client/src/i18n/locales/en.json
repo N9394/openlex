@@ -1262,6 +1262,7 @@
       "noKey": "There is no key for this AI service yet. Add it with /model (the gear next to the service).",
       "badKey": "The AI service did not accept your key. Check the key with /model (the gear next to the service).",
       "rate": "The AI service says the account has reached its limit. Try again in a minute, or check your plan.",
+      "routerModel": "This model is not available with OpenRouter's strict settings (EU hosts only, zero retention, no fallback). Choose another model with /model — for example Claude Sonnet 4.5.",
       "engine": "OpenLex is not running in the background. Restart this app; if it keeps happening, see the log file.",
       "network": "The AI service could not be reached. Check the internet connection (or that the firm server is running) and try again.",
       "noLocal": "No AI model is installed on this computer yet. Download one with /model (On this computer), or use a cloud service.",
