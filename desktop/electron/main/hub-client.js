@@ -58,9 +58,10 @@ function readSidecar() {
 }
 
 class HubClient {
-  constructor({ version, backend, llmProxy, modelsDir, onEvent, onStatus }) {
+  constructor({ version, backend, llmProxy, modelsDir, onEvent, onStatus, engineError }) {
     this.version = version
     this.backend = backend
+    this.engineError = engineError || null
     this.llmProxy = llmProxy || null
     // Where the App keeps its GGUF files: the engine lists them in the model picker.
     this.modelsDir = modelsDir || null
@@ -105,7 +106,7 @@ class HubClient {
 
   _request(method, pathname, body) {
     const sc = this.sidecar || readSidecar()
-    if (!sc) return Promise.reject(new Error('Word plugin engine is not running — open the OpenLex pane in Word'))
+    if (!sc) return Promise.reject(new Error(this.engineError ? `OpenLex engine did not start: ${this.engineError}` : 'Word plugin engine is not running — open the OpenLex pane in Word'))
     const u = new URL(pathname, sc.url)
     const lib = u.protocol === 'https:' ? https : http
     const payload = body ? JSON.stringify(body) : null
@@ -153,7 +154,7 @@ class HubClient {
    */
   stream(pathname, body, onEvent, signal) {
     const sc = this.sidecar || readSidecar()
-    if (!sc) return Promise.reject(new Error('OpenLex engine is not running'))
+    if (!sc) return Promise.reject(new Error(this.engineError ? `OpenLex engine did not start: ${this.engineError}` : 'OpenLex engine is not running'))
     const u = new URL(pathname, sc.url)
     const lib = u.protocol === 'https:' ? https : http
     const payload = JSON.stringify(body || {})

@@ -133,6 +133,7 @@ let supervisor = null
 let mainWindow = null
 let backendUrl = DEV_BACKEND || null // the old desktop server: null unless switched on (main/legacy.js)
 let booted = false // the window may be reopened (macOS activate) once boot is done
+let engineBootError = null
 
 // --- License -----------------------------------------------------------------
 
@@ -338,6 +339,7 @@ async function startEngine() {
     llmProxy: `http://127.0.0.1:${PORTS.llm}`,
     qdrantUrl: `http://127.0.0.1:${PORTS.qdrant}`,
   })
+  engineBootError = r.error || null
   if (r.error) console.warn('[engine]', r.error)
   return r
 }
@@ -348,6 +350,7 @@ function startHub() {
   hub = new HubClient({
     version: app.getVersion(),
     backend: backendUrl,
+    engineError: engineBootError,
     // The Word sidecar shares this llama proxy instead of loading a second model.
     llmProxy: `http://127.0.0.1:${require('../sidecars/supervisor').PORTS.llm}`,
     modelsDir: path.join(PATHS.models, 'llm'),
@@ -1090,9 +1093,11 @@ async function boot() {
     console.log(`[boot] dev mode — using backend at ${DEV_BACKEND}, frontend at ${DEV_FRONTEND}`)
     backendUrl = DEV_BACKEND
     booted = true
-    await createWindow()
+    // Engine + IPC before the page loads: the renderer's first calls must
+    // reach a registered handler and a live engine, not race the boot.
     await startEngine()
     startHub()
+    await createWindow()
     return
   }
 
@@ -1137,9 +1142,11 @@ async function boot() {
     emitBoot('ready')
     // Brief pause so the user sees the "Ready" state, then transition to main window
     await new Promise(r => setTimeout(r, 600))
-    await createWindow()
+    // Engine + hub (IPC handlers) before the window loads, so the first
+    // Settings/Chat call never sees "engine not running" during startup.
     await startEngine()
     startHub()
+    await createWindow()
   } catch (err) {
     console.error('[boot] sidecar startup failed:', err)
     // Self-heal: before reporting the failure, try our custom updater.
