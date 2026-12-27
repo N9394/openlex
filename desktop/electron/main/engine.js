@@ -44,7 +44,7 @@ function canListen(port) {
     const s = net.createServer()
     s.unref?.()
     s.once('error', () => resolve(false))
-    s.listen({ port, host: '127.0.0.1', exclusive: true }, () => s.close(() => resolve(true)))
+    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)))
   })
 }
 
