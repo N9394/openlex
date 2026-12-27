@@ -89,3 +89,9 @@ With a local model, your computer sets the speed. With your own cloud key or you
 ## Settings
 
 The app shares its settings with the Word add-in and the terminal app: the AI model, client data rules, matters and the firm library.
+
+### Choosing a model
+
+**Settings → AI → Choose a model** lists friendly model names for the active provider (or pick an **AI service** / **All AI services** at the top of the list). Use the search box to find a model within that provider, **Free only** to see free OpenRouter endpoints, and **Refresh list** to re-scrape the provider's model list. Model lists are cached under `~/.lexvault/models-cache/`; providers without a key or a list API show their saved choices. Free endpoints are marked **Free** and warn that the provider may store or train on what you send; paid models keep the strict EU-host, zero-retention routing. Keys and endpoint settings stay behind the gear icon — normally you never need to type a model ID or address.
+
+If a model is unavailable on OpenRouter's strict routing, the app says so in plain words and points to the model selector instead of showing the raw provider error.

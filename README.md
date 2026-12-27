@@ -43,7 +43,7 @@ Start with [Getting started](docs/guides/getting-started.md). All guides: [docs/
 
 ## What it does
 
-- **Bring your own model:** local (llama.cpp / Ollama), Anthropic, OpenAI, Azure OpenAI, Mistral, AWS Bedrock, Google Vertex AI, OpenRouter or any OpenAI-compatible endpoint. A different model per task if you like (harness map). Keys stay in the OS keychain.
+- **Bring your own model:** local (llama.cpp / Ollama), Anthropic, OpenAI, Azure OpenAI, Mistral, AWS Bedrock, Google Vertex AI, OpenRouter or any OpenAI-compatible endpoint. The desktop app has a one-click model selector with provider search (including free OpenRouter endpoints, clearly marked) and scrapes each provider's own model list. A different model per task if you like (harness map). Keys stay in the OS keychain.
 - **Data policy per matter:** local-only by default. Cloud providers, web access and connectors must be allowed, optionally only in approved regions (e.g. EU). Privileged matters never leave the machine. Names and identifiers can be pseudonymised before a cloud call. Every model, web and connector call is audited (metadata, never content).
 - **AI record:** for each matter, what the AI did — which service ran where, whether names were hidden, what was looked up online, every permission decision — never the content; tamper-evident (chained fingerprints) and exportable as PDF or CSV for a client or DPO ([guide](docs/guides/ai-record.md)).
 - **Verified, never invented:** reviews, chronologies and grid cells keep only answers whose quote appears word for word in the document; a judge checks suggested edits against the cited law.
@@ -158,7 +158,7 @@ The firm library is not exposed over MCP unless `~/.lexvault/mcp-expose.json` co
 
 ## Data on disk
 
-Everything lives under `~/.lexvault` (the name is kept for compatibility): `providers.json`, `policy.json`, `matters.json`, `library.json`, `openlex.json` (your layer of the harness map), `audit/llm-calls.jsonl`, `run/` (engine registry and hub token, 0600). Work files go to the workspace folder (`~/LexVault` by default), with earlier versions in `.openlex/history/`. API keys are in the OS keychain, never in these files.
+Everything lives under `~/.lexvault` (the name is kept for compatibility): `providers.json`, `policy.json`, `matters.json`, `library.json`, `openlex.json` (your layer of the harness map), `audit/llm-calls.jsonl`, `models-cache/` (provider model catalogs, public metadata only), `run/` (engine registry and hub token, 0600). Work files go to the workspace folder (`~/LexVault` by default), with earlier versions in `.openlex/history/`. API keys are in the OS keychain, never in these files.
 
 ## Tests
 

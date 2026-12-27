@@ -23,7 +23,7 @@ Use a key from a model provider. OpenLex talks to the provider directly from you
 | Anthropic (Claude) | `anthropic` | |
 | OpenAI | `openai` | |
 | Mistral | `mistral` | Hosted in the EU |
-| OpenRouter | `openrouter:<model>` | Many models with one key, e.g. `openrouter:qwen/qwen3.5-9b` |
+| OpenRouter | `openrouter:<model>` | Many models with one key, e.g. `openrouter:anthropic/claude-sonnet-4.5`; free models end in `:free` |
 
 ```bash
 openlex use anthropic
@@ -56,6 +56,16 @@ openlex use custom:<model> --base-url https://ai.yourfirm.internal/v1
 ```
 
 A custom server counts as cloud until you say otherwise, so the default rules keep client data away from it.
+
+## Choosing a model in the desktop app
+
+You do not need to know model IDs or endpoints. In **Settings → AI** (or by clicking the model name above the question field):
+
+- **Choose a model** shows friendly one-click cards for the active provider, such as Claude Sonnet 4.5, Claude Sonnet 5.5, Claude Opus 5.5 and Mistral Medium 3.5 on OpenRouter.
+- Pick the **AI service** at the top to search within one provider, or **All AI services** to search every connected endpoint together. The model lists are fetched from the providers' own `/models` endpoints and cached locally for six hours (**Refresh list** reloads them); providers without a key or list API fall back to their saved catalog choices.
+- Type in the search box to filter by model name or ID.
+- **Free only** shows free OpenRouter endpoints. They carry a **Free** badge and a privacy warning: free endpoints can store or train on what you send, so use them only for public or anonymised text. Paid models keep the strict EU-host, zero-retention routing.
+- Keys and endpoints are only needed behind the gear icon. In the keychain the key is stored per service (on macOS, login Keychain service `openlex`, account is the provider id, e.g. `openrouter`). The model field there is a dropdown of friendly model names; typing another model ID is under **Other model (advanced)**.
 
 ## Different models for different steps
 
