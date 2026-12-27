@@ -231,6 +231,7 @@ function friendly(err) {
   const m = String(err?.message || err || '')
   if (/Blocked by data policy|POLICY_BLOCKED|local-only|not on the allow-list/i.test(m)) return 'Your client-data rule does not allow sending this to the AI service. Change it in Settings > Where client data may go, or use the AI on this computer.'
   if (/outside the approved regions|no pinned region/i.test(m)) return 'This AI service is not in an approved region (EU only). Pick an EU service in Settings, or change the client-data rule.'
+  if (/No allowed providers are available for the selected model/i.test(m)) return 'This model is not available with the strict OpenRouter settings (EU hosts only, zero retention, no fallback). Choose another model in Settings > Which AI — for example Claude Sonnet 4.5.'
   if (/no API key|NO_KEY|no AWS credentials/i.test(m)) return 'There is no key for this AI service yet. Add it in Settings > Which AI.'
   if (/401|403|invalid.*key|unauthori[sz]ed|authentication|permission denied/i.test(m)) return 'The AI service did not accept your key. Check the key in Settings > Which AI (copy it again from your account page).'
   if (/429|rate limit|quota|insufficient/i.test(m)) return 'The AI service says the account has reached its limit. Try again in a minute, or check your plan with the provider of your key.'
