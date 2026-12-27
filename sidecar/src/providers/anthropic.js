@@ -9,6 +9,7 @@
 
 const { normalizeMessages, httpError, sseEvents, timeoutSignal } = require('./common')
 const native = require('./native_tools')
+const pg = require('./guard')
 
 const API_VERSION = '2023-06-01'
 
@@ -51,12 +52,12 @@ async function post(p, key, body, opts) {
   // OAuth bearer token instead of an Anthropic API key.
   const url = p.vertex ? p.vertex.url(body.stream) : `${p.baseUrl}/v1/messages`
   const auth = p.vertex ? { Authorization: `Bearer ${key}` } : { 'x-api-key': key, 'anthropic-version': API_VERSION }
-  const res = await fetch(url, {
+  const res = await pg.guardedFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...auth },
     body: JSON.stringify(body),
     signal: timeoutSignal(opts.timeoutMs || 180000, opts.signal),
-  })
+  }, { allowPrivate: !!p.local })
   if (!res.ok) throw await httpError(res, p.label)
   return res
 }

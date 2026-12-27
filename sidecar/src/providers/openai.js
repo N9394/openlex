@@ -10,6 +10,7 @@
  */
 
 const { normalizeMessages, httpError, sseEvents, timeoutSignal } = require('./common')
+const pg = require('./guard')
 const native = require('./native_tools')
 
 function endpoint(p) {
@@ -102,12 +103,12 @@ const isReasoningError = (err) => err.status === 400 && /reasoning/i.test(err.bo
 const retryOpts = (err, opts) => (isTemperatureError(err) ? { ...opts, _noTemperature: true } : isReasoningError(err) ? { ...opts, _noReasoningParam: true } : null)
 
 async function post(p, key, body, opts) {
-  const res = await fetch(endpoint(p), {
+  const res = await pg.guardedFetch(endpoint(p), {
     method: 'POST',
     headers: headers(p, key, opts),
     body: JSON.stringify(body),
     signal: timeoutSignal(opts.timeoutMs || 180000, opts.signal),
-  })
+  }, { allowPrivate: !!p.local })
   if (!res.ok) throw await httpError(res, `${p.label}`)
   return res
 }
@@ -180,7 +181,7 @@ async function test(p, key, opts = {}) {
   let models = []
   if (p.kind !== 'azure' && p.baseUrl) {
     const path = p.id === 'openrouter' ? '/key' : '/models'
-    const res = await fetch(`${p.baseUrl}${path}`, { headers: headers(p, key, { sessionId }), signal: timeoutSignal(20000) })
+    const res = await pg.guardedFetch(`${p.baseUrl}${path}`, { headers: headers(p, key, { sessionId }), signal: timeoutSignal(20000) }, { allowPrivate: !!p.local })
     if (res.ok) {
       let json = {}
       try { json = await res.json() } catch { /* no body */ }

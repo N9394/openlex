@@ -15,6 +15,7 @@
  */
 
 const crypto = require('crypto')
+const pg = require('./guard')
 const { execFile } = require('child_process')
 const anthropic = require('./anthropic')
 const openai = require('./openai')
@@ -49,7 +50,7 @@ async function accessToken(key, opts = {}) {
   if (hit && hit.exp - 60000 > Date.now()) return hit.token
   let token, ttl
   if (sa) {
-    const res = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+    const res = await pg.guardedFetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwtAssertion(sa) }),
