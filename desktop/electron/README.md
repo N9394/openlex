@@ -9,7 +9,8 @@ sign-in. The installers are called **OpenLex**; the app id
 OpenLex (Electron main process)
 ├─ Qdrant                  ← 127.0.0.1:16333   (bundled, official release)
 ├─ llama.cpp proxy/server  ← 127.0.0.1:11434   (bundled, official release; model: yours)
-├─ OpenLex engine          ← 127.0.0.1:18001   (sidecar/, run with Electron's own Node)
+├─ OpenLex engine          ← 127.0.0.1:18001   (sidecar/, run with Electron's own Node;
+│                                               next free port if 18001 is held by another program)
 └─ UI (desktop/client)       loaded from file://
 Optional, only when a build ships them:
 ├─ embeddings service      ← 127.0.0.1:11435   (resources/bin/embeddings)
@@ -20,6 +21,19 @@ Optional, only when a build ships them:
 Without a separate embeddings service the engine embeds on its own
 (`sidecar/src/embeddings.js`: in-process ONNX BGE-M3 when installed, else
 llama.cpp's embedding endpoint).
+
+### Engine startup and window order
+
+The app starts the engine and hub IPC before loading the renderer window, so
+the first Settings/chat call never races boot. If `~/.lexvault/run/sidecar.json`
+holds a live engine it is reused; an unregistered OpenLex engine on port 18001
+is adopted when it accepts the shared hub token, or stopped and replaced when
+stale/incompatible; if a different program holds 18001, the engine starts on
+the next free loopback port and registers its URL there. A real startup failure
+is logged with the log tail and carried into hub errors (instead of the generic
+"engine not running" message). The UI reserves a native title-bar drag strip
+above the app (36px on macOS for the hiddenInset traffic lights, 32px on
+Windows/Linux) and keeps the three top headers aligned at 72px.
 
 Community builds have no licence, download or update server: the user brings
 an API key, a llama-server / Ollama endpoint, or a `.gguf` file. A

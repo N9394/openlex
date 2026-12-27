@@ -4,8 +4,9 @@ Fast, lightweight frontend for the OpenLex desktop app, built with Vite + React 
 
 ## Features
 
+- **Model selector** - one-click friendly model cards, provider scope / All AI services, provider model scraper with search and free-endpoint filter
 - **Dashboard** - Quick access to all features
-- **Research** - RAG-powered legal search with streaming responses
+- **Research** - legal research chat on the shared engine with streamed answers
 - **Analyse** - Upload and analyze legal documents
 - **Create** - AI-assisted document drafting
 - **Vault** - Save clauses and templates
