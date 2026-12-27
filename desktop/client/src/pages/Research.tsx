@@ -670,7 +670,7 @@ export default function Research() {
       {narrowChat && listOpen && <div className="absolute inset-0 z-20 bg-ink/40" onClick={() => setListOpen(false)} aria-hidden="true" />}
       {/* Conversations of this matter, from every window */}
       <aside className={`${sidebarCollapsed ? 'w-0 border-r-0' : 'w-72 border-r'} border-tobacco flex flex-col transition-[width] duration-200 overflow-hidden bg-deep-brown flex-shrink-0 ${narrowChat ? 'absolute inset-y-0 left-0 z-30 shadow-2xl' : ''}`} aria-hidden={sidebarCollapsed} data-testid="conversation-list">
-        <div className="h-[72px] px-4 border-b border-tobacco flex items-center">
+        <div className="app-topbar px-4 flex items-center" data-testid="conversation-list-header">
           <button onClick={() => { startNew(); if (narrowChat) setListOpen(false) }} disabled={!!running} className="w-full btn-secondary flex items-center justify-center gap-2 !py-2">
             <Plus size={18} />
             {t('chat.new', 'New conversation')}
@@ -731,20 +731,20 @@ export default function Research() {
       >
         {dragging && <div className="absolute inset-0 z-10 flex items-center justify-center bg-ink/60 text-parchment text-lg pointer-events-none">{t('chat.dropHere', 'Drop the document: OpenLex reads it on this computer')}</div>}
         {/* Header: the matter, who OpenLex works as, where the AI runs */}
-        <div className="min-h-[64px] py-2 border-b border-tobacco px-4 lg:px-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <div className="app-topbar px-4 lg:px-6 flex items-center justify-between gap-4" data-testid="chat-header">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <button onClick={() => setSidebarCollapsed(!sidebarCollapsed)} className="p-1.5 -m-1.5 text-antique hover:text-cream transition-colors flex-shrink-0" aria-label={t('chat.conversations', 'Conversations')} aria-expanded={!sidebarCollapsed} title={t('chat.conversations', 'Conversations')}>
               <MessageSquare size={20} />
             </button>
             <div className="min-w-0">
-              <h1 className="font-serif text-lg text-parchment flex items-center gap-2 min-w-0">
+              <h1 className="font-serif text-lg leading-6 text-parchment flex items-center gap-2 min-w-0">
                 {matter?.privileged && <span className="inline-flex flex-shrink-0 items-center gap-1 text-xs font-sans text-forest border border-forest/40 rounded px-1.5 py-0.5" title={t('chat.privileged', 'privileged — stays on this computer')}><Lock size={11} /> {narrowChat ? t('chat.privilegedShort', 'privileged') : t('chat.privileged', 'privileged — stays on this computer')}</span>}
                 <span className="truncate" data-testid="chat-matter-title" title={matter ? `${matter.number ? `${matter.number} · ` : ''}${matter.title}${matter.client ? ` — ${matter.client}` : ''}` : title}>{title}</span>
               </h1>
-              <p className="text-antique text-xs truncate">
+              <p className="text-antique text-xs leading-4 truncate">
                 {matter?.number ? `${matter.number} · ` : ''}{current ? `${clip(current.title, 60)}${otherWindows.length ? ` · ${t('chat.alsoIn', 'also asked in {{where}}', { where: otherWindows.join(' and ') })}` : ''}` : (messages.find((m) => m.role === 'user')?.content ? clip(messages.find((m) => m.role === 'user')!.content, 60) : t('chat.newConversation', 'New conversation'))}
               </p>
-              <p className="text-antique text-[11px] truncate" data-testid="chat-matter-path" title={matter?.path || ''}>
+              <p className="text-antique text-[11px] leading-4 truncate" data-testid="chat-matter-path" title={matter?.path || ''}>
                 {matter?.path ? shortenPath(matter.path) : t('matters.noPath', 'No matter path')}
               </p>
             </div>

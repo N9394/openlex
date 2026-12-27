@@ -9,10 +9,9 @@
 //   - isMac hints: Help.tsx, ChatCommands.tsx, Dashboard.tsx and the Word
 //     pane (add-in/taskpane.js) show "⌘K" on Mac, "Ctrl+K" elsewhere, based
 //     on navigator.platform || navigator.userAgent.
-//   - Windows title-bar drag strip: Layout.tsx renders a 32 px
-//     -webkit-app-region:drag strip when window.lexvault.isElectron and
-//     /win/i.test(navigator.platform). macOS uses hiddenInset instead
-//     (Electron main, titleBarStyle) — not testable in a plain browser.
+//   - Native title-bar drag strip: Layout.tsx renders a 36 px strip on macOS
+//     (hiddenInset traffic lights) and 32 px on Windows/Linux (titleBarOverlay,
+//     matching main.js) so native controls never overlap app content.
 //
 // A "primary" tiny target is any visible button/link/control under 24 px
 // in either dimension that is not a dense inline text link. Inline text
