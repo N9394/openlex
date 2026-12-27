@@ -26,6 +26,8 @@ import { healthFromStatus, healthDetail, singleActive, type ModelHealth } from '
 type Two = { en: string; de: string }
 type Lang = 'en' | 'de'
 
+export interface ModelChoice { id: string; label: string; note?: Two | null }
+
 export interface PickerProvider {
   id: string
   label: string
@@ -36,6 +38,7 @@ export interface PickerProvider {
   hasKey: boolean | null
   model: string | null
   models?: string[]
+  modelChoices?: ModelChoice[]
   baseUrl: string | null
   region: string | null
   project: string | null
@@ -93,6 +96,12 @@ const call = (method: string, path: string, body?: unknown) => {
   return e.call(method, path, body)
 }
 const changed = () => window.dispatchEvent(new CustomEvent('openlex:setup-changed'))
+
+/** A model id in words ('anthropic/claude-sonnet-4.5' → 'Claude Sonnet 4.5') for legacy/custom choices. */
+export const prettyModelName = (id: string) => {
+  const s = String(id || '').split('/').pop()?.replace(/@\d+$/, '') || ''
+  return s.replace(/[-_.:]+/g, ' ').replace(/\b(\d+(?:\.\d+)?)b\b/gi, '$1B').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || String(id || '')
+}
 
 // ── the label above the question field ────────────────────────────────────
 
@@ -369,6 +378,7 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
   const [active, setActive] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [notice, setNotice] = useState<PickerProvider | null>(null)
+  const [pendingModel, setPendingModel] = useState<string | null>(null)
   const [error, setError] = useState('')
   const picked = useRef(false)
 
@@ -393,7 +403,23 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
     } catch (err) { setError(friendly(err)) }
   }
 
+  const activateModel = async (p: PickerProvider, modelId: string) => {
+    try {
+      await call('POST', '/api/providers', { active: p.id, provider: p.id, overrides: { model: modelId } })
+      changed()
+      const choice = (p.modelChoices || []).find((c) => c.id === modelId)
+      doneRef.current(t('modelPicker.nowUsingModel', 'Now using {{model}}. This applies from your next question.', { model: choice?.label || prettyModelName(modelId) }))
+    } catch (err) { setError(friendly(err)) }
+  }
+
   const needsSetup = (p: PickerProvider) => (p.needsKey && !p.hasKey) || ((p.id === 'azure' || p.id === 'custom') && !p.baseUrl) || (p.id === 'vertex' && !p.project) || (p.id === 'local-server' && !p.model)
+
+  const selectModel = (p: PickerProvider, modelId: string) => {
+    setError('')
+    if (p.blocked || needsSetup(p)) { setOpen(p.id); return }
+    if (!p.local && !p.noticeSeen) { setPendingModel(modelId); setNotice(p); return }
+    activateModel(p, modelId)
+  }
 
   const choose = (p: PickerProvider) => {
     setError('')
@@ -416,17 +442,58 @@ export function ModelPicker({ onDone, pick }: { onDone: (text: string) => void; 
 
   if (!list) return <p className={error ? 'text-red-400' : 'text-antique'}>{error || t('common.loading', 'Loading…')}</p>
   if (notice) {
-    return <CloudNotice provider={notice.id} onAccept={() => { const p = notice; setNotice(null); activate({ ...p, noticeSeen: true }) }} onCancel={() => setNotice(null)} />
+    return <CloudNotice provider={notice.id} onAccept={() => { const p = notice; const m = pendingModel; setNotice(null); setPendingModel(null); if (m) activateModel(p, m); else activate({ ...p, noticeSeen: true }) }} onCancel={() => { setNotice(null); setPendingModel(null) }} />
   }
   const inUse = list.find((p) => p.id === active)
+  const baseChoices = inUse?.modelChoices || []
+  const currentModel = inUse?.model || ''
+  const activeChoices: ModelChoice[] = baseChoices.length && currentModel && !baseChoices.some((c) => c.id === currentModel)
+    ? [...baseChoices, { id: currentModel, label: prettyModelName(currentModel) }]
+    : baseChoices
+  const activeChoice = activeChoices.find((c) => c.id === currentModel)
   return (
     <div className="space-y-4">
       {inUse && (
         <div className="flex items-center gap-2 rounded-button border border-forest/40 bg-forest/5 px-3 py-2" data-testid="model-in-use">
           <Check size={16} className="text-forest shrink-0" />
-          <span className="flex-1 min-w-0 text-cream">{t('modelPicker.inUseNow', 'In use: {{name}}', { name: inUse.display ? (inUse.display[lang] || inUse.display.en) : nameOf(inUse) })}</span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-cream">{t('modelPicker.inUseNow', 'In use: {{name}}', { name: inUse.display ? (inUse.display[lang] || inUse.display.en) : nameOf(inUse) })}</span>
+            {activeChoice && <span className="block text-xs text-antique">{activeChoice.label}</span>}
+          </span>
           <span className="text-xs text-antique">{t('modelPicker.changeBelow', 'choose another below')}</span>
         </div>
+      )}
+      {inUse && activeChoices.length > 0 && (
+        <section className="rounded-card border border-accent/30 bg-deep-brown/40 p-3" aria-label={t('modelPicker.chooseModel', 'Choose a model')} data-testid="model-selector">
+          <div className="text-sm font-medium text-parchment">{t('modelPicker.chooseModel', 'Choose a model')}</div>
+          <p className="text-xs text-antique mt-0.5 mb-2">{t('modelPicker.chooseModelHelp', 'One click changes the model. Keys and endpoints stay under the gear if you need them.')}</p>
+          <ul className="space-y-1">
+            {activeChoices.map((c) => {
+              const current = c.id === currentModel
+              return (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    onClick={() => selectModel(inUse, c.id)}
+                    disabled={current}
+                    aria-pressed={current}
+                    data-testid="model-choice"
+                    data-model={c.id}
+                    className={`w-full flex items-start gap-2 rounded-button border px-3 py-2 text-left transition-colors ${current ? 'border-accent bg-accent/10 cursor-default' : 'border-tobacco hover:border-accent/60 hover:bg-leather/40'}`}
+                  >
+                    <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${current ? 'border-accent bg-accent text-obsidian' : 'border-tobacco'}`}>{current && <Check size={11} />}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm text-cream">{c.label}</span>
+                      {c.note && <span className="block text-xs text-antique">{two(c.note, lang)}</span>}
+                    </span>
+                    {current && <span className="text-[11px] text-accent shrink-0">{t('modelPicker.current', 'current')}</span>}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          {error && <p className="text-red-400 text-xs mt-2">{error}</p>}
+        </section>
       )}
       {groups.map((g) => {
         const items = list.filter((p) => p.group === g)
@@ -487,7 +554,7 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
   const lang = useLang()
   const [key, setKey] = useState('')
   const [baseUrl, setBaseUrl] = useState(p.baseUrl || '')
-  const [model, setModel] = useState(p.model || '')
+  const [model, setModel] = useState(p.model || p.modelChoices?.[0]?.id || '')
   const [project, setProject] = useState(p.project || '')
   const [inside, setInside] = useState(false)
   const [business, setBusiness] = useState(p.plan === 'business')
@@ -501,6 +568,8 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
   const showUrl = p.id === 'azure' || p.id === 'custom' || p.id === 'local-server'
   const showModel = p.id !== 'azure'
   const showKey = p.needsKey || p.id === 'custom' || p.id === 'vertex'
+  const choices = p.modelChoices || []
+  const selectedChoice = choices.find((c) => c.id === model)
 
   const overrides = () => {
     const o: Record<string, unknown> = {}
@@ -602,7 +671,21 @@ export function ProviderSetup({ p, onChanged, onUse }: { p: PickerProvider; onCh
           <input id="vertex-project" value={project} onChange={(e) => setProject(e.target.value)} className="input w-full" />
         </div>
       )}
-      {showModel && (
+      {showModel && choices.length > 0 && (
+        <div>
+          <label className="block text-xs text-cream" htmlFor={`model-${p.id}`}>{t('modelPicker.model', 'Model')}</label>
+          <select id={`model-${p.id}`} value={model} onChange={(e) => setModel(e.target.value)} className="input w-full">
+            {!choices.some((c) => c.id === model) && model && <option value={model}>{prettyModelName(model)}</option>}
+            {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+          {selectedChoice?.note && <p className="text-[11px] text-antique mt-0.5">{two(selectedChoice.note, lang)}</p>}
+          <details className="mt-1 text-xs text-antique">
+            <summary className="cursor-pointer hover:text-cream">{t('modelPicker.otherModel', 'Other model (advanced)')}</summary>
+            <input aria-label={t('modelPicker.otherModel', 'Other model (advanced)')} value={model} onChange={(e) => setModel(e.target.value)} className="input w-full text-xs font-mono mt-1" />
+          </details>
+        </div>
+      )}
+      {showModel && choices.length === 0 && (
         <div>
           <label className="block text-xs text-cream" htmlFor={`model-${p.id}`}>{t('modelPicker.model', 'Model')}</label>
           <input id={`model-${p.id}`} list={`models-${p.id}`} value={model} onChange={(e) => setModel(e.target.value)} className="input w-full text-xs font-mono" />

@@ -99,6 +99,23 @@ test('EU presets: OpenAI-compatible base URLs from the providers\' docs, EU regi
   assert.strictEqual(PROVIDERS['local-server'].local, true)
 })
 
+test('model choices: friendly names for the presets, localised notes, default present', () => {
+  for (const id of ['bedrock', 'mistral', 'openrouter', 'anthropic', 'openai']) {
+    const p = PROVIDERS[id]
+    assert.ok(Array.isArray(p.modelChoices) && p.modelChoices.length > 0, `${id} has modelChoices`)
+    assert.ok(p.modelChoices.some((c) => c.id === p.defaultModel), `${id} default is one of the choices`)
+    for (const c of p.modelChoices) {
+      assert.ok(c.id && c.label && !/[/]/.test(c.label), `${id} choice label is friendly: ${c.label}`)
+      assert.ok(c.note && c.note.en && c.note.de, `${id} choice note is localised`)
+    }
+  }
+  const or = PROVIDERS.openrouter
+  assert.deepStrictEqual(or.modelChoices.map((c) => c.id), [
+    'anthropic/claude-sonnet-4.5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-opus-5.5', 'mistralai/mistral-medium-3-5',
+  ])
+  assert.ok(or.modelChoices.every((c) => c.label !== c.id), 'OpenRouter choices show names, not slugs')
+})
+
 test('OpenRouter strict preset: ZDR, no data collection, EU hosts only, no fallbacks, never first-party', () => {
   const p = settings.resolve('openrouter')
   assert.strictEqual(p.plan, 'standard')
@@ -478,6 +495,7 @@ test('engine: detection with fake programs, a pull with progress, the picker dat
     const or = pv.providers.find((x) => x.id === 'openrouter')
     assert.deepStrictEqual([or.group, or.plan, or.euProviders, or.noticeSeen, or.usParent], ['gateway', 'standard', true, false, true])
     assert.ok(or.about.de && or.company.en)
+    assert.ok(Array.isArray(or.modelChoices) && or.modelChoices.some((c) => c.id === 'anthropic/claude-sonnet-4.5' && c.label === 'Claude Sonnet 4.5'), 'GET /api/providers returns one-click model choices')
 
     const n = await call(eng.port, 'GET', '/api/providers/notice?provider=bedrock', null, { Authorization: 'Bearer ' + fs.readFileSync(path.join(dataDir, 'run', 'hub.token'), 'utf8').trim() })
     assert.strictEqual(n.seen, false)

@@ -1154,6 +1154,13 @@ async function handle(req, res) {
         list.push({
           id, label: d.label, labels: { en: d.label, de: d.labelDe || d.label }, kind: d.kind, local: !!d.local, needsKey: d.needsKey,
           baseUrl: d.baseUrl || null, model: d.model || d.defaultModel || null, models: d.models || [],
+          // One-click model choices for the picker: friendly names, no ids
+          // or endpoints to type. Catalog presets first, then the catalogue's
+          // model list or the default model.
+          modelChoices: Array.isArray(d.modelChoices) && d.modelChoices.length
+            ? d.modelChoices
+            : (Array.isArray(d.models) && d.models.length ? d.models : (d.defaultModel ? [d.defaultModel] : []))
+              .map((id) => ({ id, label: describeProvider.prettyModel(id) })),
           region: d.region || null, project: d.project || null,
           ctx: d.ctx || null, hasKey: d.needsKey ? await secrets.hasKey(id) : null,
           // The picker (desktop app, Word pane): section, one plain line, who gets the data.
