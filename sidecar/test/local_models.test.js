@@ -115,8 +115,9 @@ test('recommend: RAM-only picks the largest model inside the 80%-of-RAM fit rule
   // the params tie-break picks GPT-OSS 20B over Qwen3 14B at the size cap.
   assert.equal(lm.recommend(24).name, 'gpt-oss:20b')
   // Tiny/degenerate RAM still yields a pick (smallest fallback).
-  assert.equal(lm.recommend(1).name, 'qwen3:4b')
-  assert.equal(lm.recommend(NaN).name, 'qwen3:4b')
+  // With the Qwen3.5 4B default, the smallest downloadable model is now Qwen3.5 4B.
+  assert.equal(lm.recommend(1).name, 'qwen3.5:4b')
+  assert.equal(lm.recommend(NaN).name, 'qwen3.5:4b')
 })
 
 test('recommend: 12 GB VRAM / 24 GB RAM (owner box) picks a fully-fitting 14B, never 32B', () => {

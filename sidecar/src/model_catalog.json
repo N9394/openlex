@@ -1,6 +1,6 @@
 {
   "catalogVersion": 1,
-  "updatedAt": "2026-12-14",
+  "updatedAt": "2026-12-25",
   "note": "Local model catalog for ranking only. Sizes are approximate Q4_K_M download sizes; licences/tool-calling are public product facts, NOT benchmark or quality claims. Models already installed on the machine are measured on disk (GGUF stat / Ollama tags) and override these numbers. Replace this file with a newer catalogVersion to update; the loader falls back to a built-in mini-catalog (and says so) if the file is unreadable. Restart the engine after replacing this file (the catalog is loaded at startup).",
   "models": [
     {
@@ -159,6 +159,25 @@
       "match": [
         "qwen3:4b",
         "qwen3-4b"
+      ]
+    },
+    {
+      "id": "qwen3.5-4b",
+      "title": "Qwen3.5 4B",
+      "paramsB": 4,
+      "sizeGb": 2.5,
+      "licence": "Apache-2.0",
+      "context": 131072,
+      "toolCalling": "native",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "ollama": "qwen3.5:4b",
+      "gguf": "Qwen/Qwen3.5-4B-GGUF:Q4_K_M",
+      "match": [
+        "qwen3.5:4b",
+        "qwen3.5-4b"
       ]
     },
     {
