@@ -14,7 +14,7 @@ The checksum alone is **not** tamper-proof: it is published in the same release 
 
 ## What a release contains
 
-For version `X.Y.Z` (replace it in the commands below, e.g. `0.3.0`):
+For version `X.Y.Z` (replace it in the commands below, e.g. `0.3.4`):
 
 | File | What it is |
 |---|---|

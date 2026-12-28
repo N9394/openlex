@@ -25,6 +25,10 @@ process.env.LEXVAULT_DATA_DIR = DATA
 process.env.OPENLEX_PACE_SCALE = '0'
 const GITROOT = path.join(DATA, 'remote')
 const hasGit = (() => { try { execFileSync('git', ['--version']); return true } catch { return false } })()
+// Relative dates keep the 60-day freshness check independent of the day the tests run.
+const dayAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10)
+const FRESH_DAY = dayAgo(2)
+const STALE_DAY = dayAgo(90)
 
 const seen = []
 const KEY = 'leg_testkey_1234567890'
@@ -32,8 +36,8 @@ const fake = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x')
   seen.push({ path: req.url, headers: req.headers })
   const json = (o, s = 200) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)) }
-  if (u.pathname === '/gh/orgs/legalize-dev/repos') return json([{ name: 'legalize-at', pushed_at: '2026-10-29T17:01:45Z', size: 394167 }, { name: 'legalize-ch', pushed_at: '2026-06-23T18:32:04Z', size: 185263 }, { name: 'legalize-pipeline', pushed_at: '2026-10-23T13:42:03Z', size: 1 }])
-  if (u.pathname.startsWith('/gh/repos/legalize-dev/legalize-')) return json({ size: 1000, pushed_at: '2026-10-29T17:01:45Z' })
+  if (u.pathname === '/gh/orgs/legalize-dev/repos') return json([{ name: 'legalize-at', pushed_at: `${FRESH_DAY}T17:01:45Z`, size: 394167 }, { name: 'legalize-ch', pushed_at: `${STALE_DAY}T18:32:04Z`, size: 185263 }, { name: 'legalize-pipeline', pushed_at: '2026-10-23T13:42:03Z', size: 1 }])
+  if (u.pathname.startsWith('/gh/repos/legalize-dev/legalize-')) return json({ size: 1000, pushed_at: `${FRESH_DAY}T17:01:45Z` })
   if (u.pathname.startsWith('/api/')) {
     if (req.headers.authorization !== `Bearer ${KEY}`) return json({ error: 'invalid_api_key' }, 401)
     if (u.pathname === '/api/v1/at/laws') return json({ country: 'at', total: 1, page: 1, per_page: 5, results: [{ id: 'AT-10001622', title: 'Allgemeines bürgerliches Gesetzbuch', short_title: 'ABGB', country: 'at', law_type: 'bundesgesetz', status: 'in_force', text_state: 'current', last_updated: '2026-10-01', title_snippet: '<b>ABGB</b>' }] })
@@ -120,13 +124,13 @@ test('hosted API with the lawyer\'s key: search, a section, the text on a past d
 test('freshness from GitHub: "last updated", and a stale country (> 60 days) is flagged', async () => {
   const lz = require('../src/connectors/legalize')
   const fresh = await lz.freshen({ force: true })
-  assert.deepStrictEqual(fresh.AT, { updated: '2026-10-29', sizeKb: 394167 })
+  assert.deepStrictEqual(fresh.AT, { updated: FRESH_DAY, sizeKb: 394167 })
   const parts = await lz.local.parts()
   assert.strictEqual(parts.find((p) => p.part === 'CH').stale, true)
   assert.strictEqual(parts.find((p) => p.part === 'AT').stale, false)
   await ls.setKey('legalize', KEY)
   const r = await ls.search({ query: 'ZGB', sources: ['legalize'], jurisdiction: 'CH' })
-  assert.match(r.notes[0].note, /Switzerland laws in Legalize were last updated 2026-06-23, more than 60 days ago/)
+  assert.strictEqual(r.notes[0].note, `the Switzerland laws in Legalize were last updated ${STALE_DAY}, more than 60 days ago: they may be out of date`)
 })
 
 test('a local copy (offline): size first, download only after yes, progress, search, a past date, git pull, remove', { skip: !hasGit && 'git is not installed' }, async () => {

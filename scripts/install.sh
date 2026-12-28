@@ -4,7 +4,7 @@
 #   curl -fsSL https://openlex.pinemarshlands.com/install | bash                 # CLI + engine
 #   curl -fsSL https://openlex.pinemarshlands.com/install | bash -s -- --app     # desktop app
 #   curl -fsSL https://openlex.pinemarshlands.com/install | bash -s -- --all     # both
-#   ... | bash -s -- --version 0.3.0     (a given version instead of the latest)
+#   ... | bash -s -- --version 0.3.4     (a given version instead of the latest)
 #
 # CLI + engine: installed into ~/.openlex (no root, no system changes),
 # `openlex` linked into ~/.local/bin. Needs Node.js >= 20.
@@ -37,7 +37,7 @@ case "${OPENLEX_ALLOW_UNVERIFIED:-}" in 1|true|yes) ALLOW_UNVERIFIED=1 ;; esac
 # Pinned fallback version used when the GitHub "latest release" API is
 # unavailable (e.g. HTTP 403 rate limit, offline). A known-good published
 # release, so an install never silently fails on a transient API error.
-PINNED_VERSION="${OPENLEX_PINNED_VERSION:-${OPENLEX_KNOWN_VERSION:-${OPENLEX_FALLBACK_VERSION:-0.3.0}}}"
+PINNED_VERSION="${OPENLEX_PINNED_VERSION:-${OPENLEX_KNOWN_VERSION:-${OPENLEX_FALLBACK_VERSION:-0.3.4}}}"
 KNOWN_VERSION="$PINNED_VERSION"
 FALLBACK_VERSION="$PINNED_VERSION"
 

@@ -3,7 +3,7 @@
 #   irm https://openlex.pinemarshlands.com/install.ps1 | iex                            # CLI + engine
 #   $env:OPENLEX_APP = 1; irm https://openlex.pinemarshlands.com/install.ps1 | iex     # desktop app
 #   $env:OPENLEX_ALL = 1; irm https://openlex.pinemarshlands.com/install.ps1 | iex     # both
-#   $env:OPENLEX_VERSION = '0.3.0'; ...                                                 # a given version
+#   $env:OPENLEX_VERSION = '0.3.4'; ...                                                 # a given version
 # or, with switches:
 #   & ([scriptblock]::Create((irm https://openlex.pinemarshlands.com/install.ps1))) -App   # or -All
 #
@@ -54,7 +54,7 @@ param([switch]$App, [switch]$All)
   # Pinned fallback version used when the GitHub 'latest release' API is
   # unavailable (e.g. HTTP 403 rate limit, offline). A known-good published
   # release, so an install never silently fails on a transient API error.
-  $PinnedVersion = if ($env:OPENLEX_PINNED_VERSION -or $env:OPENLEX_KNOWN_VERSION -or $env:OPENLEX_FALLBACK_VERSION) { ($env:OPENLEX_PINNED_VERSION, $env:OPENLEX_KNOWN_VERSION, $env:OPENLEX_FALLBACK_VERSION | Where-Object { $_ } | Select-Object -First 1) } else { '0.3.0' }
+  $PinnedVersion = if ($env:OPENLEX_PINNED_VERSION -or $env:OPENLEX_KNOWN_VERSION -or $env:OPENLEX_FALLBACK_VERSION) { ($env:OPENLEX_PINNED_VERSION, $env:OPENLEX_KNOWN_VERSION, $env:OPENLEX_FALLBACK_VERSION | Where-Object { $_ } | Select-Object -First 1) } else { '0.3.4' }
   $Prefix = if ($env:OPENLEX_HOME) { $env:OPENLEX_HOME } else { Join-Path $HOME '.openlex' }
   $BinDir = if ($env:OPENLEX_BIN_DIR) { $env:OPENLEX_BIN_DIR } else { Join-Path $Prefix 'bin' }
   $OnWindows = ($PSVersionTable.PSEdition -ne 'Core') -or $IsWindows
