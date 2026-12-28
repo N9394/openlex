@@ -11,7 +11,7 @@ $src = Get-Content $Script -Raw
 # Must define a pinned fallback version.
 if ($src -notmatch '\$PinnedVersion\s*=') { throw 'FAIL: install.ps1 missing $PinnedVersion' }
 # Default pinned version must be the known-good published release.
-if ($src -notmatch "'0\.3\.0'") { throw 'FAIL: default pinned version not 0.3.0' }
+if ($src -notmatch "'0\.3\.4'") { throw 'FAIL: default pinned version not 0.3.4' }
 # Must detect 403 and fall back.
 if ($src -notmatch '403') { throw 'FAIL: install.ps1 missing 403 handling' }
 if ($src -notmatch 'rate limited') { throw 'FAIL: install.ps1 missing rate-limit warning' }
@@ -19,4 +19,4 @@ if ($src -notmatch 'falling back to pinned version') { throw 'FAIL: install.ps1 
 # Must actually apply the fallback.
 if ($src -notmatch '\$Version\s*=\s*\$PinnedVersion') { throw 'FAIL: install.ps1 does not assign $PinnedVersion on fallback' }
 
-Write-Host 'OK: install.ps1 has 403 fallback to pinned 0.3.0'
+Write-Host 'OK: install.ps1 has 403 fallback to pinned 0.3.4'

@@ -30,7 +30,7 @@ body:
     id: version
     attributes:
       label: OpenLex version and OS
-      description: e.g. "0.3.0, macOS 15 arm64" — plus whether the model was local or a cloud provider (never the key itself).
+      description: e.g. "0.3.4, macOS 15 arm64" — plus whether the model was local or a cloud provider (never the key itself).
     validations:
       required: true
   - type: textarea
