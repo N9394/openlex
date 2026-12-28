@@ -19,6 +19,8 @@ const path = require('path')
 const http = require('http')
 
 const NET = process.env.OPENLEX_TEST_NETWORK === '1'
+// Relative publication date keeps the 60-day staleness check independent of the day the tests run.
+const COMMUNITY_DATE = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10)
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-plro-'))
 process.env.LEXVAULT_DATA_DIR = DATA
 process.env.OPENLEX_PACE_SCALE = '0'
@@ -83,7 +85,7 @@ const fake = http.createServer((req, res) => {
     }
     // GitHub (the Romanian community data)
     const origin = `http://127.0.0.1:${fake.address().port}`
-    if (p === '/gh/releases') return json([{ tag_name: 'documents/2026-10-29', published_at: '2026-10-29T10:05:15Z', assets: [{ name: 'articles.parquet', size: 917576015, browser_download_url: `${origin}/dl/articles.parquet` }, { name: 'documents.parquet', size: fixture('documents.parquet').length, browser_download_url: `${origin}/dl/documents.parquet` }] }])
+    if (p === '/gh/releases') return json([{ tag_name: `documents/${COMMUNITY_DATE}`, published_at: `${COMMUNITY_DATE}T10:05:15Z`, assets: [{ name: 'articles.parquet', size: 917576015, browser_download_url: `${origin}/dl/articles.parquet` }, { name: 'documents.parquet', size: fixture('documents.parquet').length, browser_download_url: `${origin}/dl/documents.parquet` }] }])
     if (p === '/dl/documents.parquet') return send('application/octet-stream', fixture('documents.parquet'))
     res.writeHead(404); res.end()
   })
@@ -223,7 +225,7 @@ test('Romanian community data: opt-in, size first, download only after yes, then
   assert.ok(!r.searched.includes('rodata'), 'nothing to search before the download')
   const plan = await ls.downloadPlan('rodata', 'documents')
   assert.strictEqual(plan.bytes, fixture('documents.parquet').length)
-  assert.match(plan.label, /community data of 2026-10-29 \(no licence file\)/)
+  assert.match(plan.label, new RegExp(`community data of ${COMMUNITY_DATE} \\(no licence file\\)`))
   assert.match(plan.licence, /No licence file/)
   assert.ok(!seen.some((s) => s.path.startsWith('/dl/')), 'the plan downloads nothing')
   await assert.rejects(ls.download('rodata', 'documents'), (err) => err.code === 'confirm')
@@ -233,15 +235,15 @@ test('Romanian community data: opt-in, size first, download only after yes, then
   assert.deepStrictEqual([job.done, job.total], [3, 3], 'progress counts the acts indexed')
   st = (await ls.status()).find((s) => s.id === 'rodata')
   assert.strictEqual(st.state, 'ready')
-  assert.match(st.status, /community source\), your copy of 2026-10-29$/)
-  assert.deepStrictEqual(st.local.items.map((x) => [x.part, x.updated, x.stale]), [['documents', '2026-10-29', st.local.items[0].stale]])
+  assert.match(st.status, new RegExp('community source\\), your copy of ' + COMMUNITY_DATE + '$'))
+  assert.deepStrictEqual(st.local.items.map((x) => [x.part, x.updated, x.stale]), [['documents', COMMUNITY_DATE, false]])
   // Searched locally: works even when the data rule keeps OpenLex offline.
   setPolicy(null)
   const before = seen.length
   r = await ls.search({ query: 'codul muncii raporturilor', sources: ['rodata'] })
   assert.strictEqual(seen.length, before, 'nothing left this computer')
   assert.deepStrictEqual([r.results[0].ref, r.results[0].citation, r.results[0].url], ['41627', 'Legea 53/2003 (community data, legislatie.just.ro 41627)', 'https://legislatie.just.ro/Public/DetaliiDocument/41627'])
-  assert.match(r.notes[0].note, /local copy of the community data of 2026-10-29 \(no licence file\)/)
+  assert.match(r.notes[0].note, new RegExp(`local copy of the community data of ${COMMUNITY_DATE} \\(no licence file\\)`))
   const doc = await ls.get({ source: 'rodata', ref: '41627', article: '2' })
   assert.match(doc.text, /^Articolul 2\nDispozițiile cuprinse în prezentul cod/)
   assert.ok(!/Articolul 3/.test(doc.text))
