@@ -37,6 +37,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -199,7 +200,7 @@ function kindOf(name) {
 }
 
 const jobFile = (id) => path.join(DIR, `${id}.json`)
-
+ 
 /**
  * Write a job so a crash cannot leave a half-written file: the JSON goes to
  * a temp file in the same directory, is flushed to disk, and only then
@@ -207,7 +208,7 @@ const jobFile = (id) => path.join(DIR, `${id}.json`)
  * version or the new one, never a truncated one.
  */
 function save(job) {
-  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 })
+  pf.mkdirSync(DIR)
   job.updatedAt = new Date().toISOString()
   const target = jobFile(job.id)
   const tmp = `${target}.${process.pid}.tmp`

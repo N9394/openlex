@@ -108,6 +108,10 @@ const REPLY = {
   })
   await step('draft.create from attachment', async () => { await require(R('draft')).create({ attachments: [attId], instruction: '' }) })
   await step('lists.create', () => require(R('lists')).create({ title: 'probe list', items: [{ text: 'CANARY item' }] }))
+  await step('monitors.create', () => require(R('monitors')).create({ title: 'CANARY monitor', source: { type: 'page', url: 'http://127.0.0.1:1/canary' } }))
+  await step('monitors.markRead(all)', () => require(R('monitors')).markRead('all'))
+  await step('chain.append', () => require(R('chain')).append(path.join(DATA, 'chain', 'probe.jsonl'), { msg: 'CANARY chain entry' }))
+  await step('grid.create', () => require(R('grid')).create({ title: 'CANARY grid', columns: [] }))
   await step('investigate.finish empty job', async () => { await require(R('investigate')).finish({ id: 'batch_probe', files: [], options: { question: 'probe?' }, matterId: null }) })
   await step('diligence.finish empty job', async () => { await require(R('diligence')).finish({ id: 'batch_probe', files: [], options: {}, matterId: null }) })
   await step('fts open+replace+append', () => {

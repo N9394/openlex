@@ -15,6 +15,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR, QDRANT_BASE } = require('./config')
@@ -116,7 +117,7 @@ function readState() {
 function writeState(s) {
   if (s.unreadable) throw new Error(`library.json cannot be read; fix it first (${s.unreadable.message})`)
   const { unreadable, ...body } = s
-  fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true })
+  pf.mkdirSync(path.dirname(STATE_PATH))
   const tmp = `${STATE_PATH}.${process.pid}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(body, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, STATE_PATH)

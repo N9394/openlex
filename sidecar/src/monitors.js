@@ -26,6 +26,7 @@
 
 const fs = require('fs')
 const { withLock } = require('./store_lock')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -49,8 +50,8 @@ function load() {
 function store(db) {
   if (db.unreadable) throw new Error(`monitors.json cannot be read; fix it first (${db.unreadable.message})`)
   const { unreadable, ...body } = db
-  fs.mkdirSync(path.dirname(STORE), { recursive: true })
-  fs.writeFileSync(STORE + '.tmp', JSON.stringify(body, null, 1))
+  pf.mkdirSync(path.dirname(STORE))
+  pf.writeFileSync(STORE + '.tmp', JSON.stringify(body, null, 1))
   fs.renameSync(STORE + '.tmp', STORE)
 }
 const publicView = ({ seen, pageHash, pageText, ...m }) => ({ ...m, seenCount: (seen || []).length })
@@ -223,8 +224,8 @@ async function summarize(items) {
 function appendAlerts(alerts) {
   if (!alerts.length) return
   withLock(ALERTS, () => {
-    fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
-    fs.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
+    pf.mkdirSync(path.dirname(ALERTS))
+    pf.appendFileSync(ALERTS, alerts.map((a) => JSON.stringify(a)).join('\n') + '\n')
   })
 }
 
@@ -296,8 +297,8 @@ function markRead(ids) {
   return withLock(ALERTS, () => {
     const want = new Set(ids === 'all' ? readAlerts().map((a) => a.id) : ids || [])
     const all = readAlerts().map((a) => (want.has(a.id) ? { ...a, read: true } : a))
-    fs.mkdirSync(path.dirname(ALERTS), { recursive: true })
-    fs.writeFileSync(ALERTS, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
+    pf.mkdirSync(path.dirname(ALERTS))
+    pf.writeFileSync(ALERTS, all.map((a) => JSON.stringify(a)).join('\n') + (all.length ? '\n' : ''))
     return all.filter((a) => !a.read).length
   })
 }

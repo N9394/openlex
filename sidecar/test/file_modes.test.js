@@ -31,7 +31,7 @@ const skipPosix = process.platform === 'win32' ? 'POSIX file modes only (Windows
 // sqlite file and the arm fails on "no file exercised", not on a mode violation.
 const noSqlite = (() => { try { require.resolve('better-sqlite3'); return false } catch { return 'better-sqlite3 not installed' } })()
 
-const STORE_DIRS = ['attachments', 'sessions', 'memory', 'drafts', 'batches', 'investigations', 'diligence', 'analyses', 'lists', 'plans']
+const STORE_DIRS = ['attachments', 'sessions', 'memory', 'drafts', 'batches', 'investigations', 'diligence', 'analyses', 'lists', 'plans', 'chain', 'grids']
 // file-name patterns per sensitive class; every class must be exercised (>=1 file)
 const FILE_CLASSES = [
   ['providers.json', /^providers\.json$/],
@@ -47,6 +47,10 @@ const FILE_CLASSES = [
   ['analyses/*.json', /^analyses\/[^/]+\.json$/],
   ['lists/*.json', /^lists\/[^/]+\.json$/],
   ['plans/*.json', /^plans\/[^/]+\.json$/],
+  ['monitors.json', /^monitors\.json$/],
+  ['monitor-alerts.jsonl', /^monitor-alerts\.jsonl$/],
+  ['chain/*.jsonl', /^chain\/[^/]+\.jsonl$/],
+  ['grids/*.json', /^grids\/[^/]+\.json$/],
 ]
 
 function statTree(dir, base, out) {

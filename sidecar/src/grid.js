@@ -27,6 +27,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -41,10 +42,10 @@ const MAX_COLUMNS = 40
 const file = (id) => path.join(GRID_DIR, `${String(id).replace(/[^\w-]/g, '')}.json`)
 
 function save(grid) {
-  fs.mkdirSync(GRID_DIR, { recursive: true })
+  pf.mkdirSync(GRID_DIR)
   grid.updatedAt = new Date().toISOString()
   const tmp = file(grid.id) + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(grid, null, 1))
+  pf.writeFileSync(tmp, JSON.stringify(grid, null, 1))
   fs.renameSync(tmp, file(grid.id))
   return grid
 }

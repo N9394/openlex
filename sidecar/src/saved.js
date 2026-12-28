@@ -24,6 +24,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -58,7 +59,7 @@ function readAll(matterId) {
   return Array.isArray(d.items) ? d.items : []
 }
 function writeAll(matterId, items) {
-  fs.mkdirSync(DIR, { recursive: true })
+  pf.mkdirSync(DIR)
   const f = fileOf(matterId)
   const tmp = `${f}.${process.pid}.tmp`
   fs.writeFileSync(tmp, JSON.stringify({ items }, null, 1), { mode: 0o600 })

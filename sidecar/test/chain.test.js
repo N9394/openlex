@@ -25,13 +25,13 @@ test('append creates new chain dir/file with owner-only modes', () => {
   }
 })
 
-test('append preserves existing file permissions (no chmod on existing file)', () => {
+test('append tightens an existing permissive file to owner-only', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-chain-'))
   try {
     const auditDir = path.join(dir, 'audit')
     fs.mkdirSync(auditDir, { recursive: true, mode: 0o755 })
     const file = path.join(auditDir, 'llm-calls.jsonl')
-    // Pre-create with permissive mode to simulate existing operator-managed file.
+    // Pre-create with permissive mode to simulate an older file left 0644.
     fs.writeFileSync(file, '', { mode: 0o644 })
     fs.chmodSync(file, 0o644)
     const before = fs.statSync(file).mode & 0o777
@@ -39,7 +39,7 @@ test('append preserves existing file permissions (no chmod on existing file)', (
     const after = fs.statSync(file).mode & 0o777
     if (process.platform !== 'win32') {
       assert.strictEqual(before, 0o644)
-      assert.strictEqual(after, 0o644, 'existing file mode must not be changed by append')
+      assert.strictEqual(after, 0o600, 'existing permissive file must be tightened by append')
     }
     // Content is still valid chained JSONL.
     const lines = fs.readFileSync(file, 'utf8').trim().split('\n')

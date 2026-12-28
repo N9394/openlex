@@ -18,6 +18,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -73,12 +74,12 @@ async function add({ name, buffer, file: f, matterId = null, sessionId = null, o
   else throw new Error('nothing to attach: send the file (name + data) or a document of the matter (file)')
   const r = await require('./read').readDocument(src, { ocr })
   if (!r.text.trim()) { const e = new Error(`${label}: no text found${r.kind === 'pdf' ? ' (a scan where text recognition found nothing?)' : ''}`); e.code = 'EMPTY'; throw e }
-  fs.mkdirSync(DIR, { recursive: true, mode: 0o700 })
+  pf.mkdirSync(DIR)
   prune()
   const id = `att_${crypto.randomBytes(8).toString('hex')}`
   const meta = { id, name: r.name, kind: r.kind, bytes: r.bytes, chars: r.chars, pages: r.pages, ocrPages: r.ocrPages, tokens: r.tokens, ...(r.attachments ? { attachments: r.attachments } : {}), matterId: matterId || null, sessionId: sessionId || null, at: new Date().toISOString() }
-  fs.writeFileSync(file(id, 'txt'), r.text, { encoding: 'utf8', mode: 0o600 })
-  fs.writeFileSync(file(id, 'json'), JSON.stringify(meta, null, 2), { mode: 0o600 })
+  pf.writeFileSync(file(id, 'txt'), r.text, { encoding: 'utf8' })
+  pf.writeFileSync(file(id, 'json'), JSON.stringify(meta, null, 2))
   return describe(meta, r.text)
 }
 

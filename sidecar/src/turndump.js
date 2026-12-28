@@ -16,6 +16,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const os = require('os')
 
@@ -122,7 +123,7 @@ function logTurn(o = {}) {
       stop: safeStr(o.stop || 'done'),
       err: boundedErr(o),
     }) + '\n'
-    fs.appendFileSync(FILE, line, { mode: 0o600 })
+    pf.appendFileSync(FILE, line)
   } catch { /* logging must never break the agent */ }
 }
 
@@ -149,7 +150,7 @@ function logTool(toolName, toolArgs) {
       tool: safeStr(toolName || ''),
       args: detail,
     }) + '\n'
-    fs.appendFileSync(FILE, line, { mode: 0o600 })
+    pf.appendFileSync(FILE, line)
   } catch { /* never break the agent */ }
 }
 

@@ -14,6 +14,7 @@
  */
 
 const fs = require('fs')
+const pf = require('./private_fs')
 const path = require('path')
 const crypto = require('crypto')
 const { DATA_DIR } = require('./config')
@@ -66,7 +67,7 @@ function load() {
 function save() {
   if (cache.unreadable) throw new Error(`clauses.json cannot be read; fix it first (${cache.unreadable.message})`)
   const { unreadable, ...body } = cache
-  fs.mkdirSync(path.dirname(STORE), { recursive: true })
+  pf.mkdirSync(path.dirname(STORE))
   const tmp = `${STORE}.${process.pid}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(body), { mode: 0o600 })
   fs.renameSync(tmp, STORE)
