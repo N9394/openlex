@@ -104,6 +104,22 @@ test("xlsx reject: truncation, prepend, and oversize trailing junk throw", async
   );
 });
 
+test("xlsx bound: a crafted cell ref cannot allocate past Excel's 16,384 columns", () => {
+  const { zip } = require("../src/docx_write");
+  const { spawnSync } = require("node:child_process");
+  const crafted = zip([
+    { name: "xl/workbook.xml", data: '<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>' },
+    { name: "xl/_rels/workbook.xml.rels", data: '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>' },
+    { name: "xl/worksheets/sheet1.xml", data: '<worksheet><sheetData><row r="1"><c r="ZZZZZZZZ1"><v>1</v></c></row></sheetData></worksheet>' },
+  ]);
+  // A child with a small heap: on the unbounded code this aborts with a V8 OOM
+  // (exit 134) in under two seconds; the bound makes it a one-row read.
+  const script = `const read = require(${JSON.stringify(require.resolve("../src/read"))});(async()=>{const t = await read.xlsxText(require("fs").readFileSync(0));process.stdout.write(String(t.split("\\n")[1].length));})().catch((e)=>{console.error(e);process.exit(1);});`;
+  const r = spawnSync(process.execPath, ["--max-old-space-size=64", "-e", script], { input: crafted, timeout: 20000 });
+  assert.equal(r.status, 0, `child failed: status=${r.status} signal=${r.signal} ${String(r.stderr).slice(0, 300)}`);
+  assert.ok(Number(r.stdout) <= 16384, `row grew to ${r.stdout} columns`);
+});
+
 const EML = Buffer.from(
   [
     "From: a@example.test",
