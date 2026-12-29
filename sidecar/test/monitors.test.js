@@ -70,6 +70,14 @@ test('data policy: local-only blocks the check before anything is fetched', asyn
   mon.remove(m.id)
 })
 
+test('direct RIS/monitor fetches are blocked when policy denies web (defense-in-depth)', async () => {
+  policy.setRule(null, { mode: 'local-only' })
+  const ris = require('../src/web/ris')
+  await assert.rejects(ris.risFetch('https://data.bka.gv.at/ris/api/v2.6/Bundesrecht'), /BLOCKED by data policy/)
+  await assert.rejects(mon.fetchers.rss({ url: 'https://example.com/feed.xml' }), /BLOCKED by data policy/)
+  policy.setRule(null, { mode: 'allow-list', providers: ['web'] })
+})
+
 test('eurlex: older items ignored, seen items never alerted twice, topics filter', async () => {
   policy.setRule(null, { mode: 'allow-list', providers: ['web'] })
   const items = [
