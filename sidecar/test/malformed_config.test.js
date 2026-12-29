@@ -163,6 +163,14 @@ test('both corrupt: gated locks + all writes refused, both hashes unchanged', ()
   assert.strictEqual(r.post.errors.length, 2, 'both errors still surfaced')
 })
 
+test('an oversized config is refused and reported, not read', () => {
+  const r = drive('huge')
+  assert.ok(r.oversized.errors.some((e) => /too large/.test(e)), 'the size refusal is surfaced')
+  assert.strictEqual(r.layersData.user, null, 'nothing is kept from a file that was never read')
+  assert.match(r.layersData.userError, /too large/)
+  assert.strictEqual(r.providersLoad.unreadable, true, 'the provider reader reports the unreadable file')
+})
+
 test('providers corrupt: update refuses and surfaces, bytes unchanged', () => {
   const r = drive('providers')
   assert.strictEqual(r.preLoad.active, 'openai', 'control seed loads')

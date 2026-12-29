@@ -43,6 +43,7 @@
 const fs = require('fs')
 const path = require('path')
 const { DATA_DIR } = require('./config')
+const { readConfigText } = require('./config_read')
 
 const USER_PATH = path.join(DATA_DIR, 'openlex.json')
 const SECTIONS = ['routes', 'hooks', 'agents', 'features', 'sources', 'models', 'prompts', 'permissions', 'spending', 'judge', 'panel', 'prices', 'redaction', 'decide']
@@ -85,7 +86,7 @@ function readLayer(file) {
   if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit
   let entry
   try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const data = JSON.parse(readConfigText(file))
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('must be a JSON object')
     entry = { mtime: st.mtimeMs, size: st.size, data, error: null }
   } catch (err) {
