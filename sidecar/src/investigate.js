@@ -211,7 +211,7 @@ function docResult(id) {
 
 // ── pass 2: across the documents ─────────────────────────────────────────
 function comparePrompt(question, docs, langName) {
-  const blocks = docs.map((d, i) => `DOCUMENT ${i + 1}: ${d.name}\nSUMMARY: ${d.summary || '(nothing relevant)'}\nFINDINGS:\n${d.findings.slice(0, 25).map((f) => `- [${f.id}] ${f.level} ${f.kind}: ${f.title} — ${f.detail} (${f.location.text || 'no place'})`).join('\n') || '- none'}`).join('\n\n').slice(0, 60000)
+  const blocks = docs.map((d, i) => `DOCUMENT ${i + 1}: ${d.name}\nSUMMARY: ${d.summary || '(nothing relevant)'}\nFINDINGS:\n${d.findings.slice(0, 25).map((f) => `- [${f.id}] ${f.level} ${f.kind}: ${f.title} — ${f.detail} (${f.location?.text || 'no place'})`).join('\n') || '- none'}`).join('\n\n').slice(0, 60000)
   return [
     { role: 'system', content: `You compare findings from several legal documents for a lawyer. Use only the findings given; never add facts or law. Write in ${langName}.` },
     { role: 'user', content: `QUESTION: ${question}\n\n${blocks}\n\nAnswer the question across the documents. Refer to findings by their [id] with the document number, e.g. "1:F2".\nReply with JSON only:\n{"answer": "<the direct answer to the question, 3-6 sentences>",\n "common": [{"point": "<what the documents share>", "refs": ["1:F1", "2:F3"]}],\n "conflicts": [{"topic": "<short>", "detail": "<how the documents differ or contradict each other>", "refs": []}],\n "gaps": [{"topic": "<short>", "detail": "<what one document covers and another does not>", "refs": []}],\n "favourable": "<which document is more favourable or riskier, for whom — one or two sentences, or empty>"}` },
@@ -320,7 +320,7 @@ function reportOf(inv) {
     sections.push({
       title: `${L.doc}: ${d.name}`,
       text: d.relevant ? [d.summary] : [L.notRelevant],
-      ...(d.findings.length ? { table: [[L.finding, L.detail, L.where, L.quote, L.law], ...d.findings.map((f) => [`${f.level.toUpperCase()} · ${f.title}`, f.detail, f.location.text || '', `"${f.quote}"`, f.sources.map((s) => [s.title, s.section].filter(Boolean).join(' ')).join('; ')])] } : {}),
+      ...(d.findings.length ? { table: [[L.finding, L.detail, L.where, L.quote, L.law], ...d.findings.map((f) => [`${f.level.toUpperCase()} · ${f.title}`, f.detail, f.location?.text || '', `"${f.quote}"`, f.sources.map((s) => [s.title, s.section].filter(Boolean).join(' ')).join('; ')])] } : {}),
     })
   }
   sections.push({ title: L.checks, text: [
@@ -332,7 +332,7 @@ function reportOf(inv) {
     ...inv.skipped.map((s) => `- ${L.skipped}: ${s.name}${s.note ? ` — ${s.note}` : ''}`),
   ].join('\n') })
   const csv = [[L.doc, L.kind, L.level, L.finding, L.detail, L.where, L.quote, L.law]]
-  for (const d of inv.documents) for (const f of d.findings) csv.push([d.name, f.kind, f.level, f.title, f.detail, f.location.text || '', f.quote, f.sources.map((s) => [s.title, s.section].filter(Boolean).join(' ')).join('; ')])
+  for (const d of inv.documents) for (const f of d.findings) csv.push([d.name, f.kind, f.level, f.title, f.detail, f.location?.text || '', f.quote, f.sources.map((s) => [s.title, s.section].filter(Boolean).join(' ')).join('; ')])
   return { title: `${L.title}: ${inv.question.slice(0, 100)}`, subtitle: `${inv.createdAt.slice(0, 10)} · ${st.documents} documents`, note: L.note, sections, csv }
 }
 
