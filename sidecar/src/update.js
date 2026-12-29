@@ -71,9 +71,9 @@ function licenseBase() {
   return `${u.protocol}//${u.host}`
 }
 
-function platformKey() {
-  if (process.platform === 'win32') return 'win'
-  if (process.platform === 'darwin') return 'mac'
+function platformKey(platform = process.platform) {
+  if (platform === 'win32') return 'win'
+  if (platform === 'darwin') return 'mac'
   return 'linux' // unsupported for the plugin — manifest lookup will 400
 }
 
@@ -513,4 +513,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries }
+module.exports = { Updater, platformKey, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries }

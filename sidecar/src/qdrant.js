@@ -35,29 +35,35 @@ telemetry_disabled: true
 `)
 }
 
+/** The platform names in the shipped binary file names (pure, for the win32 matrix). */
+function binaryNames(platform = process.platform, arch = process.arch) {
+  const plat = platform === 'darwin' ? 'darwin' : platform === 'win32' ? 'win32' : 'linux'
+  const a = arch === 'arm64' ? 'arm64' : 'x64'
+  const ext = platform === 'win32' ? '.exe' : ''
+  return { platform: plat, arch: a, ext, versioned: `qdrant-${plat}-${a}${ext}`, plain: `qdrant${ext}` }
+}
+
 function findBinary() {
-  const platform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux'
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
-  const ext = process.platform === 'win32' ? '.exe' : ''
+  const { platform, arch, ext, versioned, plain } = binaryNames()
   const candidates = []
   for (const dir of USERDATA_DIRS) {
-    candidates.push(path.join(dir, 'bin', `qdrant-${platform}-${arch}${ext}`))
-    candidates.push(path.join(dir, 'bin', `qdrant${ext}`))
+    candidates.push(path.join(dir, 'bin', versioned))
+    candidates.push(path.join(dir, 'bin', plain))
   }
   // Dev layout: <repo>/sidecar/bin/qdrant
-  candidates.push(path.join(__dirname, '..', 'bin', `qdrant-${platform}-${arch}${ext}`))
-  candidates.push(path.join(__dirname, '..', 'bin', `qdrant${ext}`))
+  candidates.push(path.join(__dirname, '..', 'bin', versioned))
+  candidates.push(path.join(__dirname, '..', 'bin', plain))
   // Installed layout: <app root>/bin/qdrant-<platform>-<arch>
-  candidates.push(path.join(__dirname, '..', '..', 'bin', `qdrant-${platform}-${arch}${ext}`))
-  candidates.push(path.join(__dirname, '..', '..', 'bin', `qdrant${ext}`))
-  candidates.push(`qdrant${ext}`) // PATH
+  candidates.push(path.join(__dirname, '..', '..', 'bin', versioned))
+  candidates.push(path.join(__dirname, '..', '..', 'bin', plain))
+  candidates.push(plain) // PATH
   for (const c of candidates) {
     try {
       if (fs.existsSync(c) && fs.statSync(c).isFile()) return c
     } catch { /* keep looking */ }
   }
   // Last resort: rely on PATH
-  return process.platform === 'win32' ? 'qdrant.exe' : 'qdrant'
+  return plain
 }
 
 /**
@@ -108,4 +114,4 @@ function stop() {
   if (proc) { try { proc.kill('SIGTERM') } catch {} }
 }
 
-module.exports = { ensureQdrant, isOwned, stop, STORAGE_DIR }
+module.exports = { ensureQdrant, isOwned, stop, binaryNames, STORAGE_DIR }
