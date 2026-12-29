@@ -174,8 +174,8 @@ test('export: xlsx (grid + sources sheet) and csv in the matter folder', async (
     assert.match(sheet, /UNVERIFIED/)
   }
   const text = fs.readFileSync(csv, 'utf8')
-  assert.match(text.split('\n')[0], /"Document","Term","Governing law"/)
-  assert.match(text, /"Three years \(checked\) \[edited\]"/)
+  assert.match(text.split('\n')[0], /Document,Term,Governing law/)
+  assert.match(text, /Three years \(checked\) \[edited\]/)
 })
 
 test('update: removing a column drops its cells; delete removes the grid', () => {

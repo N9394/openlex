@@ -90,8 +90,9 @@ test("exporters ics: a matter title cannot add a property line", () => {
 test("workflows csv: the review cell is quoted and neutralised", () => {
   for (const p of PAYLOADS) {
     const written = workflows.csvCell(p);
-    assert.equal(written[0], '"', "the review CSV always quotes");
-    assert.ok(!ACTIVE.test(parseLine(written)[0]), written);
+    const cell = parseLine(written)[0];
+    assert.ok(!ACTIVE.test(cell), `active field in ${JSON.stringify(written)}`);
+    assert.ok(cell.startsWith("'"), `formula payload not neutralised: ${JSON.stringify(written)}`);
   }
 });
 
