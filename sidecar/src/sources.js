@@ -160,6 +160,32 @@ function fillDeep(v, vars) {
   return v
 }
 
+const MAX_SOURCE_BYTES = 8 * 1024 * 1024
+
+async function readBodyText(res, maxBytes = MAX_SOURCE_BYTES) {
+  const cl = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) { try { await res.body?.cancel() } catch {} throw new Error(`response too large (${n} bytes)`) }
+  }
+  // Real fetch responses expose a byte stream (bounded below). Test doubles
+  // may implement only text()/json(); fall back when no stream is available.
+  if (!res.body || typeof res.body[Symbol.asyncIterator] !== 'function') {
+    if (typeof res.text === 'function') return res.text()
+    if (typeof res.json === 'function') return JSON.stringify(await res.json())
+    return ''
+  }
+  const chunks = []
+  let total = 0
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
+
 // ── adapters ─────────────────────────────────────────────────────────────
 const adapters = {
   async http(name, s, vars) {
@@ -175,7 +201,7 @@ const adapters = {
     if (s.body) { init.body = JSON.stringify(fillDeep(s.body, vars)); headers['Content-Type'] = 'application/json' }
     const res = await guard.safeFetch(url, init, { check: !isLocal(name, s) }) // every redirect hop re-checked
     if (!res.ok) throw new Error(`${hostOf(s)} → HTTP ${res.status}`)
-    return mapItems(await res.json(), s, name)
+    return mapItems(JSON.parse(await readBodyText(res)), s, name)
   },
   async mcp(name, s, vars) {
     const client = require('./mcp/client')
