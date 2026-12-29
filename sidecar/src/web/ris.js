@@ -29,6 +29,26 @@ const crypto = require('crypto')
 const API = () => process.env.OPENLEX_RIS_API || 'https://data.bka.gv.at/ris/api/v2.6'
 const PAGE_SIZES = { 10: 'Ten', 20: 'Twenty', 50: 'Fifty', 100: 'OneHundred' }
 const UA = 'OpenLex (+https://github.com/N9394/openlex)'
+
+const MAX_TEXT_BYTES = 8 * 1024 * 1024
+
+async function readBodyText(res, maxBytes = MAX_TEXT_BYTES) {
+  const cl = res.headers.get('content-length')
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) { try { await res.body?.cancel() } catch {} throw new Error(`response too large (${n} bytes)`) }
+  }
+  if (!res.body) return ''
+  const chunks = []
+  let total = 0
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
 const WINDOW_TEXT = 'RIS only allows live lookups 20:00–05:00 and on weekends'
 const NIGHT_MAX = 60 // requests per night for the local copy
 const STALE_DAYS = 7
@@ -95,7 +115,7 @@ async function risFetch(url, { accept = 'application/json' } = {}) {
   return serial(async () => {
     const res = await fetch(url, { headers: { Accept: accept, 'User-Agent': UA }, signal: AbortSignal.timeout(30000) })
     if (!res.ok) throw new Error(`RIS → HTTP ${res.status}`)
-    return res.text()
+    return readBodyText(res)
   })
 }
 
