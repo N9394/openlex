@@ -145,6 +145,15 @@ test('E3 POST /api/workspace/reveal refuses no-cred and wrong-bearer; does not e
   }, 'E3 workspace/reveal')
 })
 
+test('E3b POST /api/workspace/remove refuses no-cred and wrong-bearer before deleting', async (t) => {
+  const { port, DATA } = await startEngine(t)
+  const marker = path.join(DATA, 'remove-target.txt')
+  fs.writeFileSync(marker, 'keep me')
+  await assertNoCredAndWrongBearer(port, '/api/workspace/remove', { path: marker }, async (phase) => {
+    assert.ok(fs.existsSync(marker), `delete target must survive (${phase})`)
+  }, 'E3b workspace/remove')
+})
+
 test('E5a POST /api/document/map refuses no-cred and wrong-bearer before mutating doc state', async (t) => {
   const { port } = await startEngine(t)
   const body = { docId: 'probe-map', text: 'CONFIDENTIAL contract text', styles: [] }
