@@ -84,15 +84,22 @@ function status() {
 let lastError = null
 
 async function fetchTo(url, dest, f, onChunk) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'OpenLex-Engine' }, redirect: 'follow' })
-  if (!res.ok || !res.body) throw new Error(`download failed (HTTP ${res.status}) for ${f.name}`)
-  const hash = crypto.createHash('sha256')
+  // A total timeout would kill a slow but live download; a stalled one must end.
+  const idle = idleSignal(60000)
   const partial = `${dest}.partial`
-  const out = fs.createWriteStream(partial)
+  const hash = crypto.createHash('sha256')
+  let out = null
   try {
-    for await (const chunk of res.body) { hash.update(chunk); out.write(chunk); onChunk(chunk.length) }
+    const res = await fetch(url, { headers: { 'User-Agent': 'OpenLex-Engine' }, redirect: 'follow', signal: idle.signal })
+    if (!res.ok || !res.body) throw new Error(`download failed (HTTP ${res.status}) for ${f.name}`)
+    out = fs.createWriteStream(partial)
+    for await (const chunk of res.body) { idle.touch(); hash.update(chunk); out.write(chunk); onChunk(chunk.length) }
     await new Promise((r, j) => out.end((e) => (e ? j(e) : r())))
-  } catch (err) { out.destroy(); fs.rmSync(partial, { force: true }); throw err }
+  } catch (err) {
+    if (out) out.destroy()
+    fs.rmSync(partial, { force: true })
+    throw err
+  } finally { idle.clear() }
   const got = hash.digest('hex')
   if (got !== f.sha256) { fs.rmSync(partial, { force: true }); throw new Error(`${f.name}: checksum does not match (the download was changed or broken); nothing was installed`) }
   fs.renameSync(partial, dest)

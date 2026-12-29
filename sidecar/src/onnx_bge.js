@@ -90,7 +90,7 @@ function downloadHfFile(spec) {
       const fail = (err) => { fs.rmSync(partial, { force: true }); reject(err) }
       const req = (u) => {
         const reqLib = u.protocol === 'http:' ? http : https
-        const opts = { headers: { 'User-Agent': 'OpenLex-Engine' } }
+        const opts = { headers: { 'User-Agent': 'OpenLex-Engine' }, timeout: 60000 }
         if (u.protocol !== 'http:') opts.rejectUnauthorized = tlsRejectUnauthorized()
         reqLib.get(u, opts, (res) => {
           if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
@@ -116,7 +116,7 @@ function downloadHfFile(spec) {
           }))
           sink.on('error', fail)
           res.on('error', fail)
-        }).on('error', fail)
+        }).on('error', fail).on('timeout', function () { this.destroy(new Error(`HF download timed out for ${spec.name}`)) })
       }
       req(new URL(hfUrl(spec.name)))
     })
