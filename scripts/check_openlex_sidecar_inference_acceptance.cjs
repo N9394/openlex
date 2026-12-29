@@ -218,8 +218,9 @@ async function post(port, p, body, token) {
   }
 }
 
-async function getJson(port, p) {
-  const r = await fetch(`http://127.0.0.1:${port}${p}`, { signal: AbortSignal.timeout(10000) })
+async function getJson(port, p, token) {
+  const headers = token ? { Authorization: `Bearer ${token}` } : {}
+  const r = await fetch(`http://127.0.0.1:${port}${p}`, { headers, signal: AbortSignal.timeout(10000) })
   return r.json().catch(() => null)
 }
 
@@ -253,9 +254,9 @@ async function oneRun(runIndex) {
     const a1 = await post(port, '/api/chat', { message: 'First question for the acceptance run.', redactionCheck: reviewId }, token)
     phases.firstAnswer = { status: a1.status, text: answerText(a1.events), stubCalls: stub.state.calls.length - calls, eventTypes: [...new Set(a1.events.map((e) => e.type))].sort(), error: firstError(a1.events) }
 
-    const sessions = await getJson(port, '/api/sessions')
+    const sessions = await getJson(port, '/api/sessions', token)
     const sessionId = sessions && sessions.sessions && sessions.sessions[0] ? sessions.sessions[0].id : null
-    const one = sessionId ? await getJson(port, `/api/session?id=${encodeURIComponent(sessionId)}`) : null
+    const one = sessionId ? await getJson(port, `/api/session?id=${encodeURIComponent(sessionId)}`, token) : null
     const messages = one && Array.isArray(one.messages) ? one.messages : []
     phases.session = { listed: !!sessionId, turns: sessions?.sessions?.[0]?.turns ?? null, assistantMessages: messages.filter((m) => m.role === 'assistant').length }
     obs.answersBeforeReopen = phases.session.assistantMessages
@@ -279,9 +280,10 @@ async function oneRun(runIndex) {
     boot1 = null
     boot2 = await boot(port2, dataDir, home, stub.port)
     if (!boot2.ok) return { run: runIndex + 1, boot: 'REBOOT-FAILED', reason: boot2.reason, items: {}, counts: {} }
-    const sessions2 = await getJson(port2, '/api/sessions')
+    const token2 = readHubToken(dataDir)
+    const sessions2 = await getJson(port2, '/api/sessions', token2)
     const session2 = sessions2 && sessions2.sessions && sessions2.sessions.find((s) => s.id === sessionId)
-    const one2 = sessionId ? await getJson(port2, `/api/session?id=${encodeURIComponent(sessionId)}`) : null
+    const one2 = sessionId ? await getJson(port2, `/api/session?id=${encodeURIComponent(sessionId)}`, token2) : null
     const messages2 = one2 && Array.isArray(one2.messages) ? one2.messages : []
     const assistants2 = messages2.filter((m) => m.role === 'assistant')
     phases.afterReopen = { sessionListed: !!session2, answers: assistants2.length, lastAnswer: assistants2.length ? assistants2[assistants2.length - 1].content : '' }

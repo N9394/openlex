@@ -113,7 +113,7 @@ test('server.js: chat keeps the turn in the window\'s conversation; the routes a
   assert.match(server, /const asked = session\.appendUser\(body\.message, \{ \.\.\.keepMeta, \.\.\.turn \}\)/, 'the question is saved before inference')
   assert.match(server, /session\.appendAssistant\(text, \{ \.\.\.keepMeta, \.\.\.turn, stopped, \.\.\.extra \}\)/, 'the answer is kept with its matter and window')
   assert.match(server, /keep\(ac\.signal\.aborted \? shown : r\.text/, 'a stopped answer keeps only what the window showed')
-  assert.match(server, /p === '\/api\/sessions'[\s\S]{0,300}require\('\.\/session'\)\.handle/, 'the routes are served')
+  assert.match(server, /p === '\/api\/sessions'[\s\S]{0,500}require\('\.\/session'\)\.handle/, 'the routes are served')
 })
 
 test('R4 persistence: fresh profile, two conversations survive switch and reopen (separate process)', async () => {
