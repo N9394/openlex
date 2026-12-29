@@ -217,8 +217,12 @@ function status() {
   const servers = loadConfig()
   return Object.entries(servers).map(([name, cfg]) => {
     const c = connections.get(name)
+    // Redact command to basename only; args are replaced with a placeholder list
+    // to avoid exposing full paths or spawn tokens.
+    const cmdBase = cfg.command.split('/').pop()
+    const argsRedacted = cfg.args ? cfg.args.map((a) => (a.includes('/') || a.includes(' ')) ? '<<arg>>' : a) : []
     return {
-      name, command: cfg.command, args: cfg.args || [], enabled: cfg.enabled !== false, remote: !!cfg.remote,
+      name, command: cmdBase, args: argsRedacted, enabled: cfg.enabled !== false, remote: !!cfg.remote,
       connected: !!(c && !c.error), error: c?.error || null, tools: c && !c.error ? c.tools.map((t) => t.qualified) : [],
     }
   })
