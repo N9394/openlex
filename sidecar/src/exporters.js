@@ -128,15 +128,26 @@ function toMarkdown(model) {
 
 function toICS(model) {
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//OpenLex//EN', 'CALSCALE:GREGORIAN']
+  const stamp = () => `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`
   for (const d of model.deadlines) {
-    if (!d.date) continue
-    const safe = d.date.replace(/[-:]/g, '')
-    L.push('BEGIN:VEVENT', `UID:lv-${icsOneLine(model.matter)}-${d.section}-${safe}@lexvault`,
-      `DTSTAMP:${String(model.generatedAt || new Date().toISOString()).replace(/[-:]/g, '').slice(0, 15)}Z`,
-      // All-day events: DTEND is exclusive (RFC 5545), so it is the next day.
-      `DTSTART;VALUE=DATE:${safe}`, `DTEND;VALUE=DATE:${new Date(Date.parse(`${safe.slice(0, 4)}-${safe.slice(4, 6)}-${safe.slice(6, 8)}T00:00:00Z`) + 86400000).toISOString().slice(0, 10).replace(/-/g, '')}`,
-      `SUMMARY:${String(d.text || 'Deadline').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n').slice(0, 100)}`,
-      'END:VEVENT')
+    const summary = String(d.text || 'Deadline').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n').slice(0, 100)
+    if (d.date) {
+      const safe = d.date.replace(/[-:]/g, '')
+      L.push('BEGIN:VEVENT', `UID:lv-${icsOneLine(model.matter)}-${d.section}-${safe}@lexvault`,
+        `DTSTAMP:${String(model.generatedAt || new Date().toISOString()).replace(/[-:]/g, '').slice(0, 15)}Z`,
+        // All-day events: DTEND is exclusive (RFC 5545), so it is the next day.
+        `DTSTART;VALUE=DATE:${safe}`, `DTEND;VALUE=DATE:${new Date(Date.parse(`${safe.slice(0, 4)}-${safe.slice(4, 6)}-${safe.slice(6, 8)}T00:00:00Z`) + 86400000).toISOString().slice(0, 10).replace(/-/g, '')}`,
+        `SUMMARY:${summary}`,
+        'END:VEVENT')
+    } else if (d.duration) {
+      // Duration-only deadline (no anchor date): export as VTODO, no fabricated DTSTART/DTEND.
+      const uid = `lv-${icsOneLine(model.matter)}-${d.section}-dur-${String(d.duration).replace(/[^a-zA-Z0-9]/g, '')}@lexvault`
+      L.push('BEGIN:VTODO', `UID:${uid}`,
+        `DTSTAMP:${stamp()}`,
+        `SUMMARY:${summary}`,
+        `DESCRIPTION:Duration: ${icsOneLine(String(d.duration))}`,
+        'END:VTODO')
+    }
   }
   L.push('END:VCALENDAR')
   return L.join('\r\n') + '\r\n'
