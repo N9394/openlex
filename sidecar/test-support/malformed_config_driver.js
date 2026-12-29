@@ -29,6 +29,8 @@ function main() {
   const spend = require(path.join(SRC, 'spend.js'))
   const redaction = require(path.join(SRC, 'redaction_check.js'))
   const prov = require(path.join(SRC, 'providers', 'settings.js'))
+  const perms = require(path.join(SRC, 'permissions.js'))
+  const GARBAGE = '{ "permissions": { "deny": ["web_fetch"], broken\n'
 
   const seedSpend = (cost) => {
     const dir = path.join(DATA, 'spend'); fs.mkdirSync(dir, { recursive: true })
@@ -39,6 +41,12 @@ function main() {
   const corrupt = (f) => { const raw = fs.readFileSync(f, 'utf8'); fs.writeFileSync(f, raw.slice(0, Math.floor(raw.length / 2))) }
   const attempt = (label, fn) => { try { fn(); return { label, ok: true, code: null, error: null } } catch (e) { return { label, ok: false, code: e.code || null, error: norm(e.message) } } }
   const check = (label, provider) => { try { spend.check(provider); return { label, result: 'passes', code: null, error: null } } catch (e) { return { label, result: 'throws', code: e.code || null, error: norm(e.message) } } }
+  const permSnap = () => {
+    const d = perms.describe()
+    let webFetch
+    try { const e = perms.evaluate('web_fetch', { url: 'https://example.com/page' }); webFetch = { decision: e.decision, source: e.source, rule: e.rule || null, reason: e.reason ? norm(e.reason) : null } } catch (e) { webFetch = { throws: norm(e.message) } }
+    return { webFetch, errors: (d.errors || []).map(norm), unknown: (d.unknown || []).map((u) => ({ layer: u.layer, error: norm(u.error) })), firmDeny: d.firm.deny, userDeny: d.user.deny }
+  }
   const snap = () => {
     const st = spend.status()
     const rs = redaction.settings()
@@ -49,6 +57,7 @@ function main() {
       checkCloud: check('cloud', 'openai'),
       checkLocal: check('local', { id: 'local', local: true }),
       redaction: { check: rs.check, locked: rs.locked, terms: rs.terms },
+      permissions: permSnap(),
       hashes: { firm: hash(FIRM), user: hash(USER), providers: hash(PROV) },
     }
   }
@@ -90,7 +99,7 @@ function main() {
     ]
     out.post = snap()
   } else if (ARM === 'firm') {
-    wj(FIRM, FIRM_SEED); wj(USER, { spending: { cap: 10 }, judge: { answers: false }, redaction: { check: true } }); seedSpend(30)
+    wj(FIRM, { ...FIRM_SEED, permissions: { deny: ['web_fetch'] } }); wj(USER, { spending: { cap: 10 }, judge: { answers: false }, redaction: { check: true } }); seedSpend(30)
     out.pre = snap()
     corrupt(FIRM)
     out.postCorrupt = snap()
@@ -106,7 +115,7 @@ function main() {
     out.hashesAfterAttempts = { firm: hash(FIRM), user: hash(USER) }
     out.post = snap()
   } else if (ARM === 'user') {
-    wj(FIRM, {}); wj(USER, { spending: { cap: 10, warnAt: 0.5 }, judge: { answers: false }, redaction: { check: false }, permissions: { allow: ['write_file'] } }); seedSpend(30)
+    wj(FIRM, {}); wj(USER, { spending: { cap: 10, warnAt: 0.5 }, judge: { answers: false }, redaction: { check: false }, permissions: { allow: ['write_file'], deny: ['web_fetch'] } }); seedSpend(30)
     out.pre = snap()
     corrupt(USER)
     out.postCorrupt = snap()
@@ -156,6 +165,17 @@ function main() {
     out.hashBeforeAttempts = hashBefore
     out.hashAfterAttempts = hash(PROV)
     out.postLoad = prov.load()
+  } else if (ARM === 'boot') {
+    // Nothing read yet in this process: both harness layers (and the provider
+    // settings) are corrupt at boot. Rules from them are UNKNOWN, so a tool
+    // call must be refused, and the error must be visible. Then the files are
+    // rewritten valid: the same process must recover without a restart.
+    fs.mkdirSync(DATA, { recursive: true }); fs.mkdirSync(WS, { recursive: true })
+    fs.writeFileSync(USER, GARBAGE); fs.writeFileSync(FIRM, GARBAGE); fs.writeFileSync(PROV, GARBAGE)
+    out.bootCorrupt = snap()
+    out.providersLoad = prov.load()
+    wj(USER, { permissions: { deny: ['web_fetch'] } }); wj(FIRM, {})
+    out.recovered = snap()
   } else {
     out.fatal = `unknown arm ${ARM}`
   }

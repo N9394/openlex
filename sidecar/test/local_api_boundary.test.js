@@ -117,6 +117,24 @@ test('static symlink escape is refused', async () => {
   }
 })
 
+test('a corrupt providers.json is reported by /api/providers, not silently defaulted', async () => {
+  const e = await startEngine()
+  try {
+    let token = ''
+    for (let i = 0; i < 50 && !token; i++) {
+      try { token = fs.readFileSync(path.join(e.DATA, 'run', 'hub.token'), 'utf8').trim() } catch { /* engine writes it on boot */ }
+      if (!token) await new Promise((r) => setTimeout(r, 40))
+    }
+    assert.match(token, /^[a-f0-9]{64}$/, 'hub token file exists in the engine data dir')
+    fs.writeFileSync(path.join(e.DATA, 'providers.json'), '{ "active": "custom", broken\n')
+    const r = await call(e.port, '/api/providers', { headers: { Authorization: `Bearer ${token}` } })
+    assert.strictEqual(r.status, 200)
+    const j = JSON.parse(r.raw)
+    assert.strictEqual(j.unreadable, true, 'the unreadable state is surfaced')
+    assert.match(j.error || '', /providers\.json/, 'the parse error itself is reported')
+  } finally { await e.stop() }
+})
+
 test('request body size limit is enforced', async () => {
   const e = await startEngine()
   try {
