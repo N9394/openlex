@@ -22,7 +22,9 @@ const { spawn } = require("node:child_process");
 const net = require("node:net");
 
 const SERVER_SRC = path.join(__dirname, "..", "src", "server.js");
+const READ_BODY_SRC = path.join(__dirname, "..", "src", "read_body.js");
 const src = fs.readFileSync(SERVER_SRC, "utf8");
+const bodySrc = fs.readFileSync(READ_BODY_SRC, "utf8");
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -81,12 +83,14 @@ async function waitForHealth(port, child, timeoutMs = 15000) {
 }
 
 test("static: readBody declares default limit and fail-closed 400/413 errors", () => {
+  // server.js uses the extracted readBody module.
+  assert.match(src, /require\(['"]\.\/read_body['"]\)/);
   // Declared default body-size limit (5 MB).
-  assert.match(src, /function readBody\(req,\s*limitMb\s*=\s*5\)/);
+  assert.match(bodySrc, /function readBody\(req,\s*limitMb\s*=\s*5\)/);
   // Oversize: explicit 413 status, pauses request (does not destroy before response).
-  assert.match(src, /if \(size > limitMb \* 1024 \* 1024\) \{ const e = new Error\('body too large'\); e\.status = 413; reject\(e\); req\.pause\(\) \}/);
+  assert.match(bodySrc, /if \(size > limitMb \* 1024 \* 1024\) \{ const e = new Error\('body too large'\); e\.status = 413; reject\(e\); req\.pause\(\) \}/);
   // Malformed JSON: explicit 400 status.
-  assert.match(src, /catch \{ const e = new Error\('invalid JSON'\); e\.status = 400; reject\(e\) \}/);
+  assert.match(bodySrc, /catch \{ const e = new Error\('invalid JSON'\); e\.status = 400; reject\(e\) \}/);
   // Top-level handler preserves err.status (so 413/400 are not collapsed to 500).
   assert.match(src, /sendJson\(res, err\.status \|\| 500, \{ error: safeErrMessage\(err\) \}\)/);
 });
