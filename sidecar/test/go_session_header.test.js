@@ -24,6 +24,7 @@ process.env.LEXVAULT_DATA_DIR = DATA
 fs.mkdirSync(DATA, { recursive: true })
 
 const settings = require('../src/providers/settings')
+settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
 const openai = require('../src/providers/openai')
 
 const seen = [] // { method, url, headers }

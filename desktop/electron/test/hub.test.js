@@ -150,6 +150,7 @@ test('App LLM proxy routes through the shared engine + policy for cloud provider
   try {
     const engineDir = path.join(ROOT, 'sidecar', 'src')
     const settings = require(path.join(engineDir, 'providers', 'settings.js'))
+    settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
     const policy = require(path.join(engineDir, 'policy.js'))
     settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test' } })
     settings.update({ active: 'openai' })
@@ -222,6 +223,7 @@ test('App chat on the engine: streamed answer through the hub, kept in the matte
   try {
     const engineDir = path.join(ROOT, 'sidecar', 'src')
     const settings = require(path.join(engineDir, 'providers', 'settings.js'))
+    settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
     const policy = require(path.join(engineDir, 'policy.js'))
     settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, model: 'gpt-test', nativeTools: false } })
     settings.update({ active: 'openai' })

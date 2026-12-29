@@ -108,6 +108,7 @@ const auditLines = () => fs.readFileSync(policy.AUDIT_PATH, 'utf8').trim().split
 test.before(async () => {
   for (const s of [model, engine]) await new Promise((r) => s.listen(0, '127.0.0.1', r))
   const settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   settings.update({ provider: 'openai', overrides: { baseUrl: `http://127.0.0.1:${model.address().port}/v1`, model: 'gpt-x', nativeTools: false } })
   settings.update({ active: 'openai' })
   require('../src/workspace').setBase(WS)

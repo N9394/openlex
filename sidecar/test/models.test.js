@@ -39,6 +39,7 @@ const useModel = (model) => settings.update({ provider: 'openai', overrides: { b
 test.before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r))
   settings = require('../src/providers/settings')
+  settings._setAllowPrivateBaseUrlForTest(true) // fake provider on 127.0.0.1 (item 166-G1 seam)
   useModel('gpt-x')
   settings.update({ active: 'openai' })
   require('../src/workspace').setBase(path.join(DATA, 'workspace'))
