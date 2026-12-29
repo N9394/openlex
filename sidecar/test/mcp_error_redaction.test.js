@@ -9,9 +9,14 @@
 const test = require('node:test')
 const assert = require('assert')
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-mcp-redaction-'))
+process.env.LEXVAULT_DATA_DIR = DATA
+
 const { safeErrMessage } = require('../src/providers/common')
+const policy = require('../src/policy')
 const SENTINEL = 'SENTINEL_API_KEY_sk-LEAKTEST-99999'
 
 function withMock(id, exports, fn) {
@@ -23,6 +28,11 @@ function withMock(id, exports, fn) {
     else delete require.cache[p]
   })
 }
+
+test.after(() => {
+  try { policy.setRule(null, { mode: 'local-only' }) } catch {}
+  try { fs.rmSync(DATA, { recursive: true, force: true }) } catch {}
+})
 
 test('safeErrMessage redacts sentinel (G5 guard)', () => {
   const out = safeErrMessage(new Error('mcp fail ' + SENTINEL))
@@ -41,6 +51,7 @@ test('mcp/client.js has no raw err.message', () => {
 })
 
 test('mcp server handle() redacts sentinel in tool error (search_eu_law)', async () => {
+  policy.setRule(null, { mode: 'allow-list', providers: ['web'] })
   const { handle } = require('../src/mcp/server')
   await withMock('../src/web/eurlex.js', {
     search: async () => { throw new Error('eurlex upstream ' + SENTINEL) }
@@ -53,6 +64,7 @@ test('mcp server handle() redacts sentinel in tool error (search_eu_law)', async
 })
 
 test('mcp server handle() redacts sentinel in tool error (get_eu_law)', async () => {
+  policy.setRule(null, { mode: 'allow-list', providers: ['web'] })
   const { handle } = require('../src/mcp/server')
   await withMock('../src/web/eurlex.js', {
     text: async () => { throw new Error('eurlex detail ' + SENTINEL) }
