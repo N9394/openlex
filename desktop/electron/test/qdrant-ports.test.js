@@ -169,7 +169,11 @@ test('diagnoseQdrant: ERROR line + addressInUse + named owner (dummy listener ve
     sup._portOwner = async () => ({ pid: process.pid, name: 'node', path: process.execPath })
     // Probe the dummy's real port through the supervisor's own helper.
     assert.strictEqual(await sup._portInUse(port), true)
-    assert.strictEqual(await sup._portInUse(port + 1), false)
+    const free = net.createServer()
+    await new Promise((r) => free.listen(0, '127.0.0.1', r))
+    const freePort = free.address().port
+    await new Promise((r) => free.close(r))
+    assert.strictEqual(await sup._portInUse(freePort), false)
     const d = await sup.diagnoseQdrant()
     assert.deepStrictEqual(d.errorLines, [ERR_LINE])
     assert.strictEqual(d.addressInUse, true)
