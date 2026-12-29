@@ -70,6 +70,18 @@ test('seed from a chronology CSV (future dates only, no duplicates) and a review
   assert.throws(() => lists.seedFromFile(l.id, path.join(DATA, 'workspace-evil.csv')), /inside the OpenLex workspace/)
 })
 
+test('a missing seed file is named, never with its absolute path', () => {
+  const l = lists.create({ title: 'Missing file' })
+  const abs = path.join(ws.resolve(''), 'Matter_X', 'missing.csv')
+  assert.throws(() => lists.seedFromFile(l.id, abs), (err) => {
+    assert.match(err.message, /not found/i)
+    assert.match(err.message, /missing\.csv/, 'the caller learns which file, by name')
+    assert.ok(!err.message.includes(abs), 'no absolute path in the message')
+    assert.ok(!err.message.includes(ws.resolve('')), 'no workspace path in the message')
+    return true
+  })
+})
+
 test('export: xlsx with audit sheet, csv, and ics with exclusive all-day end dates (open items only)', () => {
   const l = lists.create({ title: 'Export me', items: [{ text: 'File; notice, now', due: '2026-12-31', owner: 'AB' }, { text: 'Done thing', due: '2026-12-01', status: 'done' }] })
   const { files } = lists.exportList(l.id)
