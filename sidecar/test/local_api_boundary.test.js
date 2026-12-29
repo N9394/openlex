@@ -117,6 +117,37 @@ test('static symlink escape is refused', async () => {
   }
 })
 
+test('static dot-file guard checks the real path, not just the requested name', async () => {
+  // A symlink with a clean name reaches a dot-file inside the root: the
+  // containment check passes (the target is inside), so only a dot test on
+  // the real path can refuse it.
+  const hidden = path.join(ADDIN, '.boundary_hidden')
+  const link = path.join(ADDIN, 'assets', '_boundary_hidden_link')
+  fs.writeFileSync(hidden, 'HIDDEN-INSIDE-THE-ROOT')
+  try { fs.rmSync(link, { force: true }) } catch { /* */ }
+  fs.symlinkSync(hidden, link)
+  const e = await startEngine()
+  try {
+    const r = await call(e.port, '/assets/_boundary_hidden_link')
+    assert.strictEqual(r.status, 403, 'a clean-name symlink must not reach a dot-file inside the root')
+    assert.doesNotMatch(r.raw, /HIDDEN-INSIDE-THE-ROOT/)
+    // Normal serving is unchanged: the pane, an asset with its MIME type, a stylesheet.
+    const pane = await call(e.port, '/')
+    assert.strictEqual(pane.status, 200)
+    assert.match(pane.headers['content-type'], /^text\/html/)
+    const png = await call(e.port, '/assets/icon-16.png')
+    assert.strictEqual(png.status, 200)
+    assert.strictEqual(png.headers['content-type'], 'image/png')
+    const css = await call(e.port, '/taskpane.css')
+    assert.strictEqual(css.status, 200)
+    assert.match(css.headers['content-type'], /^text\/css/)
+  } finally {
+    await e.stop()
+    try { fs.rmSync(link, { force: true }) } catch { /* */ }
+    try { fs.rmSync(hidden, { force: true }) } catch { /* */ }
+  }
+})
+
 test('request body size limit is enforced', async () => {
   const e = await startEngine()
   try {
