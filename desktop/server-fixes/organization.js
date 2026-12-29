@@ -11,7 +11,7 @@ const crypto_1 = require("crypto");
 const router = express_1.default.Router();
 const prisma = new client_1.PrismaClient();
 
-const bcrypt_1 = __importDefault(require("bcrypt"));
+const bcrypt_1 = __importDefault(require("bcryptjs"));
 
 // Helper: hash a password
 async function hashPassword(password) {
