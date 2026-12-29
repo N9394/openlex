@@ -28,7 +28,7 @@ router.post('/search', auth_1.authenticateToken, async (req, res, next) => {
         next(error);
     }
 });
-router.get('/health', async (_req, res) => {
+router.get('/health', require("../middleware/diagnosticsGate").diagnosticsGate, async (_req, res) => {
     try {
         const stats = await (0, rag_1.getRAGStats)();
         res.json({

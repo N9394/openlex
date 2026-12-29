@@ -73,6 +73,7 @@ function getLanguageDirective(language) {
     return `\nRESPONSE LANGUAGE: Respond exclusively in ${name}. Even if the input document or quoted passages are in another language, all your analysis text — every clause title, risk label, summary sentence, recommendation, JSON field value — MUST be in ${name}. Never produce a bilingual response. Quoted text from the document may stay in its original language inside quotation marks, but everything you write yourself is ${name}. Statute and case names stay in their original language — never translate them.\n`;
 }
 const undici_1 = require("undici");
+const endpointAllowlist_1 = require("../utils/endpointAllowlist");
 const aiContext_1 = require("./aiContext");
 const HTTP_AGENT_TIMEOUT = 15 * 60 * 1000;
 const llmAgent = new undici_1.Agent({
@@ -203,8 +204,8 @@ async function checkLLMHealth() {
     const model = openRouterKey
         ? (process.env.OPENROUTER_MODEL || 'qwen/qwen3.5-9b')
         : (process.env.OLLAMA_MODEL || 'qwen3:14b');
-    const primaryUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
-    const fallbackUrl = process.env.OLLAMA_FALLBACK_URL || '';
+    const primaryUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
+    const fallbackUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_FALLBACK_URL, '', { name: 'OLLAMA_FALLBACK_URL' });
     const queueStatus = llmQueue.getStatus();
     const baseStatus = {
         provider,
@@ -488,7 +489,7 @@ function detectDocumentComplexity(text) {
     return complexityScore >= 5 ? 'complex' : 'simple';
 }
 async function analyzeWithOllama(text, language = 'en', jurisdiction = 'US', options = {}) {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
     const analysisDepth = options.analysisDepth ?? 'standard';
     const docComplexity = detectDocumentComplexity(text);
     const fastModel = process.env.OLLAMA_MODEL_TIER_1 || 'qwen3:14b';
@@ -702,7 +703,7 @@ async function analyzeWithMockData(text, language = 'en') {
     };
 }
 async function extractClausesWithOllama(text, language = 'en') {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
     const model = process.env.OLLAMA_MODEL || 'qwen3:14b';
     const { enforceTemperatureLimit: enforceTemp } = await Promise.resolve().then(() => __importStar(require('./modelRouter')));
     const temperature = enforceTemp('clause_extraction', 0.1);
@@ -1961,8 +1962,8 @@ async function callLLM(messages, options = {}) {
     }
 }
 async function chatWithOllama(messages, temperature, maxTokens, useFastModel = false) {
-    const primaryUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
-    const fallbackUrl = process.env.OLLAMA_FALLBACK_URL || 'http://172.17.0.1:11434';
+    const primaryUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
+    const fallbackUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_FALLBACK_URL, '', { name: 'OLLAMA_FALLBACK_URL' });
     const fastModel = process.env.OLLAMA_MODEL_FAST || 'qwen3:14b';
     const fullModel = process.env.OLLAMA_MODEL || 'qwen3:14b';
     const model = useFastModel ? fastModel : fullModel;
@@ -2126,8 +2127,8 @@ async function* callLLMStream(messages, options = {}) {
     }
 }
 async function* streamWithOllama(messages, temperature, maxTokens, useFastModel) {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
-    const fallbackUrl = process.env.OLLAMA_FALLBACK_URL || 'http://172.17.0.1:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
+    const fallbackUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_FALLBACK_URL, '', { name: 'OLLAMA_FALLBACK_URL' });
     const fastModel = process.env.OLLAMA_MODEL_FAST || 'qwen3:14b';
     const fullModel = process.env.OLLAMA_MODEL || 'qwen3:14b';
     const model = useFastModel ? fastModel : fullModel;
@@ -2260,7 +2261,7 @@ async function generateFlashcardsWithAI(text, filename) {
     }
 }
 async function generateFlashcardsWithOllama(text, filename) {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
     const model = process.env.OLLAMA_MODEL || 'qwen3:14b';
     console.log(`[LLM] Calling Ollama for flashcard generation at ${ollamaUrl} with model ${model}`);
     const isGerman = /\b(der|die|das|und|oder|gem\.|gemäß|nach|laut|Vertrag|Vertragspartei|Auftraggeber|Auftragnehmer)\b/i.test(text.substring(0, 1000));
@@ -2479,7 +2480,7 @@ async function analyzeDocumentForStudy(text, filename, type = 'learning') {
     }
 }
 async function analyzeStudyWithOllama(text, filename) {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
     const model = process.env.OLLAMA_MODEL || 'qwen3:14b';
     console.log(`[LLM] Calling Ollama for study analysis at ${ollamaUrl} with model ${model}`);
     const prompt = `You are a legal education expert helping law students study effectively. Analyze this document and create a HIGHLY USEFUL study guide.
@@ -2662,7 +2663,7 @@ async function analyzeStudyWithMock(text, filename) {
     };
 }
 async function analyzeLegalDocumentWithOllama(text, filename) {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
     const model = process.env.OLLAMA_MODEL || 'qwen3:14b';
     console.log(`[LLM] Calling Ollama for legal document analysis at ${ollamaUrl} with model ${model}`);
     const prompt = `You are a legal educator evaluating a legal document for study purposes. Analyze this document for quality and educational value.
@@ -2812,7 +2813,7 @@ async function validateAnswer(userAnswer, correctDefinition, term) {
     }
 }
 async function validateAnswerWithOllama(userAnswer, correctDefinition, term) {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
     const model = process.env.OLLAMA_MODEL || 'qwen3:14b';
     const prompt = `Evaluate if the student understood the legal concept.
 
@@ -2923,7 +2924,7 @@ function validateAnswerWithMock(userAnswer, correctDefinition, term) {
     };
 }
 async function extractRelationshipsFromDocument(documentText, documentName) {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
     const model = process.env.OLLAMA_MODEL || 'qwen3:14b';
     console.log(`[LLM] Extracting relationships from document: ${documentName}`);
     const prompt = `You are a legal analyst. Extract ONLY the MOST IMPORTANT entities and relationships from this REAL legal document.
@@ -3024,7 +3025,7 @@ Return ONLY JSON, no explanations:
     }
 }
 async function extractTimelineFromDocument(documentText, documentName) {
-    const ollamaUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    const ollamaUrl = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
     const model = process.env.OLLAMA_MODEL || 'qwen3:14b';
     console.log(`[LLM] Extracting timeline events from document: ${documentName}`);
     const prompt = `Extract ALL dates mentioned in this legal document and convert them to timeline events.

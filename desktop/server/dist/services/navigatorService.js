@@ -42,6 +42,7 @@ const undici_1 = require("undici");
 const firmMemoryService_1 = require("./firmMemoryService");
 const rag_1 = require("./rag");
 const mandatoryTerms_1 = require("../data/mandatoryTerms");
+const endpointAllowlist_1 = require("../utils/endpointAllowlist");
 const llmAgent = new undici_1.Agent({
     headersTimeout: 5 * 60 * 1000,
     bodyTimeout: 5 * 60 * 1000,
@@ -49,7 +50,7 @@ const llmAgent = new undici_1.Agent({
 });
 const FAST_MODEL = process.env.OLLAMA_MODEL_FAST || 'gemma3:1b';
 const FULL_MODEL = process.env.OLLAMA_MODEL || 'gemma3:4b';
-const OLLAMA_URL = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+const OLLAMA_URL = (0, endpointAllowlist_1.resolveLlmUrl)(process.env.OLLAMA_BASE_URL, 'http://localhost:11434', { name: 'OLLAMA_BASE_URL' });
 function sanitizeJsonString(str) {
     let result = '';
     let inString = false;

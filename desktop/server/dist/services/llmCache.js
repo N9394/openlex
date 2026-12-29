@@ -153,7 +153,7 @@ function invalidateByContent(searchText) {
 }
 setInterval(() => {
     clearExpiredEntries();
-}, 5 * 60 * 1000);
+}, 5 * 60 * 1000).unref();
 exports.default = {
     getCachedResponse,
     setCachedResponse,
