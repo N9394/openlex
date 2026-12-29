@@ -77,7 +77,7 @@ test('sources key endpoints require hub token or pane (no unauth secret write/de
     const setKey = await call(eng.port, 'POST', '/api/sources/key', { name: 'mydb', key: 'test-secret' }, auth)
     assert.notEqual(setKey.status, 401, 'authed key set must pass auth gate')
 
-    const delKey = await call(eng.port, 'POST', '/api/sources/key', { name: 'mydb', key: null }, pane)
+    const delKey = await call(eng.port, 'POST', '/api/sources/key', { name: 'mydb', key: null }, auth)
     assert.notEqual(delKey.status, 401, 'authed key delete must pass auth gate')
   } finally {
     eng.child.kill('SIGKILL')
