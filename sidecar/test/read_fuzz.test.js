@@ -153,6 +153,42 @@ test('fuzz: readZipEntry / docxText fail cleanly on malformed zips (no RangeErro
   }
 })
 
+test('readZipEntry rejects central/data spans past EOF as corrupt (no silent clamp)', () => {
+  const corrupt = (e) => e instanceof Error && !(e instanceof RangeError) && /corrupt zip directory/.test(e.message)
+  const eocd = (cdSize, cdOffset) => {
+    const b = Buffer.alloc(22)
+    b.writeUInt32LE(0x06054b50, 0)
+    b.writeUInt16LE(1, 8)
+    b.writeUInt16LE(1, 10)
+    b.writeUInt32LE(cdSize, 12)
+    b.writeUInt32LE(cdOffset, 16)
+    return b
+  }
+
+  // Central-record span: nameLen claims bytes far past EOF.
+  const cen = Buffer.alloc(46)
+  cen.writeUInt32LE(0x02014b50, 0)
+  cen.writeUInt16LE(5000, 28)
+  assert.throws(
+    () => docx.readZipEntry(Buffer.concat([cen, eocd(46, 0)]), 'word/document.xml'),
+    corrupt
+  )
+
+  // Data span: valid local header, but compSize runs far past EOF. Without
+  // the span guard subarray() would silently clamp and return wrong bytes.
+  const name = Buffer.from('word/document.xml')
+  const local = Buffer.alloc(30)
+  local.writeUInt32LE(0x04034b50, 0)
+  local.writeUInt16LE(name.length, 26)
+  const cen2 = Buffer.alloc(46)
+  cen2.writeUInt32LE(0x02014b50, 0)
+  cen2.writeUInt32LE(9999, 20)
+  cen2.writeUInt32LE(9999, 24)
+  cen2.writeUInt16LE(name.length, 28)
+  const buf = Buffer.concat([local, name, cen2, name, eocd(46 + name.length, 30 + name.length)])
+  assert.throws(() => docx.readZipEntry(buf, 'word/document.xml'), corrupt)
+})
+
 test('fuzz: truncated / mutated zips never hang readZipEntry', () => {
   const rng = mulberry32(0xfeed04)
   // A minimal valid empty zip (22-byte EOCD, 0 entries) to truncate/mutate.
