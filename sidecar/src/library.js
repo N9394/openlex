@@ -92,6 +92,26 @@ const CHUNK_CHARS = 1200
 const CHUNK_OVERLAP = 150
 const EMBED_BATCH = 16
 
+const MAX_QDRANT_BYTES = 8 * 1024 * 1024
+
+async function readBodyText(res, maxBytes = MAX_QDRANT_BYTES) {
+  const cl = res.headers.get('content-length')
+  if (cl) {
+    const n = Number(cl)
+    if (Number.isFinite(n) && n > maxBytes) { try { await res.body?.cancel() } catch {} throw new Error(`response too large (${n} bytes)`) }
+  }
+  if (!res.body) return ''
+  const chunks = []
+  let total = 0
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += buf.length
+    if (total > maxBytes) throw new Error(`response too large (> ${maxBytes} bytes)`)
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
+
 let embedImpl = (texts) => require('./embeddings').embedQueries(texts)
 let qdrantBase = QDRANT_BASE
 
@@ -169,7 +189,7 @@ async function q(method, pathname, body) {
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(60000),
   })
-  const text = await res.text()
+  const text = await readBodyText(res)
   if (!res.ok) throw new Error(`qdrant ${method} ${pathname} → HTTP ${res.status}: ${text.slice(0, 200)}`)
   return text ? JSON.parse(text) : {}
 }
