@@ -263,6 +263,30 @@ async function extractZip(zipPath, destDir) {
   execFileSync(tar, ['-xf', zipPath, '-C', destDir], { stdio: 'pipe' })
 }
 
+const UPDATE_TMP_PREFIXES = ['openlex-update-', 'openlex-rollback-']
+const UPDATE_TMP_MAX_AGE_MS = 24 * 3600 * 1000 // sweep stale leftovers older than 24h
+
+function sweepStaleUpdateTemps(now = Date.now()) {
+  let dir
+  try { dir = os.tmpdir() } catch { return [] }
+  let names
+  try { names = fs.readdirSync(dir) } catch { return [] }
+  const removed = []
+  for (const name of names) {
+    if (!UPDATE_TMP_PREFIXES.some((p) => name.startsWith(p))) continue
+    const full = path.join(dir, name)
+    try {
+      const st = fs.statSync(full)
+      if (!st.isDirectory()) continue
+      const age = now - (st.mtimeMs || 0)
+      if (age < UPDATE_TMP_MAX_AGE_MS) continue
+      fs.rmSync(full, { recursive: true, force: true })
+      removed.push(name)
+    } catch { /* best-effort sweep */ }
+  }
+  return removed
+}
+
 /**
  * Apply a downloaded payload: swap sidecar/src + add-in in place. The
  * payload zip contains top-level dirs `sidecar/` and `add-in/` mirroring
@@ -271,60 +295,70 @@ async function extractZip(zipPath, destDir) {
 async function applyUpdate(artifactPath, onEvent) {
   const installRoot = path.resolve(__dirname, '..', '..')
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-update-'))
-  onEvent?.({ kind: 'extracting' })
-  await extractZip(artifactPath, stage)
-
-  const newSidecar = path.join(stage, 'sidecar', 'src')
-  const newAddin = path.join(stage, 'add-in')
-  const hasSidecar = fs.existsSync(newSidecar)
-  const hasAddin = fs.existsSync(newAddin)
-  if (!hasSidecar && !hasAddin) throw new Error('payload zip has no sidecar/ or add-in/ — refusing to apply')
-
-  // Backup current code (rollback on failure).
-  const backup = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-rollback-'))
-  const backupSidecar = path.join(backup, 'sidecar-src')
-  const backupAddin = path.join(backup, 'add-in')
-  if (hasSidecar) {
-    fs.cpSync(path.join(installRoot, 'sidecar', 'src'), backupSidecar, { recursive: true })
-  }
-  if (hasAddin) {
-    fs.cpSync(path.join(installRoot, 'add-in'), backupAddin, { recursive: true })
-  }
-
+  let backup = null
   try {
-    onEvent?.({ kind: 'applying' })
+    onEvent?.({ kind: 'extracting' })
+    await extractZip(artifactPath, stage)
+
+    const newSidecar = path.join(stage, 'sidecar', 'src')
+    const newAddin = path.join(stage, 'add-in')
+    const hasSidecar = fs.existsSync(newSidecar)
+    const hasAddin = fs.existsSync(newAddin)
+    if (!hasSidecar && !hasAddin) throw new Error('payload zip has no sidecar/ or add-in/ — refusing to apply')
+
+    // Backup current code (rollback on failure).
+    backup = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-rollback-'))
+    const backupSidecar = path.join(backup, 'sidecar-src')
+    const backupAddin = path.join(backup, 'add-in')
     if (hasSidecar) {
-      fs.rmSync(path.join(installRoot, 'sidecar', 'src'), { recursive: true, force: true })
-      fs.cpSync(newSidecar, path.join(installRoot, 'sidecar', 'src'), { recursive: true })
+      fs.cpSync(path.join(installRoot, 'sidecar', 'src'), backupSidecar, { recursive: true })
     }
     if (hasAddin) {
-      fs.rmSync(path.join(installRoot, 'add-in'), { recursive: true, force: true })
-      fs.cpSync(newAddin, path.join(installRoot, 'add-in'), { recursive: true })
+      fs.cpSync(path.join(installRoot, 'add-in'), backupAddin, { recursive: true })
     }
-  } catch (err) {
-    // Roll back.
-    if (hasSidecar && fs.existsSync(backupSidecar)) {
-      fs.rmSync(path.join(installRoot, 'sidecar', 'src'), { recursive: true, force: true })
-      fs.cpSync(backupSidecar, path.join(installRoot, 'sidecar', 'src'), { recursive: true })
-    }
-    if (hasAddin && fs.existsSync(backupAddin)) {
-      fs.rmSync(path.join(installRoot, 'add-in'), { recursive: true, force: true })
-      fs.cpSync(backupAddin, path.join(installRoot, 'add-in'), { recursive: true })
-    }
-    throw err
-  }
 
-    onEvent?.({ kind: 'applied', version: this.pendingVersion })
+    try {
+      onEvent?.({ kind: 'applying' })
+      if (hasSidecar) {
+        fs.rmSync(path.join(installRoot, 'sidecar', 'src'), { recursive: true, force: true })
+        fs.cpSync(newSidecar, path.join(installRoot, 'sidecar', 'src'), { recursive: true })
+      }
+      if (hasAddin) {
+        fs.rmSync(path.join(installRoot, 'add-in'), { recursive: true, force: true })
+        fs.cpSync(newAddin, path.join(installRoot, 'add-in'), { recursive: true })
+      }
+    } catch (err) {
+      // Roll back.
+      if (hasSidecar && fs.existsSync(backupSidecar)) {
+        fs.rmSync(path.join(installRoot, 'sidecar', 'src'), { recursive: true, force: true })
+        fs.cpSync(backupSidecar, path.join(installRoot, 'sidecar', 'src'), { recursive: true })
+      }
+      if (hasAddin && fs.existsSync(backupAddin)) {
+        fs.rmSync(path.join(installRoot, 'add-in'), { recursive: true, force: true })
+        fs.cpSync(backupAddin, path.join(installRoot, 'add-in'), { recursive: true })
+      }
+      throw err
+    }
+
+    onEvent?.({ kind: 'applied', version: this?.pendingVersion })
     try {
       const marker = path.join(installRoot, 'sidecar', 'src', '.version')
-      fs.writeFileSync(marker, String(this.pendingVersion || '').trim() || PLUGIN_VERSION)
+      fs.writeFileSync(marker, String(this?.pendingVersion || '').trim() || PLUGIN_VERSION)
     } catch {} // marker is best-effort — package.json fallback still exists
-  return backup
+    return backup
+  } finally {
+    try { fs.rmSync(stage, { recursive: true, force: true }) } catch {}
+    // Backup is only needed for in-process rollback (already done on failure).
+    // Remove it to avoid unbounded tmpdir leaks; stale pre-fix dirs are swept below.
+    try { if (backup) fs.rmSync(backup, { recursive: true, force: true }) } catch {}
+    sweepStaleUpdateTemps()
+  }
 }
 
 class Updater {
   constructor({ onEvent }) {
     this.onEvent = onEvent || (() => {})
+    sweepStaleUpdateTemps()
     this.state = { status: 'idle', current: PLUGIN_VERSION, available: null, error: null }
     this.checking = false
     this.applying = false
@@ -513,4 +547,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries }
+module.exports = { Updater, applyUpdate, PLUGIN_VERSION, streamSha256, extractZip, safeJoin, manifestSignaturePayload, manifestPublicKeyPem, verifyManifestSignature, assertManifestTrusted, requireManifestSha256, requireSafePayloadFilename, requireNewerVersion, requireSafeExtractionEntry, requireNoLinkTarEntries, sweepStaleUpdateTemps }
