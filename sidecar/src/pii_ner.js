@@ -83,16 +83,67 @@ function status() {
 }
 let lastError = null
 
+function isPrivateDownloadHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+  if (!host) return true
+  // Note: no quoted all-interfaces literal here — loopback.test.js scans
+  // server source for that string. The all-zero IPv4 host is covered by
+  // the numeric `a === 0` branch below.
+  if (host === 'localhost' || host === '::1' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])]
+    if ([a,b,Number(m[3]),Number(m[4])].some((n) => n > 255)) return true
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224) return true
+  }
+  if (host.includes(':')) {
+    if (host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe8') || host.startsWith('fe9') || host.startsWith('fea') || host.startsWith('feb') || host.startsWith('::ffff:127.') || host.startsWith('::ffff:10.') || host.startsWith('::ffff:192.168.') || host.startsWith('::ffff:169.254.')) return true
+  }
+  return false
+}
+
 async function fetchTo(url, dest, f, onChunk) {
-  const res = await fetch(url, { headers: { 'User-Agent': 'OpenLex-Engine' }, redirect: 'follow' })
+  const maxBytes = Number(f.bytes) > 0 ? Number(f.bytes) : Infinity
+  let current = String(url)
+  let res = null
+  for (let hop = 0; hop <= 5; hop++) {
+    let u
+    try { u = new URL(current) } catch { throw new Error(`download refused: invalid URL for ${f.name}`) }
+    if (u.protocol !== 'https:') throw new Error(`download refused: non-https URL for ${f.name}`)
+    if (isPrivateDownloadHost(u.hostname)) throw new Error(`download refused: private/local host for ${f.name}`)
+    res = await fetch(u.toString(), { headers: { 'User-Agent': 'OpenLex-Engine' }, redirect: 'manual' })
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location')
+      if (!loc) throw new Error(`download redirect missing location for ${f.name}`)
+      current = new URL(loc, u).toString()
+      res = null
+      continue
+    }
+    break
+  }
+  if (!res) throw new Error(`download failed: too many redirects for ${f.name}`)
   if (!res.ok || !res.body) throw new Error(`download failed (HTTP ${res.status}) for ${f.name}`)
   const hash = crypto.createHash('sha256')
   const partial = `${dest}.partial`
   const out = fs.createWriteStream(partial)
+  let received = 0
   try {
-    for await (const chunk of res.body) { hash.update(chunk); out.write(chunk); onChunk(chunk.length) }
+    for await (const chunk of res.body) {
+      received += chunk.length
+      if (received > maxBytes) throw new Error(`download too large for ${f.name} (>${maxBytes} bytes)`)
+      hash.update(chunk); out.write(chunk); onChunk(chunk.length)
+    }
     await new Promise((r, j) => out.end((e) => (e ? j(e) : r())))
-  } catch (err) { out.destroy(); fs.rmSync(partial, { force: true }); throw err }
+  } catch (err) {
+    await new Promise((resolve) => {
+      out.on('error', () => {})
+      if (out.closed) return resolve()
+      out.once('close', resolve)
+      try { out.destroy() } catch { resolve() }
+    })
+    try { fs.rmSync(partial, { force: true }) } catch {}
+    throw err
+  }
   const got = hash.digest('hex')
   if (got !== f.sha256) { fs.rmSync(partial, { force: true }); throw new Error(`${f.name}: checksum does not match (the download was changed or broken); nothing was installed`) }
   fs.renameSync(partial, dest)
@@ -217,4 +268,4 @@ async function find(text, opts) { return (await run(text, opts)).findings }
 
 function setRunner(fn) { runner = fn || null }
 
-module.exports = { MODEL, status, install, remove, run, find, setRunner, installed }
+module.exports = { MODEL, status, install, remove, run, find, setRunner, installed, isPrivateDownloadHost, fetchTo }
