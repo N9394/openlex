@@ -153,3 +153,26 @@ test('S1 POST /api/sources/key (generic branch) refuses no-credential local requ
   assert.deepStrictEqual(secretWrites(secretLog), [], 'secret-tool must not be called before auth')
   assert.ok(!fs.existsSync(secretStore), 'no secret must be stored')
 })
+
+test('S5 POST /api/harness/section for hooks requires the hub token even with pane headers', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openlex-authz-s5-'))
+  const binDir = path.join(tmp, 'bin')
+  const secretLog = path.join(tmp, 'secret.log')
+  const secretStore = path.join(tmp, 'secret.store')
+  makeFakeSecretTool(binDir)
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { port, DATA } = await startEngine(t, { binDir, secretLog, secretStore })
+  const pane = { Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' }
+
+  const denied = await post(port, '/api/harness/section', { section: 'hooks', value: {} }, pane)
+  assert.strictEqual(denied.status, 401, `hooks write: expected 401, got ${denied.status}: ${denied.raw}`)
+
+  // Control: a non-hooks section still accepts a pane-shaped request, so the
+  // gate is specific to hooks and not just the global POST rule.
+  const control = await post(port, '/api/harness/section', { section: 'features', value: {} }, pane)
+  assert.strictEqual(control.status, 200, `features write: expected 200, got ${control.status}: ${control.raw}`)
+
+  const token = fs.readFileSync(path.join(DATA, 'run', 'hub.token'), 'utf8').trim()
+  const ok = await post(port, '/api/harness/section', { section: 'hooks', value: {} }, { ...pane, Authorization: `Bearer ${token}` })
+  assert.strictEqual(ok.status, 200, `hooks write with token: expected 200, got ${ok.status}: ${ok.raw}`)
+})
