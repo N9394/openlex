@@ -2,6 +2,11 @@
 
 All notable changes to OpenLex are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (before 1.0, a minor version may contain breaking changes).
 
+## [Unreleased]
+
+### Security
+- **Prompt injection: command output and folder listings are now marked as outside text.** The output of `run_bash` (`cat`, `grep`, `curl` …) and the file names returned by `list_directory` reached the model unwrapped and did not taint the run, so instructions hidden in them could drive a later `web_fetch`, file write or connector call without the after-reading permission question. Both now arrive inside the marked data block, count as read (including for the verbatim outbound check) and gate later calls. Regression tests cover the marking and an end-to-end red-team run with an injected file name.
+
 ## [0.3.4] - 2026-12-28
 
 (0.3.1–0.3.3 and the 2026-10-31 0.3.4 draft were built but not published; their changes ship with this release.)

@@ -47,6 +47,9 @@ const SOURCES = {
   get_document_map: 'document', get_range_text: 'document', get_clause_analysis: 'document',
   run_playbook: 'document', risk_scorecard: 'document', analyse_document: 'document',
   read_file: 'file', read_attachment: 'file', search_local_files: 'file', search_docs: 'file',
+  // File names from a listing, and command output (cat, grep, curl …), are
+  // also outside text: they can carry instructions and must taint the run.
+  list_directory: 'folder listing', run_bash: 'command output',
   search_firm_library: 'firm library', find_clause: 'firm library',
   web_fetch: 'web page', web_save: 'web page', download_to_matter: 'web page',
   search_sources: 'connected source',
@@ -119,6 +122,9 @@ const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || 
 
 function labelFor(tool, args = {}, src = sourceOf(tool)) {
   const a = args || {}
+  // Keep the label about the source, not the arguments (a command or a path
+  // can itself carry client text into the model's context).
+  if (tool === 'list_directory' || tool === 'run_bash') return src
   if (src === 'web page') return `web page ${hostOf(a.url) || ''}`.trim()
   if (src === 'file') return `file ${baseName(a.path || a.name || a.directory)}`.trim()
   if (src === 'law source') return `law source ${a.source || (tool === 'search_ris' ? 'RIS' : /eu/.test(tool) ? 'EUR-Lex' : '')}`.trim()
@@ -188,10 +194,10 @@ class Turn {
 
   /** "a document (Lease.docx)", "a web page (example.com)". */
   describe() {
-    const kinds = { document: 'a document', file: 'a file', 'web page': 'a web page', 'law source': 'a law source', 'connected source': 'a connected source', 'firm library': 'the firm library', 'helper answer': 'a helper answer' }
+    const kinds = { document: 'a document', file: 'a file', 'web page': 'a web page', 'law source': 'a law source', 'connected source': 'a connected source', 'firm library': 'the firm library', 'helper answer': 'a helper answer', 'command output': 'a command output', 'folder listing': 'a folder listing' }
     const parts = this.reads.slice(-3).map((r) => {
       const k = kinds[r.kind] || (String(r.kind).startsWith('connector') ? 'a connector result' : 'outside text')
-      const what = r.label.replace(/^(document|file|web page|law source|connector)\s*/, '').trim()
+      const what = r.label.replace(/^(document|file|web page|law source|connector|command output|folder listing)\s*/, '').trim()
       return what ? `${k} (${what})` : k
     })
     return parts.join(', ') || 'outside text'
